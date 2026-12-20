@@ -13,3 +13,9 @@ pnpm verify:full
 ```
 
 For interactive use with local WebKit libraries, start Vite and Tauri in the same namespace with networking available, or use a system WebKit installation. The headless probe wraps only the packaged executable. On systems with managed read-only homes set writable CARGO_HOME and XDG_CACHE_HOME before setup. Keep setup variables out of the application.
+
+## Reuse between Cloud tasks
+
+Use the setup command above at initial provisioning or after prerequisite changes. Start subsequent tasks with the SDK environment active and pnpm run doctor. No development server, compilation, installer or full suite is needed at initialization. For this rootless Debian host the install script first sources scripts/setup/debian-local.sh. The helper keys the SDK by its own contents and Debian package state. Use a fresh cache when the SDK or base image changes. Check availability again after restoring a snapshot.
+
+Keep pnpm's integrity-checked content store, Cargo registry and Playwright's versioned browser cache in the development account. Frozen installation with --prefer-offline permits missing registry metadata to be verified. Never bypass supply-chain checks to force offline setup. Let the pinned rustup toolchain and Cargo fingerprints manage compatible incremental work within a trusted checkout. Keep target and node_modules local to one environment. Change build directories on incompatible native SDK or compiler changes. Do not routinely clean, share compiled outputs or assume any cache persists across machines.

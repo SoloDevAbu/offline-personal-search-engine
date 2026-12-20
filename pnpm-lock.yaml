@@ -51,6 +51,9 @@ importers:
       globals:
         specifier: 17.3.0
         version: 17.3.0
+      js-yaml:
+        specifier: 4.3.3
+        version: 4.3.3
       jsdom:
         specifier: 28.1.0
         version: 28.1.0(supports-color@7.2.0)

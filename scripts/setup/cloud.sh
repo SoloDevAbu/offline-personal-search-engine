@@ -7,7 +7,7 @@ if ! command -v rustup >/dev/null; then
   curl -fsSL https://sh.rustup.rs -o "$installer"
   sh "$installer" -y --profile minimal --default-toolchain 1.95.0 --component rustfmt,clippy
 fi
-if ! pkg-config --exists webkit2gtk-4.1 gtk+-3.0 openssl || ! command -v Xvfb >/dev/null || ! command -v import >/dev/null; then
+if ! command -v cc >/dev/null || ! command -v xauth >/dev/null || ! python3 -c "import psutil" || ! pkg-config --exists webkit2gtk-4.1 gtk+-3.0 openssl || ! command -v Xvfb >/dev/null || ! command -v import >/dev/null; then
   admin=()
   if (( EUID )); then
     command -v sudo >/dev/null || { echo "Install native Debian packages as admin or source scripts/setup/debian-local.sh" >&2; exit 1; }

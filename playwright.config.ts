@@ -12,6 +12,7 @@ export default defineConfig({
       executablePath: existsSync("/usr/bin/chromium")
         ? "/usr/bin/chromium"
         : undefined,
+      channel: existsSync("/usr/bin/chromium") ? undefined : "chromium",
     },
   },
 });

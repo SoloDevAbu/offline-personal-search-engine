@@ -5,6 +5,7 @@ const require = createRequire(import.meta.url);
 const { platform, arch } = process;
 const linux = platform === "linux",
   windows = platform === "win32";
+process.env.RUSTUP_AUTO_INSTALL = "0";
 const cmd = (file, ...args) => spawnSync(file, args, { encoding: "utf8" });
 const ok = (...args) => cmd(...args).status === 0;
 const rust = cmd("rustc", "-vV").stdout || "";
@@ -29,7 +30,7 @@ const system = linux
   ? ok("pkg-config", "--exists", "webkit2gtk-4.1", "gtk+-3.0", "openssl") &&
     ok("cc", "--version")
   : windows
-    ? ok("where", "link.exe")
+    ? ok("where", "link.exe") && ok("where", "rc.exe")
     : platform === "darwin" && ok("xcode-select", "-p");
 const desktop = backend && frontend && system && has("@tauri-apps/cli");
 const sqlite =
@@ -53,7 +54,8 @@ const native =
   ok(windows ? "python" : "python3", "-c", "import psutil") &&
   (!linux ||
     ((!!process.env.DISPLAY || ok("which", "xvfb-run", "Xvfb", "xauth")) &&
-      ok("which", "import")));
+      ok("which", "import") &&
+      (!process.env.WEBKIT_OVERLAY || ok("which", "bwrap"))));
 const packaging =
   desktop &&
   ((windows &&

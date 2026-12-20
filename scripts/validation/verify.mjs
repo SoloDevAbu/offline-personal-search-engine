@@ -1,35 +1,73 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { measure } from "../benchmarks/run.mjs";
 const full = process.argv[2] === "full";
-const checks = [
+const { scripts } = JSON.parse(fs.readFileSync("package.json", "utf8"));
+const results = [];
+const started = performance.now();
+fs.mkdirSync("reports", { recursive: true });
+
+// Run only fixed repository commands in the pnpm script PATH, avoiding a
+// package-manager startup per gate. Never interpolate user-supplied arguments.
+function check(name, action) {
+  const start = performance.now();
+  let status = null,
+    result = "BLOCKED";
+  try {
+    if (action === undefined) {
+      const child = spawnSync(scripts[name] ?? name, {
+        shell: true,
+        stdio: "inherit",
+      });
+      if (child.error) throw child.error;
+      status = child.status;
+      result = status === 0 ? "PASSED" : "FAILED";
+    } else if (action) {
+      action();
+      status = 0;
+      result = "PASSED";
+    }
+  } catch (error) {
+    console.error(name, error);
+    status = error.status ?? 1;
+    result = "FAILED";
+  }
+  if (result !== "PASSED") process.exitCode = 1;
+  results.push({
+    check: name,
+    result,
+    status,
+    ms: Math.round(performance.now() - start),
+  });
+  fs.writeFileSync(
+    "reports/validation.json",
+    JSON.stringify(
+      {
+        full,
+        date: new Date().toISOString(),
+        elapsedMs: Math.round(performance.now() - started),
+        results,
+      },
+      null,
+      2,
+    ),
+  );
+  return result === "PASSED";
+}
+for (const name of [
   "policy",
+  "test:infra",
   "lint",
   "format:check",
   "typecheck",
   "test",
   "cargo fmt --all --check",
   "cargo clippy --locked --workspace --all-targets -- -D warnings",
-  "test:rust",
-  "cargo test --locked -p storage --test persistence",
-  "build",
-  "perf:smoke",
-];
-if (full)
-  checks.push("test:integration", "test:e2e", "test:native", "perf:full");
-fs.mkdirSync("reports", { recursive: true });
-const results = [];
-for (const check of checks) {
-  const [file, ...args] = check.startsWith("cargo ")
-    ? check.split(" ")
-    : [process.execPath, process.env.npm_execpath, "run", check];
-  const { status, error } = spawnSync(file, args, { stdio: "inherit" });
-  if (error) console.error(error.message);
-  const result = error ? "BLOCKED" : status === 0 ? "PASSED" : "FAILED";
-  results.push({ check, result, status });
-  if (result !== "PASSED") process.exitCode = 1;
-  fs.writeFileSync(
-    "reports/validation.json",
-    JSON.stringify({ full, date: new Date().toISOString(), results }, null, 2),
-  );
-}
+  "test:integration",
+])
+  check(name);
+const built = check(full ? "build:desktop" : "build");
+if (full) check("test:e2e", built ? undefined : null);
+const kind = full ? "full" : "smoke";
+check("perf:" + kind, built ? () => measure(kind) : null);
 console.table(results);

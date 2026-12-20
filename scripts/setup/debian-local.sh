@@ -1,8 +1,11 @@
 # Source from bash on Debian 13 amd64 hosts without sudo. Keep APT state private.
 phase_zero_deps() {
-  local base="${XDG_CACHE_HOME:-$HOME/.cache}/phase-zero" lib
+  local base lib key
+  [[ $(dpkg --print-architecture) == amd64 && $(cat /etc/debian_version) == 13.* ]] || { echo "Requires Debian 13 amd64" >&2; return 1; }
+  key=$(sha256sum "${BASH_SOURCE[0]}" /var/lib/dpkg/status | sha256sum) || return
+  base="${XDG_CACHE_HOME:-$HOME/.cache}/phase-zero/${key%% *}"
   lib="$base/root/usr/lib/x86_64-linux-gnu"
-  if [[ ! -f "$base/complete" ]]; then
+  if [[ ! -f "$base/complete" || ! -x "$lib/webkit2gtk-4.1/WebKitWebProcess" || ! -x "$base/root/usr/bin/Xvfb" && ! -x /usr/bin/Xvfb ]]; then
     mkdir -p "$base"/{lists/partial,archives/partial,root} || return
     echo 'deb https://deb.debian.org/debian trixie main' >"$base/sources.list"
     local -a apt=(apt-get -o "Dir::Etc::sourcelist=$base/sources.list" -o Dir::Etc::sourceparts=- -o "Dir::State::lists=$base/lists" -o "Dir::Cache=$base" -o Debug::NoLocking=true)
