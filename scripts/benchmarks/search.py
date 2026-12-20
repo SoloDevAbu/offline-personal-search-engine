@@ -34,6 +34,10 @@ def run(*args):
         child = subprocess.Popen([binary, *map(str, args)], stdout=log)
         proc = psutil.Process(child.pid)
         while child.poll() is None:
+            if time.monotonic()-start > 600:
+                child.kill()
+                child.wait()
+                raise TimeoutError(f"{args[0]} exceeded 10 minutes")
             try:
                 rss.append(proc.memory_info().rss)
                 times = proc.cpu_times()

@@ -61,6 +61,7 @@ jobs:
         run: pnpm run setup
       - name: Full validation and selected installer checks
         if: steps.scope.outputs.full == 'true' && runner.os != 'Windows'
+        timeout-minutes: 50
         shell: bash
         run: |
           set -o pipefail
@@ -77,6 +78,7 @@ jobs:
       # Git Bash prepends its own link.exe ahead of the MSVC linker.
       - name: Full validation and selected installer checks with MSVC
         if: steps.scope.outputs.full == 'true' && runner.os == 'Windows'
+        timeout-minutes: 50
         shell: pwsh
         env: *verification
         run: |

@@ -12,6 +12,10 @@ fs.mkdirSync("reports", { recursive: true });
 // package-manager startup per gate. Never interpolate user-supplied arguments.
 function check(name, action) {
   const start = performance.now();
+  if (process.env.GITHUB_ACTIONS === "true") {
+    console.log("Starting", name);
+    fs.writeFileSync("reports/current-check.json", JSON.stringify({ name }));
+  }
   let status = null,
     result = "BLOCKED";
   try {
@@ -53,6 +57,8 @@ function check(name, action) {
       2,
     ),
   );
+  if (process.env.GITHUB_ACTIONS === "true")
+    fs.writeFileSync("reports/current-check.json", "{}");
   return result === "PASSED";
 }
 for (const name of [

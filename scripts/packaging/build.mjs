@@ -41,7 +41,7 @@ execFileSync(
       ? ["bundle", "--ci", "--bundles", bundle]
       : ["build", "--target", target, "--bundles", bundle, "--", "--locked"]),
   ],
-  { stdio: "inherit" },
+  { stdio: "inherit", timeout: reuse ? 600000 : undefined },
 );
 const files = fs
   .readdirSync(dir)

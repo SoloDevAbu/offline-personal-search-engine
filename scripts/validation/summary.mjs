@@ -21,6 +21,8 @@ function row(name, data) {
 }
 for (const { check, result, ms } of read("validation")?.results ?? [])
   lines.push("- " + result + " " + check + " (" + ms + " ms)");
+const pending = read("current-check")?.name;
+if (pending) lines.push("- BLOCKED interrupted during " + pending);
 const installer = read("installer");
 if (installer)
   lines.push(
@@ -127,7 +129,7 @@ if (process.env.GITHUB_ACTIONS === "true") {
     );
   if (
     fs.existsSync("reports/validation.log") &&
-    read("validation")?.results.some((r) => r.result !== "PASSED")
+    (pending || read("validation")?.results.some((r) => r.result !== "PASSED"))
   ) {
     const diagnostics = fs
       .readFileSync("reports/validation.log", "utf8")
