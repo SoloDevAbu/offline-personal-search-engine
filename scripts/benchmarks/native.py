@@ -97,6 +97,9 @@ with tempfile.TemporaryDirectory(dir=Path("reports").resolve() if os.name == "nt
     os.environ["XDG_DATA_HOME"] = data
     os.environ["PROBE_DB"] = str(Path(data)/"startup")
     runs = [run(i == 0) for i in range(int(sys.argv[2]))]
+    if len(runs) == 4:
+        # Keep measured starts even if a later feature or soak check fails.
+        Path("reports/launches.json").write_text(json.dumps(runs))
     if len(runs) == 4 or os.getenv("TEST_INTERFACE"):
         os.environ["PROBE_DB"] = str(Path(data)/"feature")
         fixture = Path(data)/"Field notes"

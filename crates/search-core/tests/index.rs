@@ -558,3 +558,37 @@ fn exclusive_lock_and_read_only_tree_recover_without_mutation() {
     assert_eq!(hits(&e, "privatefixture").len(), 1);
     assert_eq!(fs::read(&p).unwrap(), b"privatefixture");
 }
+
+#[cfg(windows)]
+#[test]
+fn denied_directory_keeps_previously_indexed_records() {
+    use std::process::Command;
+    let t = fixture();
+    let (engine, root, id) = setup(t.path());
+    let dir = root.join("team");
+    fs::write(dir.join("protected.txt"), "knownentry").unwrap();
+    scan(&engine);
+    // Deny LIST_DIRECTORY only on this generated directory. No inherited
+    // changes, no elevation and no changes to the parent or its siblings.
+    let acl = |args: &[&str]| {
+        Command::new("icacls.exe")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(acl(&["/deny", "*S-1-1-0:(RD)"]));
+    let denied =
+        fs::read_dir(&dir).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+    engine.control(id, Rescan).unwrap();
+    scan(&engine);
+    assert!(acl(&["/remove:d", "*S-1-1-0"]));
+    assert!(denied);
+    assert_eq!(
+        engine.snapshot().unwrap().locations[0].state,
+        "Completed with errors"
+    );
+    assert_eq!(hits(&engine, "knownentry").len(), 1);
+}

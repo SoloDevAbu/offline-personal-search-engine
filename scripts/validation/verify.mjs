@@ -88,6 +88,8 @@ if (full) {
               "OFFLINE_SEARCH_FIXTURE",
               "probe_folder",
               "profile_mode",
+              "probe_state",
+              "revisiontoken5",
               "PROBE_DB",
             ])
               if (bytes.includes(marker))

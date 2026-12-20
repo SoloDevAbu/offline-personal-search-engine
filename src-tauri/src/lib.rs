@@ -281,7 +281,14 @@ fn profile_mode() -> String {
     };
     if dir.is_absolute() && dir.ends_with("profile") && fixture == dir.with_file_name("Field notes")
     {
-        std::env::var("PROFILE_MODE").unwrap_or_default()
+        let mode = std::env::var("PROFILE_MODE").unwrap_or_default();
+        if mode == "os"
+            && (std::env::var("OS_INTERACTIONS").as_deref() != Ok("1")
+                || std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true"))
+        {
+            return String::new();
+        }
+        mode
     } else {
         String::new()
     }

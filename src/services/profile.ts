@@ -46,6 +46,37 @@ async function scroll(name: string, move: boolean) {
 export async function profile(mode: string, ipc: number) {
   const finish = () =>
     invoke("measured", { ipc, render: performance.now(), done: true });
+  if (mode === "os") {
+    const { data } = await import("./diagnostics").then((m) => m.check());
+    if (data.platform === "windows")
+      await invoke("add_folder", { suggestion: "" });
+    await until(() => find(".inspector"));
+    input("revisiontoken5");
+    await until(() => find(".inspector h3")?.textContent === "Journal 42.txt");
+    find(".inspector button:last-child")!.click();
+    await wait(1000);
+    const result = await invoke<{ rows: { id: number; name: string }[] }>(
+      "search",
+      {
+        query: {
+          text: "revisiontoken5",
+          offset: 0,
+          sort: "relevance",
+          request: Math.floor(performance.timeOrigin) * 1000 + 100000,
+        },
+      },
+    );
+    if (result.rows.length !== 1 || result.rows[0].name !== "Journal 42.txt")
+      throw Error("Unexpected fixture");
+    for (const action of ["reveal", "open"]) {
+      await invoke("file_action", { action, id: result.rows[0].id }).then(
+        () => signal(action + "Accepted"),
+        () => signal(action + "Rejected"),
+      );
+    }
+    await signal("actionsDone");
+    return finish();
+  }
   if (mode === "soak") {
     await soak();
     return finish();

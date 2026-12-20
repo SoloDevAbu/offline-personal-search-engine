@@ -36,6 +36,12 @@ if (installer)
 const full = read("full");
 if (full) {
   row(full.key, full.metrics);
+  row("Host", full.hardware);
+  for (const [k, target] of Object.entries(
+    JSON.parse(fs.readFileSync("benchmarks/budgets.json")).targets,
+  )) {
+    if (full.metrics[k] >= target) lines.push("- Target missed " + k);
+  }
   if (fs.existsSync("benchmarks/" + full.key + ".json")) {
     const check = spawnSync(
       process.execPath,
@@ -49,7 +55,12 @@ if (full) {
   } else
     lines.push("- Initial measurement requiring review. No matching baseline.");
 }
+for (const [i, launch] of (read("launches") ?? []).entries())
+  row("Launch " + (i + 1), launch);
 row("Interaction", read("interaction"));
+row("Feature process", read("interaction")?.functionalRun);
+for (const [key, value] of Object.entries(read("os") ?? {}))
+  lines.push("- OS " + key + " " + value);
 const desktop = read("desktop");
 for (const mode of ["session", "restart", "soak"]) {
   const summary = desktop?.[mode]?.summary;
@@ -73,6 +84,9 @@ for (const mode of ["session", "restart", "soak"]) {
 const search = read("search");
 for (const tier of search?.tiers ?? []) {
   row(String(tier.count), tier);
+  row("Broad", tier.extendedMs?.broad);
+  if (tier.targetMisses?.length)
+    lines.push("- Search target missed " + tier.targetMisses.join(", "));
   for (const family of ["searchMs", "extendedMs", "repeatMs"]) {
     const entries = Object.entries(tier[family] ?? {}).filter(
       ([, v]) => v?.p95,
@@ -84,9 +98,50 @@ for (const tier of search?.tiers ?? []) {
       );
   }
 }
+row("Physical", search?.physical);
 row("Concurrent search", search?.physical?.during);
+row("Sustained", search?.sustained);
 row("Text indexing", search?.sustained?.textDuration);
 const body = lines.join("\n") + "\n";
 console.log(body);
 if (process.env.GITHUB_STEP_SUMMARY)
   fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, body);
+
+// Keep actionable evidence available via the Checks API, even for readers
+// without access to the separate log storage service.
+if (process.env.GITHUB_ACTIONS === "true") {
+  const notice = (title, content) =>
+    console.log(
+      "::notice title=" +
+        title +
+        "::" +
+        content
+          .replaceAll("%", "%25")
+          .replaceAll("\r", "%0D")
+          .replaceAll("\n", "%0A"),
+    );
+  for (let i = 0; i < lines.length; i += 24)
+    notice(
+      "Validation and measurements " + (1 + i / 24),
+      lines.slice(i, i + 24).join("\n"),
+    );
+  if (
+    fs.existsSync("reports/validation.log") &&
+    read("validation")?.results.some((r) => r.result !== "PASSED")
+  ) {
+    const diagnostics = fs
+      .readFileSync("reports/validation.log", "utf8")
+      .split(/\r?\n/)
+      .filter(
+        (line) =>
+          /^(?:error(?:\[E\d+\])?:|[\w.]*Error:|thread '.+' panicked at|test [\w:]+ \.\.\. FAILED|.*\bfailed window|.*Error: Command failed:|.*\.ps1 : |.*\bfatal error:|session |soak |restart |.*\bfailed to bundle|.*bwrap:|.*\bBudget exceeded)/i.test(
+            line,
+          ) && !/https?:|token=|secret|authorization|password/i.test(line),
+      )
+      .map((s) => s.slice(0, 240));
+    notice(
+      "Validation diagnostics",
+      [...new Set(diagnostics)].slice(-32).join("\n"),
+    );
+  }
+}

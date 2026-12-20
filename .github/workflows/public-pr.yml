@@ -61,9 +61,14 @@ jobs:
         run: pnpm run setup
       - name: Full validation and selected installer checks
         if: steps.scope.outputs.full == 'true'
-        run: pnpm verify:full
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p reports
+          pnpm verify:full 2>&1 | tee reports/validation.log
         env:
           OFFLINE_PROBE: "1"
+          OS_INTERACTIONS: "1"
           RELEASE_TEST_HOST: ${{ steps.scope.outputs.installer == 'true' && '1' || '0' }}
           VERIFY_INSTALLER: ${{ steps.scope.outputs.installer }}
           BENCH_CLASS: github-${{ matrix.os }}

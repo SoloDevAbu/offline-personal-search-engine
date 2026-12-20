@@ -11,6 +11,7 @@ from pathlib import Path
 
 import psutil
 from summary import summarize
+from interactions import interactions
 
 
 def sample(root, details):
@@ -105,9 +106,9 @@ def trace(binary, env, mode):
             time.sleep(.2)
         ended = time.monotonic()
         reader.join(3)
-        data["shutdownMs"] = (ended-data.pop("closing"))*1000
         if child.wait(timeout=5) or phase != ("restored" if mode == "restart" else "done"):
-            raise RuntimeError("Incomplete desktop profile")
+            raise RuntimeError("Incomplete desktop profile in "+phase)
+        data["shutdownMs"] = (ended-data.pop("closing"))*1000
         if mode == "soak":
             if len(data["events"])!=6 or len(data["storage"])!=6:
                 raise RuntimeError("Incomplete recovery sequence")
@@ -132,6 +133,7 @@ def profile(binary, directory, fixture):
         if mode == "session" and len(result[mode]["events"]) != 13:
             raise RuntimeError("Incomplete feature trace")
         Path("reports/desktop.json").write_text(json.dumps(result))
+    interactions(binary,env,fixture)
 
 
 def populate(fixture):
