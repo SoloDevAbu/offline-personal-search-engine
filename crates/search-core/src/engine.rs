@@ -28,6 +28,7 @@ pub struct Location {
 }
 #[derive(Debug, Serialize)]
 pub struct Snapshot {
+    pub sequence: u64,
     pub locations: Vec<Location>,
     pub total: i64,
     pub bytes: u64,
@@ -52,12 +53,14 @@ pub struct Engine {
     reader: Mutex<Database>,
     file: PathBuf,
     latest: Arc<AtomicU64>,
+    sequence: AtomicU64,
     revision: AtomicU64,
     worker: Mutex<()>,
 }
 struct Job {
     id: i64,
     root: PathBuf,
+    anchor: String,
     generation: i64,
     rebuild: bool,
     cap: usize,
@@ -74,6 +77,7 @@ impl Engine {
             file,
             db: Mutex::new(db),
             latest: Arc::default(),
+            sequence: AtomicU64::new(0),
             revision: AtomicU64::new(0),
             worker: Mutex::new(()),
         })
@@ -104,6 +108,7 @@ impl Engine {
             .sum();
         c.query_row("SELECT total,theme,cap,exclusions FROM settings", [], |r| {
             Ok(Snapshot {
+                sequence: self.sequence.fetch_add(1, Ordering::Relaxed),
                 locations,
                 bytes,
                 total: r.get(0)?,
@@ -151,7 +156,11 @@ impl Engine {
         {
             return Err(Error::InvalidQuery);
         }
-        c.execute("INSERT INTO locations(root) VALUES(?)", [key(&root)])?;
+        let anchor = identity(&root.symlink_metadata().map_err(|_| Error::InvalidQuery)?);
+        c.execute(
+            "INSERT INTO locations(root,anchor) VALUES(?,?)",
+            (key(&root), anchor),
+        )?;
         Ok(c.last_insert_rowid())
     }
     pub fn configure(&self, theme: &str, cap: usize, rules: &str) -> Result<()> {
@@ -261,7 +270,7 @@ impl Engine {
                     "UPDATE locations SET state='Cancelled' WHERE state='Cancelling'",
                     [],
                 )?;
-                let Some(job)=c.query_row("SELECT locations.id,root,generation,rebuild,cap,exclusions FROM locations,settings WHERE enabled AND state='Queued' ORDER BY locations.id LIMIT 1",[],|r|Ok(Job{id:r.get(0)?,root:path(r.get(1)?),generation:r.get(2)?,rebuild:r.get(3)?,cap:r.get(4)?,rules:r.get(5)?})).optional()? else{drop(worker);drop(lock);notify(self.snapshot()?);return Ok(())};
+                let Some(job)=c.query_row("SELECT locations.id,root,generation,rebuild,cap,exclusions,anchor FROM locations,settings WHERE enabled AND state='Queued' ORDER BY locations.id LIMIT 1",[],|r|Ok(Job{id:r.get(0)?,root:path(r.get(1)?),generation:r.get(2)?,rebuild:r.get(3)?,cap:r.get(4)?,rules:r.get(5)?,anchor:r.get(6)?})).optional()? else{drop(worker);drop(lock);notify(self.snapshot()?);return Ok(())};
                 c.execute_batch("DELETE FROM seen")?;
                 c.execute("UPDATE locations SET state='Indexing',processed=0,errors=0,changed=0 WHERE id=?",[job.id])?;
                 job
@@ -286,7 +295,7 @@ impl Engine {
         let available = || {
             j.root
                 .symlink_metadata()
-                .is_ok_and(|m| m.is_dir() && !unsafe_entry(&m))
+                .is_ok_and(|m| m.is_dir() && !unsafe_entry(&m) && identity(&m) == j.anchor)
                 && j.root.canonicalize().ok().as_ref() == Some(&j.root)
         };
         let mut batch = Vec::new();

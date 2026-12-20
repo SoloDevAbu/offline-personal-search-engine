@@ -244,3 +244,16 @@ fn concurrent_commits_and_interruption() {
     assert_eq!(e.snapshot().unwrap().total, 450);
     assert_eq!(e.snapshot().unwrap().locations[0].state, "Interrupted");
 }
+#[test]
+fn replaced_root_does_not_reconcile() {
+    let t = tempfile::tempdir().unwrap();
+    let (e, r, id) = setup(t.path());
+    fs::write(r.join("test.txt"), "sample").unwrap();
+    scan(&e);
+    fs::rename(&r, t.path().join("old")).unwrap();
+    fs::create_dir(&r).unwrap();
+    e.control(id, Rescan).unwrap();
+    scan(&e);
+    assert_eq!(e.snapshot().unwrap().locations[0].state, "Unavailable");
+    assert_eq!(hits(&e, "sample").len(), 1);
+}
