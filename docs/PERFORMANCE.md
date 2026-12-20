@@ -59,3 +59,146 @@ Representative plans used the filename and extension indexes and FTS5 virtual in
 ### Filesystem
 
 1,000 generated Markdown files took 314.3 ms (about 3,182 files/s) with concurrent queries. Query p50 was 1.15 ms and p95 and p99 reached 127.69 ms over only 11 requests. Unchanged rescan took 23.8 ms with zero re-extractions. A ten-change rescan took 16.5 ms. These single durations are noisy. Cancellation took 1.48 ms. Process CPU reached 144% on average including the reader, sampled peak RSS was 11.30 MB and the final sample was 8.43 MB. Measure write contention and longer workloads on both supported platforms before Phase 2.
+
+## Phase 1.1 measurements
+
+Linux x64 release on codex-xvfb, AMD EPYC 7763, five visible CPUs, 33 GiB. The original four-launch and feature results compare 90921af with 60bba0a. New workloads compare Phase 1 at 8997e84 with probe instrumentation against 60bba0a for the desktop and a3bb0a9 for the engine. See [protocol](BENCHMARKS.md) for sampling and limitations. The hardware key, raw output definition, budgets and reviewed baseline are unchanged.
+
+| Original protocol          |    Phase 1 |  Phase 1.1 |
+| -------------------------- | ---------: | ---------: |
+| First launch ms            |   1,205.96 |   1,364.55 |
+| Warm ms                    |   1,269.15 |   1,150.59 |
+| Diagnostic IPC ms          |       9.00 |      21.00 |
+| Rendered status ms         |     328.00 |     240.00 |
+| Idle CPU %                 |       1.78 |       1.81 |
+| Idle summed RSS MB         |     493.38 |     374.74 |
+| Startup peak MB            |     494.07 |     375.48 |
+| SQLite initialization ms   |       5.95 |       4.83 |
+| Frontend bytes             |    216,630 |    216,486 |
+| Executable bytes           | 10,905,864 | 11,003,464 |
+| Version read µs            |       1.47 |       1.45 |
+| Input to painted result ms |     163.00 |      75.00 |
+| Mean frame ms              |      25.79 |      11.33 |
+| Feature peak MB            |     622.84 |     416.76 |
+| Post-interaction MB        |     591.67 |     414.91 |
+| Post-interaction CPU %     |     129.43 |      14.70 |
+
+The v1 idle sample comprises 139.0 MB host and 235.7 MB descendants, previously 137.8 and 355.5 MB. Shared pages remain included. Both idle objectives and the 200 MB search objective remain open. First launch slowed while remaining below 1.5 seconds. Diagnostic IPC samples ranged from 5 to 36 ms. This small set does not establish the cause of the higher median. The first aggregate run before the keyboard fix also missed the CPU and memory targets at 2.33% and 374.8 MB.
+
+### CPU and memory
+
+Before the changes, the five seconds after indexing and scrolling averaged 166% CPU, including 158% in the WebView. This session took no screenshots. The subsequent ten seconds averaged 0.72%. No React result render or search dispatch occurred during the final recovery. Its last four seconds averaged 0.25%. Active llvmpipe threads and a diagnostic run with compositing disabled (post-index CPU 0.20%, fresh RSS 333 MB, scroll mean 8.4 ms) implicate graphics work in the short-lived spike. The control was separate from acceptance. We cannot assign the whole original 129% to one cause.
+
+| Phase          | Samples | CPU % | Host MB | Web MB | Other MB | RSS MB | PSS MB | USS MB |
+| -------------- | ------: | ----: | ------: | -----: | -------: | -----: | -----: | -----: |
+| Fresh          |      39 |  0.64 |   138.6 |  182.7 |     53.0 |  374.3 |  253.6 |  187.7 |
+| First 5 s      |      24 | 11.19 |   160.8 |  198.1 |     53.1 |  412.0 |  283.6 |  210.0 |
+| Next 10 s      |      48 |  0.31 |   160.6 |  195.6 |     53.1 |  409.4 |  280.8 |  207.1 |
+| Scroll         |       4 | 52.28 |   160.4 |  197.3 |     53.1 |  410.7 |  284.4 |  210.5 |
+| Search 1       |       3 | 48.18 |   161.0 |  206.5 |     53.1 |  420.6 |  294.5 |  220.6 |
+| Search 2       |       3 | 83.01 |   161.5 |  222.1 |     53.1 |  436.7 |  311.4 |  237.0 |
+| Search 3       |       3 | 55.36 |   161.8 |  218.0 |     53.1 |  432.9 |  303.3 |  228.8 |
+| Recovery 15 s  |      73 |  2.69 |   161.8 |  222.5 |     53.1 |  437.4 |  307.9 |  233.3 |
+| Reindex 1 idle |      19 |  0.00 |   163.7 |  221.3 |     53.1 |  438.0 |  308.5 |  234.0 |
+| Reindex 2 idle |      19 |  0.00 |   163.6 |  221.3 |     53.1 |  438.1 |  308.6 |  234.0 |
+| Reindex 3 idle |      20 |  0.77 |   163.7 |  218.1 |     53.1 |  434.9 |  305.4 |  230.8 |
+| Restart        |      49 |  5.75 |   138.7 |  188.1 |     53.2 |  380.0 |  258.5 |  191.2 |
+| Hidden         |      34 |  0.59 |   139.0 |  186.8 |     53.2 |  379.1 |  257.6 |  190.2 |
+
+In the ten-second post-index window the host used 0.10% CPU, WebView 0.21% and other descendants 0%. The same groups used 9.80%, 42.48% and 0% during scrolling. No writes were recorded in the fresh, post-index or recovery windows. The host ended fresh idle and the third reindex idle with 29 threads. Summed RSS increased through the first search rounds, then held within a 3.2 MB range across the three reindex windows.
+
+The last four seconds of the 15 s recovery averaged 0.26% CPU. The probe recorded no search dispatch or result render in the recovery windows. The scanner returns after draining. Blocking pool threads may stay available. Short-term stability across reindex cycles does not establish a long-session memory bound. RSS includes file-backed pages and retained allocations. No forced collection or cache trimming was used.
+
+### Interactive response
+
+Synthetic input to observable results, 24 samples, p50 / p95 / p99 in ms. The component intervals overlap the Rust submeasurements. Percentiles do not add.
+
+| Stage                   |                   Before |                   After |
+| ----------------------- | -----------------------: | ----------------------: |
+| Input to dispatch       |   95.00 / 98.00 / 100.00 |   73.00 / 74.00 / 74.00 |
+| IPC round trip          |     5.00 / 16.00 / 28.00 |      3.00 / 7.00 / 8.00 |
+| Rust handler            |       1.21 / 1.94 / 2.68 |      1.12 / 1.72 / 2.44 |
+| Rust overhead and queue |                        — |      0.12 / 0.32 / 0.34 |
+| Serialization estimate  |                        — |      0.02 / 0.06 / 0.26 |
+| Database                |       1.20 / 1.93 / 2.67 |      0.98 / 1.40 / 2.28 |
+| Return to presentation  |    36.00 / 47.00 / 49.00 |   19.00 / 33.00 / 34.00 |
+| Total                   | 137.00 / 159.00 / 175.00 | 92.00 / 111.00 / 114.00 |
+
+Each row below covers 96 frame intervals. The scan starts before scrolling and can finish mid-run. The static control shows why a callback interval below 16.7 ms cannot establish physical refresh rate.
+
+| Run                    | Mean ms |     p50 / p95 / p99 ms | >25 ms | >50 ms | Result renders | Highlight calls |
+| ---------------------- | ------: | ---------------------: | -----: | -----: | -------------: | --------------: |
+| Before control         |   16.15 |  16.00 / 17.00 / 18.00 |      0 |      0 |              0 |               0 |
+| After control          |   16.12 |  16.00 / 17.00 / 18.00 |      0 |      0 |              0 |               0 |
+| Before indexing scroll |   27.53 |  25.00 / 42.00 / 66.00 |     46 |      2 |             99 |            4628 |
+| After indexing scroll  |   12.66 |  16.00 / 17.00 / 26.00 |      1 |      0 |             24 |             240 |
+| Before scroll          |   26.10 | 24.00 / 36.00 / 144.00 |     35 |      2 |             95 |            4414 |
+| After scroll           |    7.25 |   6.00 / 14.00 / 15.00 |      0 |      0 |             22 |             160 |
+
+Sixty arrow events triggered 360 highlight calls versus 2,864. The three eight-edit typing bursts dispatched 1, 1, 1 requests respectively. Late cancellation and keyboard bursts are also covered by automated tests.
+
+### Database and storage
+
+First-page p95 in ms, 25 requests per family. Generation rates are historical from the five verified cached fixtures. The scan and lifecycle workloads below use physical files.
+
+| Records   | Filename | Substring | Content | Combined | Common | Browse |  DB MB | Records/s |
+| --------- | -------: | --------: | ------: | -------: | -----: | -----: | -----: | --------: |
+| 1,000     |     1.25 |      1.26 |    0.47 |     0.99 |   1.87 |   0.19 |   0.63 |    13,105 |
+| 10,000    |     1.49 |      1.38 |    1.62 |     2.00 |   6.15 |   0.19 |   5.28 |     9,507 |
+| 100,000   |     6.56 |      1.43 |    1.66 |     3.56 |  40.33 |   0.24 |  55.08 |     9,297 |
+| 500,000   |    15.60 |      2.62 |    6.23 |     4.47 |   8.04 |   0.20 | 278.69 |     8,543 |
+| 1,000,000 |    25.86 |      1.93 |    5.98 |     7.05 |  10.98 |   0.18 | 557.66 |     7,876 |
+
+At 100k the common term rose from 12.10 to 40.33 ms p95. At 1M filename p95 rose from 10.49 to 25.86 ms while p50 moved from 8.37 to 9.51 ms. Both tiers passed their limits. Track the tails on dedicated hardware. With 25 requests the second slowest observation sets p95. The million-row search process peaked at 7.52 MB versus 7.39 MB.
+
+Extended queries use seven repetitions. The table shows median before and after in ms. At this sample size p95 is the maximum.
+
+| Case                  | Before p50 | After p50 | After p95 |
+| --------------------- | ---------: | --------: | --------: |
+| 100k broad            |     140.84 |     19.52 |     25.50 |
+| 100k filtered         |      12.30 |      9.65 |     13.08 |
+| 100k size sort        |      33.30 |      5.60 |      6.46 |
+| 100k date sort        |      56.08 |      9.59 |     10.54 |
+| 100k deep             |      14.14 |      2.58 |      3.51 |
+| 100k short            |       0.71 |      1.64 |      2.31 |
+| 100k absent           |       0.37 |      0.41 |      1.46 |
+| 100k substring repeat |       1.10 |      1.13 |      2.29 |
+| 1M broad              |   1,246.62 |     20.96 |     25.33 |
+| 1M filtered           |       9.77 |      9.31 |     10.42 |
+| 1M size sort          |     290.17 |      6.49 |      7.89 |
+| 1M date sort          |     541.60 |     10.39 |     11.33 |
+| 1M deep               |     131.93 |     12.54 |     15.01 |
+| 1M short              |       0.92 |      0.90 |      1.21 |
+| 1M absent             |       0.37 |      0.47 |      0.85 |
+| 1M substring repeat   |       1.48 |      1.38 |      2.11 |
+
+Plans confirmed the filename and extension indexes and trigram and text posting lookups. The broad query previously grouped and sorted large candidate sets. A bounded ordered prefix and posting skips avoid most of that work for eligible terms. At offset 200,000, skipping document postings reduced the need for cursor pagination. Mixed path and text queries and sparse explicit sorts can still use the general plan. Offset drift remains possible during commits.
+
+The unchanged 557.66 MB database includes 155.62 MB of file rows, 56.51 MB for native path uniqueness, 153.21 MB of trigram data and 11.06 MB of trigram document sizes. Full positional postings support substring accuracy. Removing document sizes or normalizing parent paths would require migration and write-cost evaluation. No new index, startup maintenance or duplicate text store was added.
+
+### Indexing and contention
+
+The original 1,000-file Markdown scan took 205.9 ms (4,858 files/s) versus 314.3 ms. Concurrent p95 fell from 127.69 ms over 11 requests to 3.60 ms over 40. Unchanged rescans improved from 23.8 to 15.3 ms. Ten edits took 19.5 versus 16.5 ms and cancellation took 1.96 versus 1.48 ms. Process RSS peaked at 11.59 MB and ended at 5.98 MB. A focused experiment on 60 repetitive documents spent about 45 ms scoring snippets versus about 1 ms reading opening text. The production shortcut still verifies the FTS match and requires an early complete word.
+
+Sustained reader distributions in ms alongside worker durations. Counts vary with scan time. Worker values are nearest-rank p50, including the lower of two when there are only two runs.
+
+| Stage      | Requests before / after | Before p95 | After p50 / p95 / p99 | Worker before | Worker after |
+| ---------- | ----------------------: | ---------: | --------------------: | ------------: | -----------: |
+| metadata   |               414 / 361 |       1.37 |    0.45 / 1.05 / 1.36 |        150.69 |       122.30 |
+| text       |               273 / 505 |      16.30 |    1.33 / 5.08 / 7.78 |        517.02 |       672.53 |
+| unchanged  |                85 / 109 |      12.84 |    0.88 / 1.90 / 2.02 |         78.52 |        74.57 |
+| modified   |                93 / 146 |      16.16 |    1.86 / 4.99 / 7.85 |        242.26 |       193.10 |
+| multiple   |               249 / 439 |      14.72 |    1.37 / 4.14 / 5.93 |        550.59 |       574.21 |
+| rebuild    |               198 / 281 |      17.61 |    1.55 / 5.59 / 7.80 |        523.10 |       426.87 |
+| pause      |                 85 / 85 |      16.90 |  1.46 / 10.62 / 17.22 |         82.83 |        80.16 |
+| cancel     |                 88 / 88 |      17.27 |   1.71 / 7.34 / 15.79 |         87.62 |        81.86 |
+| checkpoint |               181 / 321 |      15.29 |    1.21 / 4.03 / 8.39 |        448.18 |       421.54 |
+| delete     |                 81 / 89 |      15.40 |   1.61 / 6.39 / 11.30 |         90.23 |       100.35 |
+
+The sustained process peaked at 15.48 MB and ended at 5.90 MB. Average CPU was 125.4% including the reader. Sampled WAL size reached 7.72 MB versus 9.74 MB. Six explicit passive checkpoint calls had median 0.53 ms. Pause and cancel control calls had p95 of 9.52 and 10.67 ms over four requests each. Text, multi-location and deletion worker p50 increased while concurrent search p95 improved. The text stage served 505 queries versus 273. Reader load varies with response speed, so worker timings include contention. The 128-record batch limit and serialized writer were retained.
+
+### Frontend comparison
+
+The measured production output is 216,486 bytes (209,555 JS, 6,518 CSS, 413 HTML). A source map analysis attributed roughly 192 KB to React, React DOM and scheduling, 12.4 KB to the two main components and 2.4 KB to icons. The diagnostic wrapper contributed about 0.1 KB. No second React copy or probe workload was present in production. The preload polyfill was unnecessary for the single production entry. Removing it saved 714 bytes. Consolidated controls, shared border styles and simpler icon paths reduced the rest. The intermediate build was 217,567 bytes before those changes and the last keyboard correction.
+
+The final build is 144 bytes smaller than Phase 1 but 9.53% above 197,652, exceeding the 5% limit by 8,952 whole bytes. The 300,000-byte gate passes. The prior minifier experiment could not close this gap. Private framework property mangling and framework replacement carry compatibility risks. Review a feature-complete baseline independently after native verification. No approval or baseline change is implied.
