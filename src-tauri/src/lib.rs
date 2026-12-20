@@ -120,7 +120,16 @@ async fn add_folder(app: tauri::AppHandle, suggestion: String) -> CommandResult<
 }
 #[tauri::command]
 async fn search(app: tauri::AppHandle, query: Query) -> CommandResult<Page> {
-    app.state::<Index>().search(&query)
+    #[cfg(feature = "probe")]
+    let start = std::time::Instant::now();
+    let answer = app.state::<Index>().search(&query);
+    #[cfg(feature = "probe")]
+    if std::env::var_os("PROFILE_MODE").is_some() {
+        if let Ok(page) = &answer {
+            println!("SQL {} {}", page.ms, start.elapsed().as_secs_f64() * 1000.);
+        }
+    }
+    answer
 }
 #[tauri::command]
 fn cancel_search(index: tauri::State<'_, Index>) {
@@ -230,6 +239,20 @@ async fn probe_folder(app: tauri::AppHandle) -> CommandResult<bool> {
 }
 #[cfg(feature = "probe")]
 #[tauri::command]
+fn profile_mode() -> String {
+    std::env::var("PROFILE_MODE").unwrap_or_default()
+}
+#[cfg(feature = "probe")]
+#[tauri::command]
+async fn background(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.hide().map_err(|_| "hide")?;
+    tauri::async_runtime::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_secs(7)))
+        .await
+        .map_err(|_| "wait")?;
+    window.show().map_err(|_| "show".into())
+}
+#[cfg(feature = "probe")]
+#[tauri::command]
 fn frame(label: String) {
     println!("SHOT {label}")
 }
@@ -278,6 +301,8 @@ pub fn run() {
         file_action,
         measured,
         frame,
+        profile_mode,
+        background,
         probe_folder
     ]);
     #[cfg(not(feature = "probe"))]

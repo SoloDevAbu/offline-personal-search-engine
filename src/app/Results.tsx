@@ -4,6 +4,7 @@ import { bytes, date, message, type Page } from "../services";
 import { Icon } from "./icons";
 
 function highlight(text: string, terms: string[]) {
+  if (import.meta.env.MODE === "probe") performance.mark("highlight");
   const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   return escaped.length
     ? text
@@ -20,6 +21,7 @@ export const Results = memo(function Results({
   revision: string;
   platform?: string;
 }) {
+  if (import.meta.env.MODE === "probe") performance.mark("render");
   const [page, setPage] = useState<Page>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
@@ -37,9 +39,11 @@ export const Results = memo(function Results({
     setBusy(true);
     setError("");
     const timer = setTimeout(() => {
+      if (import.meta.env.MODE === "probe") performance.mark("dispatch");
       invoke<Page>("search", { query: { text: query, sort, offset } })
         .then((result) => {
           if (stale) return;
+          if (import.meta.env.MODE === "probe") performance.mark("reply");
           setPage(result);
           setBusy(false);
           select(0);

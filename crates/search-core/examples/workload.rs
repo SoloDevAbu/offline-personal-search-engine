@@ -187,6 +187,205 @@ fn physical() {
     assert_eq!(e.snapshot().unwrap().locations[0].state, "Cancelled");
     println!("cancelMs {}", start.elapsed().as_secs_f64() * 1000.);
 }
+fn extended(file: &Path, n: usize) {
+    let db = Database::reader(file).unwrap();
+    for (label, text, sort, offset) in [
+        ("broad", "weekly project", "relevance", 0),
+        ("filtered", "weekly ext:txt size:>1MB", "relevance", 0),
+        ("by_size", "weekly", "size", 0),
+        ("by_date", "weekly", "recent", 0),
+        ("deep", "weekly", "relevance", n / 5),
+        ("short", "re", "relevance", 0),
+        ("absent", "improbablekeyword", "relevance", 0),
+        ("substringRepeat", "ésumé", "relevance", 0),
+    ] {
+        let mut ids = None;
+        let mut samples = vec![];
+        for _ in 0..7 {
+            let page = db
+                .search(&Query {
+                    text: text.into(),
+                    sort: sort.into(),
+                    offset: offset as u32,
+                })
+                .unwrap();
+            assert_eq!(page.rows.is_empty(), label == "absent");
+            let rows: Vec<_> = page.rows.iter().map(|x| x.id).collect();
+            if let Some(prev) = ids.replace(rows) {
+                assert_eq!(ids.as_ref().unwrap(), &prev)
+            }
+            samples.push(page.ms);
+        }
+        series(label, &samples);
+    }
+}
+
+fn series(label: &str, samples: &[f64]) {
+    assert!(!samples.is_empty());
+    println!(
+        "{label} {}",
+        samples
+            .iter()
+            .map(f64::to_string)
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+}
+
+fn sustained() {
+    use std::time::Duration;
+    #[cfg(windows)]
+    let tmp = tempfile::tempdir_in(env::current_dir().unwrap()).unwrap();
+    #[cfg(not(windows))]
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("data");
+    let e = Arc::new(Engine::open(&dir).unwrap());
+    let meta = tmp.path().join("photos");
+    let notes = tmp.path().join("notes");
+    fs::create_dir(&meta).unwrap();
+    fs::create_dir(&notes).unwrap();
+    let n = 4096;
+    let write = |i, version| {
+        fs::write(
+            notes.join(format!("draft{i}.txt")),
+            format!("edition {version} {}", "weekly journal ".repeat(96)),
+        )
+        .unwrap()
+    };
+    for i in 0..n {
+        fs::write(meta.join(format!("photo{i}.jpg")), []).unwrap();
+        write(i, 0);
+    }
+    let a = e.add(&meta).unwrap();
+    let mut b = 0;
+    let mut wal_peak = 0;
+
+    for stage in [
+        "metadata",
+        "text",
+        "unchanged",
+        "modified",
+        "multiple",
+        "rebuild",
+        "pause",
+        "cancel",
+        "checkpoint",
+        "delete",
+    ] {
+        let mut samples = vec![];
+        let mut times = vec![];
+        let mut operations = vec![];
+        let mut checkpoints = vec![];
+        let mut cycle = 0;
+        while cycle < 2 || (samples.len() < 80 && cycle < 12) {
+            match stage {
+                "metadata" if cycle == 0 => (),
+                "metadata" => e.control(a, Action::Rebuild).unwrap(),
+                "text" if cycle == 0 => b = e.add(&notes).unwrap(),
+                "unchanged" => e.control(b, Action::Rescan).unwrap(),
+                "modified" => {
+                    for i in 0..n / 4 {
+                        write(i, 100 + cycle)
+                    }
+                    e.control(b, Action::Rescan).unwrap()
+                }
+                "multiple" => {
+                    e.control(a, Action::Rebuild).unwrap();
+                    e.control(b, Action::Rebuild).unwrap()
+                }
+                "delete" => {
+                    if cycle > 0 {
+                        for i in 0..n {
+                            fs::write(meta.join(format!("photo{i}.jpg")), []).unwrap();
+                        }
+                        e.control(a, Action::Rescan).unwrap();
+                        e.drain(|_| {}).unwrap();
+                    }
+                    for i in 0..n {
+                        fs::remove_file(meta.join(format!("photo{i}.jpg"))).unwrap();
+                    }
+                    e.control(a, Action::Rescan).unwrap()
+                }
+                _ => e.control(b, Action::Rebuild).unwrap(),
+            }
+            let start = Instant::now();
+            let worker = e.clone();
+            let file = dir.join("foundation.sqlite");
+            let job = std::thread::spawn(move || {
+                let samples = std::cell::RefCell::new(Vec::new());
+                let db = (stage == "checkpoint").then(|| rusqlite::Connection::open(file).unwrap());
+                worker
+                    .drain(|_| {
+                        if let Some(c) = &db {
+                            let start = Instant::now();
+                            c.execute_batch("PRAGMA wal_checkpoint(PASSIVE)").unwrap();
+                            samples
+                                .borrow_mut()
+                                .push(start.elapsed().as_secs_f64() * 1000.);
+                        }
+                    })
+                    .unwrap();
+                samples.into_inner()
+            });
+            let mut controlled = false;
+            while !job.is_finished() {
+                let q = Query {
+                    text: ["weekly", "photo", "draft", "ext:txt"][samples.len() % 4].into(),
+                    ..Default::default()
+                };
+                let t = Instant::now();
+                let page = e.search(&q).unwrap();
+                samples.push(t.elapsed().as_secs_f64() * 1000.);
+                assert!(page.rows.len() <= 60);
+                if !controlled
+                    && matches!(stage, "pause" | "cancel")
+                    && start.elapsed() >= Duration::from_millis(75)
+                {
+                    let t = Instant::now();
+                    e.control(
+                        b,
+                        if stage == "pause" {
+                            Action::Pause
+                        } else {
+                            Action::Cancel
+                        },
+                    )
+                    .unwrap();
+                    operations.push(t.elapsed().as_secs_f64() * 1000.);
+                    controlled = true;
+                }
+                let wal = fs::metadata(dir.join("foundation.sqlite-wal"))
+                    .unwrap()
+                    .len();
+                wal_peak = wal_peak.max(wal);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            checkpoints.extend(job.join().unwrap());
+            times.push(start.elapsed().as_secs_f64() * 1000.);
+            let snap = e.snapshot().unwrap();
+            if stage == "delete" {
+                assert_eq!(snap.total, n);
+            }
+            if stage == "unchanged" {
+                assert_eq!(snap.locations[1].changed, 0);
+            }
+            if stage == "modified" {
+                assert_eq!(snap.locations[1].changed, n / 4);
+            }
+            cycle += 1;
+        }
+        series(stage, &samples);
+        series(&format!("{stage}Duration"), &times);
+        if !operations.is_empty() {
+            series(&format!("{stage}Control"), &operations)
+        }
+        if !checkpoints.is_empty() {
+            series("passive", &checkpoints)
+        }
+    }
+    println!("walBytes {wal_peak}");
+}
+
 fn main() {
     let args: Vec<_> = env::args().collect();
     match args[1].as_str() {
@@ -197,6 +396,8 @@ fn main() {
         ),
         "search" => search(Path::new(&args[2]), args[3].parse().unwrap()),
         "physical" => physical(),
+        "extended" => extended(Path::new(&args[2]), args[3].parse().unwrap()),
+        "sustained" => sustained(),
         _ => panic!(),
     }
 }
