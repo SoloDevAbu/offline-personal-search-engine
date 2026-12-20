@@ -1,6 +1,14 @@
 use search_core::{Action::*, Engine};
 use std::{fs, path::Path};
 use storage::search::{Hit, Query};
+fn fixture() -> tempfile::TempDir {
+    // Avoid the AppData exclusion on Windows without changing the real scanner.
+    #[cfg(windows)]
+    return tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    #[cfg(not(windows))]
+    tempfile::tempdir().unwrap()
+}
+
 fn hits(e: &Engine, s: &str) -> Vec<Hit> {
     e.search(&Query {
         text: s.into(),
@@ -21,7 +29,7 @@ fn setup(dir: &Path) -> (Engine, std::path::PathBuf, i64) {
 }
 #[test]
 fn lifecycle() {
-    let t = tempfile::tempdir().unwrap();
+    let t = fixture();
     let (e, r, id) = setup(t.path());
     let p = r.join("team/Résumé.txt");
     fs::write(&p, "hello distributed systems").unwrap();
@@ -90,7 +98,7 @@ fn lifecycle() {
 }
 #[test]
 fn skipped_and_unavailable() {
-    let t = tempfile::tempdir().unwrap();
+    let t = fixture();
     let (e, r, id) = setup(t.path());
     fs::create_dir(r.join(".git")).unwrap();
     fs::write(r.join(".git/private.txt"), "private").unwrap();
@@ -125,7 +133,7 @@ fn skipped_and_unavailable() {
 }
 #[test]
 fn ranking_and_pages() {
-    let t = tempfile::tempdir().unwrap();
+    let t = fixture();
     let (e, r, id) = setup(t.path());
     for n in [
         "report",
@@ -189,7 +197,7 @@ fn raw_names_symlink_escape_and_partial_walk() {
         ffi::OsStringExt,
         fs::{PermissionsExt, symlink},
     };
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = fixture();
     let (e, r, id) = setup(tmp.path());
     let p = r.join("team/a.txt");
     fs::write(&p, "known").unwrap();
@@ -219,7 +227,7 @@ fn raw_names_symlink_escape_and_partial_walk() {
 }
 #[test]
 fn concurrent_commits_and_interruption() {
-    let t = tempfile::tempdir().unwrap();
+    let t = fixture();
     let (e, r, id) = setup(t.path());
     let e = std::sync::Arc::new(e);
     for n in 0..450 {
@@ -246,7 +254,7 @@ fn concurrent_commits_and_interruption() {
 }
 #[test]
 fn replaced_root_does_not_reconcile() {
-    let t = tempfile::tempdir().unwrap();
+    let t = fixture();
     let (e, r, id) = setup(t.path());
     fs::write(r.join("test.txt"), "sample").unwrap();
     scan(&e);
@@ -256,4 +264,55 @@ fn replaced_root_does_not_reconcile() {
     scan(&e);
     assert_eq!(e.snapshot().unwrap().locations[0].state, "Unavailable");
     assert_eq!(hits(&e, "sample").len(), 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn junction_cannot_import_a_sibling_tree() {
+    let t = fixture();
+    let (e, root, _) = setup(t.path());
+    fs::create_dir(t.path().join("outside")).unwrap();
+    fs::write(t.path().join("outside/private.txt"), "outside").unwrap();
+    let status = std::process::Command::new("cmd.exe")
+        .current_dir(&root)
+        .args(["/d", "/c", "mklink", "/J", "junction", r"..\outside"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(root.join("junction/private.txt").exists());
+    assert!(e.add(&root.join("junction")).is_err());
+    scan(&e);
+    assert!(hits(&e, "").is_empty());
+    fs::remove_dir(root.join("junction")).unwrap();
+    assert!(t.path().join("outside/private.txt").exists());
+}
+
+#[test]
+fn bounded_decoding_and_settings_survive_restart() {
+    let t = fixture();
+    let (e, r, _) = setup(t.path());
+    let utf16: Vec<_> = "\u{feff}café"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    fs::write(r.join("notes.txt"), utf16).unwrap();
+    fs::write(r.join("source.rs"), "sample abcé").unwrap();
+    fs::write(r.join("omitted.json"), "omitneedle").unwrap();
+    e.configure("Light", 11, "OMITTED.json").unwrap();
+    scan(&e);
+    drop(e);
+    let e = Engine::open(&t.path().join("data")).unwrap();
+    let s = e.snapshot().unwrap();
+    assert_eq!(
+        (s.theme.as_str(), s.cap, s.exclusions.as_str()),
+        ("Light", 11, "omitted.json")
+    );
+    assert_eq!(s.total, 2);
+    assert_eq!(hits(&e, "café")[0].status, "Indexed");
+    assert_eq!(hits(&e, "sample")[0].status, "Truncated");
+    assert!(hits(&e, "omitneedle").is_empty());
+    e.configure("Light", 0, "omitted.json").unwrap();
+    scan(&e);
+    assert!(hits(&e, "sample").is_empty());
+    assert_eq!(hits(&e, "source")[0].status, "Metadata only");
 }

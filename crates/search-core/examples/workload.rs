@@ -124,6 +124,9 @@ fn search(file: &Path, n: usize) {
     }
 }
 fn physical() {
+    #[cfg(windows)]
+    let tmp = tempfile::tempdir_in(env::current_dir().unwrap()).unwrap();
+    #[cfg(not(windows))]
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("text");
     fs::create_dir(&root).unwrap();

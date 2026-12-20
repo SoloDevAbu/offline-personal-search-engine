@@ -91,7 +91,8 @@ def run(first):
             process.wait()
 
 
-with tempfile.TemporaryDirectory() as data:
+# Windows TEMP usually lives under AppData, which the engine rejects.
+with tempfile.TemporaryDirectory(dir=Path("reports").resolve() if os.name == "nt" else None) as data:
     os.environ["XDG_DATA_HOME"] = data
     os.environ["PROBE_DB"] = str(Path(data)/"startup")
     runs = [run(i == 0) for i in range(int(sys.argv[2]))]
