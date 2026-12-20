@@ -55,22 +55,27 @@ def run(first):
                 ready, ipc, render = events.get()
                 if first and (sys.platform == "linux" or os.getenv("CAPTURE_TEST_DESKTOP") == "1"):
                     capture()
-            rss = cpu = 0
+            rss = cpu = backend = 0
             for proc in [root, *root.children(recursive=True)]:
                 try:
-                    rss += proc.memory_info().rss
+                    resident = proc.memory_info().rss
+                    rss += resident
+                    if proc.pid == process.pid:
+                        backend = resident
                     times = proc.cpu_times()
                     cpu += times.user + times.system
                 except psutil.NoSuchProcess:
                     continue
             peak = max(peak, rss)
             if ready and 1.5 < now - ready < 5.5:
-                idle.append((now, cpu, rss))
+                idle.append((now, cpu, rss, backend))
             time.sleep(.1)
         if process.returncode or not ready or len(idle) < 20:
             raise RuntimeError(f"Native probe failed (exit {process.returncode}, ready {bool(ready)})")
         delta = idle[-1][0] - idle[0][0]
-        return {"startupMs": (ready-start)*1000, "ipcMs": ipc, "renderMs": render,
+        return {"backendMB": sum(x[3] for x in idle)/len(idle)/1e6,
+                "childrenMB": sum(x[2]-x[3] for x in idle)/len(idle)/1e6,
+                "startupMs": (ready-start)*1000, "ipcMs": ipc, "renderMs": render,
                 "idleCpuPct": sum(max(0, b[1]-a[1]) for a,b in zip(idle,idle[1:]))*100/delta,
                 "idleMB": sum(x[2] for x in idle)/len(idle)/1e6, "peakMB": peak/1e6}
     finally:

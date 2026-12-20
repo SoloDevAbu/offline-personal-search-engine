@@ -21,7 +21,7 @@ it("retries a failed diagnostic by keyboard and switches appearance", async () =
     version: "1",
     platform: "linux",
     arch: "arm",
-    sqlite: 1,
+    sqlite: 2,
     fts5: true,
   });
   const { container } = render(<App />);

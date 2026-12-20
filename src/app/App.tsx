@@ -13,7 +13,7 @@ export default function App() {
     try {
       const { data, ipc } = await check();
       setData(data);
-      if (data.fts5 && data.sqlite === 1) capture(ipc);
+      if (data.fts5 && data.sqlite === 2) capture(ipc);
     } catch (e) {
       setError(
         ["Directory", "SQLite", "Fts5", "Shutdown"].includes(String(e))
@@ -30,7 +30,7 @@ export default function App() {
   const rows = [
     ["Frontend", "React interface", true],
     ["Rust backend", "Desktop connection", !!data],
-    ["SQLite", "Local database", data?.sqlite === 1],
+    ["SQLite", "Local database", data?.sqlite === 2],
     ["FTS5", "Full-text extension", data?.fts5],
   ] as const;
   return (
