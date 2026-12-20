@@ -8,15 +8,15 @@ phase_zero_deps() {
     local -a apt=(apt-get -o "Dir::Etc::sourcelist=$base/sources.list" -o Dir::Etc::sourceparts=- -o "Dir::State::lists=$base/lists" -o "Dir::Cache=$base" -o Debug::NoLocking=true)
     "${apt[@]}" update || return
     "${apt[@]}" -y --no-install-recommends --download-only install libwebkit2gtk-4.1-dev libssl-dev xvfb xauth || return
-    local file
+    local file link name
     for file in "$base"/archives/*.deb; do dpkg-deb -x "$file" "$base/root" || return; done
     sed -i "s|^prefix=/usr|prefix=$base/root/usr|" "$lib"/pkgconfig/*.pc || return
-for link in "$lib"/*.so; do
-  if [[ -L "$link" && ! -e "$link" ]]; then
-    name=$(basename "$(readlink "$link")")
-    if [[ -f "/usr/lib/x86_64-linux-gnu/$name" ]]; then ln -s "/usr/lib/x86_64-linux-gnu/$name" "$lib/$name"; fi
-  fi
-done
+    for link in "$lib"/*.so; do
+      if [[ -L "$link" && ! -e "$link" ]]; then
+        name=$(basename "$(readlink "$link")")
+        if [[ -f "/usr/lib/x86_64-linux-gnu/$name" ]]; then ln -s "/usr/lib/x86_64-linux-gnu/$name" "$lib/$name"; fi
+      fi
+    done
     touch "$base/complete"
   fi
   mkdir -p "$base/overlay"

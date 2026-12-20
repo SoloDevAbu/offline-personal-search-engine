@@ -1,0 +1,21 @@
+- Phase 0 - Environment and infrastructure
+- Phase 1 - Core indexing and basic search
+- Phase 2 - Real-time filesystem monitoring
+- Phase 3 - Advanced search and ranking
+- Phase 4 - PDF content extraction
+- Phase 5 - Office document indexing
+- Phase 6 - Image metadata and color search
+- Phase 7 - Offline OCR
+- Phase 8 - File previews and quick actions
+- Phase 9 - Natural-language date interpretation
+- Phase 10 - Local semantic text search
+- Phase 11 - Visual semantic search
+- Phase 12 - Combined intelligent search
+- Phase 13 - Global shortcut and floating launcher
+- Phase 14 - Background resource management
+- Phase 15 - Large-scale performance optimization
+- Phase 16 - Privacy and index management
+- Phase 17 - Customization and accessibility
+- Phase 18 - Licensing and purchases
+- Phase 19 - Private distribution and updates
+- Phase 20 - Production hardening and release
