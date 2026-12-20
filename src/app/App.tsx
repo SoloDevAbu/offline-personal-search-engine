@@ -1,96 +1,402 @@
-import { useEffect, useState } from "react";
+import { useState, useEffect, useRef } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  connect,
+  message,
+  bytes,
+  type Snapshot,
+  type Location,
+} from "../services";
 import { capture, check, type Report } from "../services/diagnostics";
+import { FolderArt, Icon } from "./icons";
+import { Results } from "./Results";
 
+const groups = [
+  "All Files",
+  "Documents",
+  "Images",
+  "Videos",
+  "Audio",
+  "Archives",
+  "Other Files",
+];
+const categories = [
+  "all",
+  "document",
+  "image",
+  "video",
+  "audio",
+  "archive",
+  "other",
+];
+const active = (l: Location) =>
+  ["Indexing", "Queued", "Paused", "Cancelling"].includes(l.state);
 export default function App() {
-  const [theme, setTheme] = useState("System");
-  const [data, setData] = useState<Report>();
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState("");
-  async function refresh() {
-    setBusy(true);
-    setError("");
-    setData(undefined);
+  const [state, setSnapshot] = useState<Snapshot>();
+  const update = (next: Snapshot) =>
+    setSnapshot((prev) =>
+      prev && prev.sequence > next.sequence ? prev : next,
+    );
+  const [info, setInfo] = useState<Report>();
+  const [checking, setChecking] = useState(false);
+  const [error, fail] = useState("");
+  const [view, show] = useState("All Files");
+  const [text, setText] = useState("");
+  const [theme, appearance] = useState("System");
+  const [waiting, wait] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const group = groups.indexOf(view);
+  const job =
+    state?.locations.find((l) => l.state === "Indexing") ??
+    state?.locations.find(active);
+  const welcome = !state?.locations.length && !text && group === 0;
+  async function diagnose() {
+    setChecking(true);
+    fail("");
+    setInfo(undefined);
     try {
       const { data, ipc } = await check();
-      setData(data);
+      setInfo(data);
       if (data.fts5 && data.sqlite === 2) capture(ipc);
     } catch (e) {
-      setError(
+      fail(
         ["Directory", "SQLite", "Fts5", "Shutdown"].includes(String(e))
           ? "Local check failed (" + String(e) + ")."
-          : "Desktop connection unavailable. Open the desktop app to run diagnostics.",
+          : message(e),
       );
     } finally {
-      setBusy(false);
+      setChecking(false);
     }
   }
   useEffect(() => {
-    void refresh();
+    void diagnose();
+    connect(update)
+      .then((snapshot) => {
+        update(snapshot);
+        appearance(snapshot.theme);
+      })
+      .catch((e) => fail(message(e)));
+    const handler = (e: KeyboardEvent) => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        ["k", "f"].includes(e.key.toLowerCase())
+      ) {
+        e.preventDefault();
+        show("All Files");
+        input.current?.focus();
+        input.current?.select();
+      }
+      if (e.key === "Escape") {
+        fail("");
+        setText("");
+        show("All Files");
+        input.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
   }, []);
-  const rows = [
-    ["Frontend", "React interface", true],
-    ["Rust backend", "Desktop connection", !!data],
-    ["SQLite", "Local database", data?.sqlite === 2],
-    ["FTS5", "Full-text extension", data?.fts5],
-  ] as const;
+  async function command(name: string, args: Record<string, unknown>) {
+    fail("");
+    wait(true);
+    try {
+      const result = await invoke<Snapshot>(name, args);
+      update(result);
+      appearance(result.theme);
+      if (
+        name === "add_folder" &&
+        result.locations.length > (state?.locations.length ?? 0)
+      ) {
+        show("Indexed Locations");
+        setText("");
+      }
+    } catch (e) {
+      fail(message(e));
+    } finally {
+      wait(false);
+    }
+  }
+  const add = (suggestion = "") => command("add_folder", { suggestion });
+  const control = (id: number, action: string) => {
+    if (
+      ["Clear", "Remove", "Disable"].includes(action) &&
+      !confirm(
+        action + " indexed records? Original files will remain untouched.",
+      )
+    )
+      return;
+    void command("manage", { id, action });
+  };
+  const pause = (l: Location) => (
+    <button
+      onClick={() => control(l.id, l.state === "Paused" ? "Resume" : "Pause")}
+    >
+      {l.state === "Paused" ? "Resume" : "Pause"}
+    </button>
+  );
+  const addButton = (
+    <button className="primary" disabled={waiting} onClick={() => void add()}>
+      <Icon name="add" />
+      Add Folder
+    </button>
+  );
+  const nav = (label: string, icon: string) => (
+    <button
+      key={label}
+      title={label}
+      aria-label={label}
+      aria-current={view === label ? "page" : undefined}
+      onClick={() => {
+        show(label);
+        fail("");
+      }}
+    >
+      <Icon name={icon} />
+      <span>{label}</span>
+    </button>
+  );
   return (
-    <div className="page" data-theme={theme}>
-      <header>
-        <strong>
-          <svg viewBox="0 0 32 32" aria-hidden="true">
-            <circle cx="13" cy="13" r="8" />
-            <path d="M19 19L27 27" />
-          </svg>
-          Offline Personal Search Engine
-        </strong>
-        <select
-          aria-label="Appearance"
-          value={theme}
-          onChange={(e) => setTheme(e.target.value)}
-        >
-          {["System", "Light", "Dark"].map((t) => (
-            <option key={t}>{t}</option>
-          ))}
-        </select>
-      </header>
+    <div className="shell" data-theme={theme}>
+      <nav>
+        <div className="brand">
+          <i>
+            <Icon name="search" />
+          </i>
+          <b>Offline Search</b>
+        </div>
+        <small>Library</small>
+        {groups.map((label, i) => nav(label, categories[i]))}
+        <hr />
+        {nav("Indexed Locations", "folder")}
+        {nav("Settings", "settings")}
+      </nav>
       <main>
-        <small>DEVELOPMENT • PHASE 0</small>
-        <h1>System readiness</h1>
-        <p>Check the components running on this device.</p>
-        <section aria-label="Component status" aria-busy={busy}>
-          {rows.map(([name, detail, ok]) => (
-            <article key={name}>
-              <b>{name}</b>
-              <span>{detail}</span>
-              <em className={ok ? "ok" : ""}>
-                {ok
-                  ? "✓ Ready"
-                  : busy
-                    ? "Checking…"
-                    : data
-                      ? "Failed"
-                      : "Unverified"}
-              </em>
-            </article>
-          ))}
-        </section>
-        {error && <p role="alert">{error}</p>}
-        <footer>
-          <div aria-live="polite">
-            {data
-              ? "v" +
-                data.version +
-                "  ·  " +
-                data.platform +
-                "  ·  " +
-                data.arch
-              : "Version · Platform · CPU unavailable"}
+        <header>
+          <div className="search">
+            <Icon name="search" />
+            <input
+              ref={input}
+              aria-label="Search files"
+              placeholder="Search filenames and contents…"
+              value={text}
+              onChange={(e) => {
+                if (group < 0) show("All Files");
+                setText(e.target.value);
+              }}
+            />
+            {text ? (
+              <button
+                aria-label="Clear search"
+                onClick={() => {
+                  setText("");
+                  input.current?.focus();
+                }}
+              >
+                <Icon name="close" />
+              </button>
+            ) : (
+              <kbd>{info?.platform === "macos" ? "⌘" : "Ctrl"} K</kbd>
+            )}
           </div>
-          <button disabled={busy} onClick={refresh}>
-            {busy ? "Checking…" : "Run system diagnostics"}
-          </button>
-        </footer>
+          {!welcome && view !== "Settings" && addButton}
+        </header>
+        {error && <p role="alert">{error}</p>}
+        {welcome ? (
+          <section className="welcome">
+            <FolderArt />
+            <h1>Find your files, faster.</h1>
+            <p>
+              Add a folder to search filenames and text on this device. You
+              choose what to index. Your original files stay untouched.
+            </p>
+            {addButton}
+            <div className="suggest">
+              {["Documents", "Desktop", "Downloads"].map((x) => (
+                <button key={x} disabled={waiting} onClick={() => void add(x)}>
+                  <Icon name="folder" />
+                  {x}
+                </button>
+              ))}
+            </div>
+            <small>
+              <Icon name="lock" />
+              Private by design · Search works offline
+            </small>
+          </section>
+        ) : view === "Indexed Locations" ? (
+          <section className="pane">
+            <h1>Indexed Locations</h1>
+            <p>
+              Rescan to include changes. Removing a folder leaves the originals
+              in place.
+            </p>
+            {!state?.locations.length && <p>No folders added yet.</p>}
+            {state?.locations.map((l) => (
+              <article key={l.id}>
+                <strong>
+                  <Icon name="folder" />
+                  {l.root}
+                </strong>
+                <p>
+                  {l.enabled ? l.state : "Disabled"} · {l.processed} checked ·{" "}
+                  {l.changed} updated · {l.errors} errors
+                </p>
+                <div className="buttons">
+                  {l.enabled &&
+                    (active(l) ? (
+                      l.state !== "Cancelling" && (
+                        <>
+                          {pause(l)}
+                          <button onClick={() => control(l.id, "Cancel")}>
+                            Cancel
+                          </button>
+                        </>
+                      )
+                    ) : (
+                      <>
+                        <button onClick={() => control(l.id, "Rescan")}>
+                          Rescan
+                        </button>
+                        <button onClick={() => control(l.id, "Rebuild")}>
+                          Rebuild
+                        </button>
+                      </>
+                    ))}
+                  {[l.enabled ? "Disable" : "Enable", "Remove"].map((a) => (
+                    <button key={a} onClick={() => control(l.id, a)}>
+                      {a}
+                    </button>
+                  ))}
+                </div>
+              </article>
+            ))}
+          </section>
+        ) : view === "Settings" ? (
+          <section className="pane">
+            <h1>Settings</h1>
+            <label>
+              Appearance
+              <select
+                aria-label="Appearance"
+                value={theme}
+                onChange={(e) => {
+                  appearance(e.target.value);
+                  if (state)
+                    void command("preferences", {
+                      theme: e.target.value,
+                      cap: state.cap,
+                      exclusions: state.exclusions,
+                    });
+                }}
+              >
+                {["Light", "Dark", "System"].map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+            </label>
+            {state && (
+              <form
+                key={state.exclusions + state.cap}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const data = new FormData(e.currentTarget);
+                  void command("preferences", {
+                    theme,
+                    cap: Number(data.get("cap")) * 1024,
+                    exclusions: data.get("rules"),
+                  });
+                }}
+              >
+                <h3>Privacy & indexing</h3>
+                <p>
+                  The local index can contain sensitive text. It is not
+                  encrypted. Clearing records does not guarantee forensic
+                  erasure.
+                </p>
+                <label>
+                  Text limit per file (KiB)
+                  <input
+                    name="cap"
+                    required
+                    type="number"
+                    min="0"
+                    max="2048"
+                    defaultValue={state.cap / 1024}
+                  />
+                </label>
+                <p>
+                  Zero indexes metadata only. System folders, caches, temporary
+                  and build folders, Trash, .git, node_modules and common key
+                  stores are excluded automatically.
+                </p>
+                <label>
+                  Exclude exact names, one per line
+                  <textarea
+                    name="rules"
+                    maxLength={4096}
+                    defaultValue={state.exclusions}
+                  />
+                </label>
+                <p>Changing these rules rebuilds all enabled locations.</p>
+                <div className="buttons">
+                  <button type="submit">Save indexing settings</button>
+                  <button type="button" onClick={() => control(0, "Clear")}>
+                    Clear index
+                  </button>
+                </div>
+              </form>
+            )}
+            <h3>System readiness</h3>
+            <p>
+              Offline Personal Search Engine{" "}
+              {info &&
+                "v" + info.version + " · " + info.platform + " · " + info.arch}
+            </p>
+            {["Frontend", "Rust backend", "SQLite", "FTS5"].map((label, i) => (
+              <div className="health" key={label}>
+                {label}
+                <b>
+                  {[true, !!info, info?.sqlite === 2, info?.fts5][i]
+                    ? "✓ Ready"
+                    : checking
+                      ? "Checking…"
+                      : "Unverified"}
+                </b>
+              </div>
+            ))}
+            <button disabled={checking} onClick={() => void diagnose()}>
+              {checking ? "Checking…" : "Run system diagnostics"}
+            </button>
+          </section>
+        ) : (
+          <Results
+            text={group > 0 ? "type:" + categories[group] + " " + text : text}
+            revision={
+              state?.locations
+                .map((l) => l.id + l.state + Math.floor(l.processed / 512))
+                .join() ?? ""
+            }
+            platform={info?.platform}
+          />
+        )}
       </main>
+      <footer>
+        <span>
+          <i />
+          {state
+            ? state.total.toLocaleString() + " files indexed"
+            : "Index unavailable"}
+        </span>
+        {job && (
+          <>
+            <span title={job.root}>
+              {job.state} · {job.processed} checked · {job.root}
+            </span>
+            {job.state !== "Cancelling" && pause(job)}
+          </>
+        )}
+        <span>{state && bytes(state.bytes) + " index"}</span>
+      </footer>
     </div>
   );
 }

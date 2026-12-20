@@ -8,3 +8,6 @@ strip = "debuginfo"
 
 [profile.dev]
 debug = 0
+
+[profile.release.package.offline-search]
+strip = "symbols"

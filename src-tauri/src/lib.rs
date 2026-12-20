@@ -1,20 +1,244 @@
-use search_core::{Diagnostics, Failure};
-use tauri::Manager;
+use search_core::{Action, Diagnostics, Engine, Failure, Snapshot};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+use storage::search::{Page, Query};
+use tauri::{Manager, ipc::Channel};
+
+type Index = Arc<Engine>;
+type Updates = Arc<Mutex<Option<Channel<Snapshot>>>>;
+type CommandResult<T> = Result<T, String>;
 
 #[tauri::command]
 async fn diagnostics(app: tauri::AppHandle) -> Result<Diagnostics, Failure> {
-    let dir = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|_| Failure::Directory)?;
+    let dir = app.state::<PathBuf>().inner().clone();
     let version = app.package_info().version.to_string();
     search_core::diagnose(&dir, version)
         .inspect_err(|kind| eprintln!("Diagnostics failed: {kind:?}"))
 }
+#[tauri::command]
+async fn connect(app: tauri::AppHandle, updates: Channel<Snapshot>) -> CommandResult<Snapshot> {
+    *app.state::<Updates>().lock().unwrap() = Some(updates);
+    app.state::<Index>()
+        .snapshot()
+        .map_err(|_| "Cannot read local index".into())
+}
+fn launch(app: &tauri::AppHandle) -> CommandResult<Snapshot> {
+    let engine = app.state::<Index>().inner().clone();
+    let sink = app.state::<Updates>().inner().clone();
+    let snapshot = engine.snapshot().map_err(|_| "Cannot read index")?;
+    if snapshot
+        .locations
+        .iter()
+        .any(|l| matches!(l.state.as_str(), "Queued" | "Cancelling"))
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            if engine
+                .drain(|s| {
+                    if let Some(channel) = sink.lock().unwrap().as_ref() {
+                        let _ = channel.send(s);
+                    }
+                })
+                .is_err()
+            {
+                eprintln!("Indexing interrupted")
+            }
+        });
+    }
+    Ok(snapshot)
+}
+#[tauri::command]
+async fn manage(app: tauri::AppHandle, id: i64, action: Action) -> CommandResult<Snapshot> {
+    app.state::<Index>()
+        .control(id, action)
+        .map_err(|_| "Could not update location")?;
+    launch(&app)
+}
+#[tauri::command]
+async fn preferences(
+    app: tauri::AppHandle,
+    theme: String,
+    cap: usize,
+    exclusions: String,
+) -> CommandResult<Snapshot> {
+    app.state::<Index>()
+        .configure(&theme, cap, &exclusions)
+        .map_err(|_| "Could not save settings")?;
+    launch(&app)
+}
+#[tauri::command]
+async fn add_folder(app: tauri::AppHandle, suggestion: String) -> CommandResult<Snapshot> {
+    let start = match suggestion.as_str() {
+        "Documents" => app.path().document_dir().ok(),
+        "Desktop" => app.path().desktop_dir().ok(),
+        "Downloads" => app.path().download_dir().ok(),
+        _ => None,
+    };
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        #[cfg(target_os = "linux")]
+        let selected = {
+            use gtk::prelude::*;
+            let dialog = gtk::FileChooserNative::new(
+                Some("Choose an indexed folder"),
+                None::<&gtk::Window>,
+                gtk::FileChooserAction::SelectFolder,
+                Some("Add folder"),
+                Some("Cancel"),
+            );
+            if let Some(p) = start {
+                dialog.set_current_folder(p);
+            }
+            if dialog.run() == gtk::ResponseType::Accept {
+                dialog.filename()
+            } else {
+                None
+            }
+        };
+        #[cfg(not(target_os = "linux"))]
+        let selected = {
+            let mut dialog = rfd::FileDialog::new().set_title("Choose an indexed folder");
+            if let Some(p) = start {
+                dialog = dialog.set_directory(p)
+            }
+            dialog.pick_folder()
+        };
+        let _ = tx.send(selected);
+    })
+    .map_err(|_| "Folder picker unavailable")?;
+    if let Some(path) = tauri::async_runtime::spawn_blocking(move || rx.recv())
+        .await
+        .map_err(|_| "Picker closed")?
+        .map_err(|_| "Picker unavailable")?
+    {
+        app.state::<Index>().add(&path).map_err(
+            |_| "Select an accessible, non-excluded folder that hasn’t already been added.",
+        )?;
+    }
+    launch(&app)
+}
+#[tauri::command]
+async fn search(app: tauri::AppHandle, query: Query) -> CommandResult<Page> {
+    app.state::<Index>().search(&query)
+}
+#[tauri::command]
+fn cancel_search(index: tauri::State<'_, Index>) {
+    index.cancel_search()
+}
+#[tauri::command]
+async fn file_action(app: tauri::AppHandle, id: i64, action: String) -> CommandResult<String> {
+    let p = app
+        .state::<Index>()
+        .authorized(id)
+        .map_err(|_| "File changed or unavailable. Rescan this folder.")?;
+    if action == "copy" {
+        return p
+            .to_str()
+            .map(str::to_owned)
+            .ok_or("Path cannot be represented as text".into());
+    }
+    let reveal = action == "reveal";
+    if !reveal {
+        let ext = p
+            .extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase();
+        if action != "open"
+            || !matches!(
+                ext.as_str(),
+                "txt"
+                    | "md"
+                    | "pdf"
+                    | "png"
+                    | "jpg"
+                    | "jpeg"
+                    | "gif"
+                    | "webp"
+                    | "mp3"
+                    | "wav"
+                    | "mp4"
+                    | "mov"
+                    | "flac"
+                    | "heic"
+                    | "json"
+            )
+        {
+            return Err("For safety, reveal this file and open it manually.".into());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if p.metadata()
+                .map_err(|_| "Unavailable")?
+                .permissions()
+                .mode()
+                & 0o111
+                != 0
+            {
+                return Err("Reveal executable files to open manually".into());
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    let status = std::process::Command::new("xdg-open")
+        .arg(if reveal { p.parent().unwrap() } else { &p })
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    #[cfg(target_os = "macos")]
+    let status = {
+        let mut cmd = std::process::Command::new("open");
+        if reveal {
+            cmd.arg("-R");
+        }
+        cmd.arg(p)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+    };
+    #[cfg(windows)]
+    let status = {
+        let mut cmd = std::process::Command::new("explorer.exe");
+        if reveal {
+            cmd.arg("/select,");
+        }
+        cmd.arg(p).spawn().map(|_| ())
+    };
+    #[cfg(not(windows))]
+    if !status.is_ok_and(|s| s.success()) {
+        return Err("No application could open this item".into());
+    }
+    #[cfg(windows)]
+    status.map_err(|_| "Explorer unavailable")?;
+    Ok(String::new())
+}
 
 #[cfg(feature = "probe")]
 #[tauri::command]
-fn measured(window: tauri::WebviewWindow, ipc: f64, render: f64) {
+async fn probe_folder(app: tauri::AppHandle) -> CommandResult<bool> {
+    let Some(dir) = std::env::var_os("OFFLINE_SEARCH_FIXTURE") else {
+        return Ok(false);
+    };
+    let engine = app.state::<Index>();
+    engine
+        .add(&PathBuf::from(dir))
+        .map_err(|_| "fixture unavailable")?;
+    launch(&app)?;
+    Ok(true)
+}
+#[cfg(feature = "probe")]
+#[tauri::command]
+fn frame(label: String) {
+    println!("SHOT {label}")
+}
+#[cfg(feature = "probe")]
+#[tauri::command]
+fn measured(window: tauri::WebviewWindow, ipc: f64, render: f64, done: bool) -> bool {
+    if !done && std::env::var_os("OFFLINE_SEARCH_FIXTURE").is_some() {
+        return true;
+    }
     if window.is_visible().unwrap_or(false) {
         println!("READY {ipc} {render}");
         std::thread::spawn(move || {
@@ -22,13 +246,51 @@ fn measured(window: tauri::WebviewWindow, ipc: f64, render: f64) {
             window.close().expect("close test window");
         });
     }
+    false
 }
 pub fn run() {
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default()
+        .setup(|app| {
+            let dir = app.path().app_local_data_dir()?;
+            #[cfg(feature = "probe")]
+            let dir = std::env::var_os("PROBE_DB")
+                .map(PathBuf::from)
+                .unwrap_or(dir);
+            app.manage(Arc::new(Engine::open(&dir)?));
+            app.manage(dir);
+            app.manage(Updates::default());
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                let _ = window.state::<Index>().interrupt();
+            }
+        });
     #[cfg(feature = "probe")]
-    let builder = builder.invoke_handler(tauri::generate_handler![diagnostics, measured]);
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        diagnostics,
+        connect,
+        manage,
+        preferences,
+        add_folder,
+        search,
+        cancel_search,
+        file_action,
+        measured,
+        frame,
+        probe_folder
+    ]);
     #[cfg(not(feature = "probe"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![diagnostics]);
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        diagnostics,
+        connect,
+        manage,
+        preferences,
+        add_folder,
+        search,
+        cancel_search,
+        file_action
+    ]);
     builder
         .run(tauri::generate_context!())
         .expect("desktop runtime failed")
