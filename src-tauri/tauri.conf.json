@@ -1,0 +1,30 @@
+{
+  "productName": "Offline Personal Search Engine",
+  "identifier": "com.solodevabu.offlinesearch",
+  "version": "0.1.0",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Offline Personal Search Engine",
+        "width": 910,
+        "height": 700,
+        "minWidth": 360,
+        "minHeight": 480
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self'; img-src 'self'; base-uri 'none'; object-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"],
+    "windows": { "webviewInstallMode": { "type": "offlineInstaller" } }
+  }
+}

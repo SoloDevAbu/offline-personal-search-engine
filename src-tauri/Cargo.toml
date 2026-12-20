@@ -1,0 +1,16 @@
+[package]
+name = "offline-search"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tauri = "2"
+search-core = { path = "../crates/search-core" }
+
+[build-dependencies]
+tauri-build = "2"
+
+[features]
+probe = []
+custom-protocol = ["tauri/custom-protocol"]

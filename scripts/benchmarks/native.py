@@ -1,0 +1,84 @@
+"""Run only the instrumented local release. No user paths or document data."""
+import json
+import os
+from pathlib import Path
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+import psutil
+
+
+def capture():
+    path = str(Path("reports/native.png").absolute())
+    if sys.platform == "linux":
+        subprocess.run(["import", "-window", "Offline Personal Search Engine", path], check=True, timeout=3)
+    elif sys.platform == "darwin":
+        subprocess.run(["screencapture", "-x", path], check=True)
+    else:
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+                        "$r=[Windows.Forms.Screen]::PrimaryScreen.Bounds; "
+                        "$b=New-Object Drawing.Bitmap $r.Width,$r.Height; "
+                        "$g=[Drawing.Graphics]::FromImage($b); "
+                        "$g.CopyFromScreen(0,0,0,0,$r.Size); $b.Save($env:SHOT,[Drawing.Imaging.ImageFormat]::Png)"],
+                       env=dict(os.environ, SHOT=path), check=True)
+    if not Path(path).stat().st_size:
+        raise RuntimeError("Empty screenshot")
+
+
+def run(first):
+    env = dict(os.environ, HTTP_PROXY="http://127.0.0.1:1", HTTPS_PROXY="http://127.0.0.1:1")
+    start = time.monotonic()
+    process = subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE, text=True, env=env)
+    events = queue.Queue()
+
+    def read():
+        for line in process.stdout:
+            if line.startswith("READY "):
+                events.put((time.monotonic(), *map(float, line.split()[1:])))
+
+    threading.Thread(target=read, daemon=True).start()
+    root = psutil.Process(process.pid)
+    peak = 0
+    ready = None
+    idle = []
+    try:
+        while process.poll() is None:
+            now = time.monotonic()
+            if now - start > 30:
+                raise TimeoutError("No clean desktop shutdown")
+            if ready is None and not events.empty():
+                ready, ipc, render = events.get()
+                if first:
+                    capture()
+            rss = cpu = 0
+            for proc in [root, *root.children(recursive=True)]:
+                try:
+                    rss += proc.memory_info().rss
+                    times = proc.cpu_times()
+                    cpu += times.user + times.system
+                except psutil.NoSuchProcess:
+                    continue
+            peak = max(peak, rss)
+            if ready and 1.5 < now - ready < 5.5:
+                idle.append((now, cpu, rss))
+            time.sleep(.1)
+        if process.returncode or not ready or len(idle) < 20:
+            raise RuntimeError(f"Native probe failed (exit {process.returncode}, ready {bool(ready)})")
+        delta = idle[-1][0] - idle[0][0]
+        return {"startupMs": (ready-start)*1000, "ipcMs": ipc, "renderMs": render,
+                "idleCpuPct": sum(max(0, b[1]-a[1]) for a,b in zip(idle,idle[1:]))*100/delta,
+                "idleMB": sum(x[2] for x in idle)/len(idle)/1e6, "peakMB": peak/1e6}
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+
+with tempfile.TemporaryDirectory() as data:
+    os.environ["XDG_DATA_HOME"] = data
+    print(json.dumps([run(i == 0) for i in range(int(sys.argv[2]))]))

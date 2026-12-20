@@ -1,0 +1,10 @@
+[workspace]
+members = ["crates/*", "src-tauri"]
+default-members = ["crates/search-core", "crates/storage"]
+resolver = "3"
+
+[profile.release]
+strip = "debuginfo"
+
+[profile.dev]
+debug = 0
