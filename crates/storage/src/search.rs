@@ -136,8 +136,8 @@ fn candidates(t: &str, args: &mut Vec<Value>) -> String {
     }
     sources.join(" UNION ALL ")
 }
-// Compound SELECTs stream ranked buckets. Only the filename bucket needs
-// a token sort. Common content queries can stop at the requested page.
+// Compound SELECTs stream ranked buckets. Each bucket uses
+// indexed lookups. Common content queries can stop at the requested page.
 fn ranked(term: &str, filters: &[String], values: &[Value]) -> (String, Vec<Value>) {
     let extra = if filters.is_empty() {
         String::new()
@@ -209,6 +209,107 @@ fn ranked(term: &str, filters: &[String], values: &[Value]) -> (String, Vec<Valu
     }
     (buckets.join(" UNION ALL "), args)
 }
+// An ordered document-only page can skip postings before looking up paths.
+// For other sorts, try a bounded prefix of the appropriate B-tree. Only a
+// full page plus lookahead is conclusive. Otherwise use the general query.
+// Both probes and the fallback share one WAL read snapshot.
+fn ordered_page(
+    db: &rusqlite::Connection,
+    q: &Query,
+    terms: &[String],
+    filters: &[String],
+) -> rusqlite::Result<Option<Vec<i64>>> {
+    if !filters.is_empty()
+        || terms.is_empty()
+        || terms.len() > 2
+        || !terms
+            .iter()
+            .all(|t| t.len() >= 3 && t.bytes().all(|x| x.is_ascii_alphanumeric()))
+    {
+        return Ok(None);
+    }
+    let relevance = matches!(q.sort.as_str(), "" | "relevance");
+    let deep = relevance && terms.len() == 1;
+    if (deep && q.offset < 600) || (!deep && q.offset > 60) {
+        return Ok(None);
+    }
+    let first = quote(&terms[0]);
+    if db
+        .prepare_cached("SELECT 1 FROM names WHERE names MATCH ? LIMIT 1")?
+        .exists([&first])?
+    {
+        return Ok(None);
+    }
+    if deep {
+        let mut stmt = db.prepare_cached(
+            "SELECT rowid FROM docs WHERE docs MATCH ? ORDER BY rowid DESC LIMIT ? OFFSET ?",
+        )?;
+        return stmt
+            .query_map((&first, PAGE + 1, q.offset), |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()
+            .map(Some);
+    }
+    let order = match q.sort.as_str() {
+        "size" => "size DESC,id DESC",
+        "recent" | "" | "relevance" => "modified DESC,id DESC",
+        "oldest" => "modified,id",
+        _ => return Ok(None),
+    };
+    // Bound work for sparse terms. FTS5 can intersect a narrow rowid
+    // range in one pass when recent files have contiguous IDs.
+    let mut ordered =
+        db.prepare_cached(&format!("SELECT id FROM files ORDER BY {order} LIMIT 384"))?;
+    let ids = ordered
+        .query_map([], |r| r.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let needed = q.offset as usize + PAGE + 1;
+    if ids.len() < needed {
+        return Ok(None);
+    }
+    let min = *ids.iter().min().unwrap();
+    let max = *ids.iter().max().unwrap();
+    let mut matched = ids;
+    for (i, term) in terms.iter().enumerate() {
+        let pattern = quote(term);
+        if max - min < 4096 {
+            let mut rows = std::collections::HashSet::new();
+            for table in if i == 0 {
+                &["docs"][..]
+            } else {
+                &["docs", "names"][..]
+            } {
+                let mut stmt = db.prepare_cached(&format!(
+                    "SELECT rowid FROM {table} WHERE {table} MATCH ? AND rowid BETWEEN ? AND ?"
+                ))?;
+                for id in stmt.query_map((&pattern, min, max), |r| r.get::<_, i64>(0))? {
+                    rows.insert(id?);
+                }
+            }
+            matched.retain(|id| rows.contains(id));
+        } else {
+            if terms.len() > 1 {
+                return Ok(None);
+            }
+            let mut stmt =
+                db.prepare_cached("SELECT 1 FROM docs WHERE rowid=? AND docs MATCH ?")?;
+            let mut hits = Vec::new();
+            for id in matched {
+                if stmt.exists((id, &pattern))? {
+                    hits.push(id);
+                }
+                if hits.len() == needed {
+                    break;
+                }
+            }
+            matched = hits;
+        }
+        if matched.len() < needed {
+            return Ok(None);
+        }
+    }
+    Ok(Some(matched[q.offset as usize..needed].to_vec()))
+}
+
 impl Database {
     pub fn search(&self, q: &Query) -> Result<Page, String> {
         let now = Instant::now();
@@ -265,7 +366,23 @@ impl Database {
         args.push(((PAGE + 1) as i64).into());
         args.push(i64::from(q.offset).into());
         let get = || -> rusqlite::Result<Vec<Hit>> {
-            let mut stmt = self.0.prepare_cached(&sql)?;
+            let tx = self.0.unchecked_transaction()?;
+            let sql = if let Some(ids) = ordered_page(&tx, q, &terms, &base)? {
+                if ids.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let rows = (0..ids.len())
+                    .map(|i| format!("({i},?)"))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                args = ids.into_iter().map(Value::Integer).collect();
+                format!(
+                    "WITH page(pos,id) AS (VALUES {rows}) SELECT files.id,path,category,size,created,modified,status FROM page JOIN files USING(id) ORDER BY pos"
+                )
+            } else {
+                sql
+            };
+            let mut stmt = tx.prepare_cached(&sql)?;
             let mut rows = stmt.query(params_from_iter(args))?;
             let mut hits = Vec::new();
             let snippet_query = terms

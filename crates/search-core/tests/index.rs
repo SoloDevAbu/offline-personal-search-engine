@@ -316,3 +316,59 @@ fn bounded_decoding_and_settings_survive_restart() {
     assert!(hits(&e, "sample").is_empty());
     assert_eq!(hits(&e, "source")[0].status, "Metadata only");
 }
+
+#[test]
+fn ordered_pages_match_general_query_after_commits() {
+    let tmp = fixture();
+    let (e, root, id) = setup(tmp.path());
+    for i in 0..750 {
+        let name = if i % 2 == 0 { "combine" } else { "sample" };
+        let text = if i % 2 == 0 {
+            "testneedle"
+        } else {
+            "testneedle combine"
+        };
+        fs::write(root.join(format!("{name}{i}.txt")), text).unwrap();
+    }
+    scan(&e);
+    let compare = |text: &str, sort: &str, offset: u32| {
+        let fetch = |text: String| {
+            let page = e
+                .search(&Query {
+                    text,
+                    sort: sort.into(),
+                    offset,
+                })
+                .unwrap();
+            (
+                page.more,
+                page.rows.into_iter().map(|h| h.id).collect::<Vec<_>>(),
+            )
+        };
+        // A redundant filter deliberately exercises the general plan.
+        let fast = fetch(text.into());
+        assert_eq!(fast, fetch(format!("{text} size:>0")));
+        fast.1
+    };
+    for sort in ["recent", "size", "oldest", "relevance"] {
+        let first = compare("testneedle combine", sort, 0);
+        assert_eq!(first.len(), 60);
+        assert!(
+            compare("testneedle combine", sort, 60)
+                .iter()
+                .all(|i| !first.contains(i))
+        );
+    }
+    let old = compare("testneedle", "relevance", 600);
+    fs::write(root.join("later.txt"), "testneedle").unwrap();
+    e.control(id, Rescan).unwrap();
+    scan(&e);
+    let new = compare("testneedle", "relevance", 600);
+    assert_eq!(old[..59], new[1..]);
+    assert_eq!(compare("testneedle", "relevance", 720).len(), 31);
+    assert!(compare("testneedle absentword", "recent", 0).is_empty());
+    fs::write(root.join("testneedle.txt"), "combine").unwrap();
+    e.control(id, Rescan).unwrap();
+    scan(&e);
+    assert_eq!(hits(&e, "testneedle combine")[0].name, "testneedle.txt");
+}
