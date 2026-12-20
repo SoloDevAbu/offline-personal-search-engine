@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { launch } from "../packaging/installed.mjs";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { measure } from "../benchmarks/run.mjs";
 const full = process.argv[2] === "full";
@@ -67,7 +68,53 @@ for (const name of [
 ])
   check(name);
 const built = check(full ? "build:desktop" : "build");
-if (full) check("test:e2e", built ? undefined : null);
+if (full) {
+  const binary =
+    "target/release/offline-search" +
+    (process.platform === "win32" ? ".exe" : "");
+  const production = check(
+    "production isolation",
+    built
+      ? () => {
+          for (const file of [
+            binary,
+            ...fs
+              .readdirSync("dist", { recursive: true })
+              .filter((f) => f.endsWith(".js"))
+              .map((f) => "dist/" + f),
+          ]) {
+            const bytes = fs.readFileSync(file);
+            for (const marker of [
+              "OFFLINE_SEARCH_FIXTURE",
+              "probe_folder",
+              "profile_mode",
+              "PROBE_DB",
+            ])
+              if (bytes.includes(marker))
+                throw Error("Test control present: " + marker);
+          }
+        }
+      : null,
+  );
+  if (process.env.GITHUB_ACTIONS === "true" && process.platform !== "linux")
+    check(
+      "production window and exit",
+      production ? () => launch(binary) : null,
+    );
+  if (process.env.VERIFY_INSTALLER === "true")
+    check(
+      "installer and cleanup",
+      production
+        ? () =>
+            execFileSync(
+              process.execPath,
+              ["scripts/packaging/build.mjs", "verify"],
+              { stdio: "inherit" },
+            )
+        : null,
+    );
+  check("test:e2e", built ? undefined : null);
+}
 const kind = full ? "full" : "smoke";
 check("perf:" + kind, built ? () => measure(kind) : null);
 check(full ? "bench:search" : "bench:quick");
