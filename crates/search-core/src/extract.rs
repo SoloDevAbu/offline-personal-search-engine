@@ -1,0 +1,207 @@
+use std::{
+    fs::{self, Metadata},
+    io::Read,
+    path::Path,
+    time::UNIX_EPOCH,
+};
+use storage::Entry;
+
+pub fn excluded(p: &Path, rules: &str) -> bool {
+    let name = p
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    matches!(
+        name.as_str(),
+        "node_modules"
+            | ".git"
+            | ".svn"
+            | ".hg"
+            | "target"
+            | "dist"
+            | "build"
+            | "__pycache__"
+            | ".venv"
+            | "cache"
+            | "caches"
+            | ".cache"
+            | "appdata"
+            | "tmp"
+            | "temp"
+            | "windows"
+            | "system"
+            | "system volume information"
+            | "program files"
+            | "program files (x86)"
+            | "library"
+            | "$recycle.bin"
+            | ".trash"
+            | ".trashes"
+            | "trash"
+            | ".ssh"
+            | ".aws"
+            | ".gnupg"
+            | ".azure"
+            | ".kube"
+            | ".config"
+            | ".npmrc"
+            | ".netrc"
+            | ".docker"
+            | "credentials"
+            | "id_rsa"
+            | "id_ed25519"
+            | "etc"
+            | "usr"
+            | "proc"
+            | "dev"
+            | "sys"
+            | "private"
+            | "var"
+            | "com.solodevabu.offlinesearch"
+    ) || name.starts_with(".env")
+        || name.starts_with("foundation.sqlite")
+        || name.starts_with(".trash-")
+        || [".key", ".pem", ".p12", ".pfx", ".kdbx", ".icloud", ".tmp"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+        || rules
+            .lines()
+            .any(|s| !s.trim().is_empty() && name == s.trim())
+}
+pub fn unsafe_entry(m: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if m.file_attributes() & (0x400 | 0x1000 | 0x40000 | 0x400000) != 0 {
+            return true;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        if m.st_flags() & 0x40000000 != 0 {
+            return true;
+        }
+    }
+    m.file_type().is_symlink()
+}
+pub fn identity(m: &Metadata) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        format!("{}:{}", m.dev(), m.ino())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        format!("{}", m.creation_time())
+    }
+}
+pub fn stamp(m: &Metadata) -> i64 {
+    m.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |v| v.as_nanos() as i64)
+}
+fn kind(ext: &str) -> (&'static str, bool) {
+    match ext {
+        "txt" | "md" | "markdown" | "csv" | "tsv" | "json" | "xml" | "rs" | "py" | "js" | "jsx"
+        | "ts" | "tsx" | "go" | "c" | "h" | "cpp" | "cs" | "java" | "css" | "html" | "sh"
+        | "rb" | "swift" | "php" | "toml" | "yaml" | "yml" | "sql" | "kt" => ("document", true),
+        "pdf" | "docx" | "doc" | "ppt" | "pptx" | "xls" | "xlsx" | "odt" | "rtf" => {
+            ("document", false)
+        }
+        "png" | "jpg" | "jpeg" | "gif" | "svg" | "heic" | "webp" | "bmp" | "tiff" => {
+            ("image", false)
+        }
+        "mp4" | "mov" | "mkv" | "avi" | "webm" => ("video", false),
+        "mp3" | "wav" | "flac" | "m4a" | "ogg" => ("audio", false),
+        "zip" | "tar" | "gz" | "rar" | "7z" => ("archive", false),
+        _ => ("other", false),
+    }
+}
+pub fn extract(p: &Path, m: &Metadata, cap: usize, stop: impl Fn() -> bool) -> Entry {
+    let (category, supported) = kind(
+        &p.extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase(),
+    );
+    let mut entry = Entry {
+        path: p.to_owned(),
+        size: m.len() as i64,
+        created: m
+            .created()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|t| t.as_secs() as i64),
+        stamp: stamp(m),
+        identity: identity(m),
+        category,
+        status: "Metadata only",
+        text: None,
+    };
+    if !supported || cap == 0 {
+        return entry;
+    }
+    entry.status = "Unreadable";
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL
+        options.custom_flags(0x00200000 | 0x00100000);
+    }
+    let Ok(mut f) = options.open(p) else {
+        return entry;
+    };
+    if !f
+        .metadata()
+        .is_ok_and(|now| now.is_file() && !unsafe_entry(&now) && identity(&now) == entry.identity)
+    {
+        return entry;
+    }
+    let mut buf = Vec::new();
+    let mut chunk = [0; 16384];
+    while buf.len() < cap {
+        if stop() {
+            return entry;
+        }
+        let n = chunk.len().min(cap - buf.len());
+        match f.read(&mut chunk[..n]) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(_) => return entry,
+        }
+    }
+    if !f
+        .metadata()
+        .is_ok_and(|now| now.len() == m.len() && stamp(&now) == entry.stamp)
+    {
+        return entry;
+    }
+    let truncated = m.len() > cap as u64;
+    if truncated
+        && let Err(e) = std::str::from_utf8(&buf)
+        && e.error_len().is_none()
+    {
+        buf.truncate(e.valid_up_to());
+    }
+    let (text, _, errors) = encoding_rs::UTF_8.decode(&buf);
+    if errors {
+        entry.status = "Invalid encoding"
+    } else if text.chars().any(|c| c.is_control() && !c.is_whitespace()) {
+        entry.status = "Binary"
+    } else {
+        entry.status = if truncated { "Truncated" } else { "Indexed" };
+        entry.text = Some(text.into_owned())
+    }
+    entry
+}
