@@ -373,7 +373,7 @@ export default function App() {
             text={group > 0 ? "type:" + categories[group] + " " + text : text}
             revision={
               state?.locations
-                .map((l) => l.id + l.state + Math.floor(l.processed / 512))
+                .map((l) => l.id + l.state + Math.floor(l.changed / 512))
                 .join() ?? ""
             }
             platform={info?.platform}

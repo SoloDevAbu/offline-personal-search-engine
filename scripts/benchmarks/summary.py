@@ -48,4 +48,7 @@ def summarize(data):
         rows = [q for q in data["sql"] if q[0].startswith("search")]
         summary["database"] = distribution([q[1] for q in rows])
         summary["rust"] = distribution([q[2] for q in rows])
+        if all(len(q)>3 for q in rows):
+            summary["serialize"] = distribution([q[3] for q in rows])
+            summary["scheduleAndWait"] = distribution([q[2]-q[1] for q in rows])
     return summary

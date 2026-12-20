@@ -1,15 +1,39 @@
-import { memo, useEffect, useRef, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useRef,
+  useState,
+  useMemo,
+  useCallback,
+  useLayoutEffect,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { bytes, date, message, type Page } from "../services";
+import { bytes, date, message, type Page, type Hit } from "../services";
 import { Icon } from "./icons";
 
-function highlight(text: string, terms: string[]) {
-  if (import.meta.env.MODE === "probe") performance.mark("highlight");
+// Keep the installed listener stable and publish only committed state.
+function useLatestCallback<T extends unknown[]>(fn: (...args: T) => void) {
+  const latest = useRef(fn);
+  useLayoutEffect(() => {
+    latest.current = fn;
+  });
+  return useCallback((...args: T) => latest.current(...args), []);
+}
+// Continue the sequence across component remounts and WebView reloads.
+let requestId = Math.floor(performance.timeOrigin) * 1000;
+const rowHeight = 76;
+const windowStart = (top: number) =>
+  Math.max(0, Math.floor(top / (4 * rowHeight)) * 4 - 4);
+function pattern(terms: string[]) {
   const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   return escaped.length
-    ? text
-        .split(new RegExp("(" + escaped.join("|") + ")", "gi"))
-        .map((s, i) => (i % 2 ? <mark key={i}>{s}</mark> : s))
+    ? new RegExp("(" + escaped.join("|") + ")", "gi")
+    : null;
+}
+function highlight(text: string, match: RegExp | null) {
+  if (import.meta.env.MODE === "probe") performance.mark("highlight");
+  return match
+    ? text.split(match).map((s, i) => (i % 2 ? <mark key={i}>{s}</mark> : s))
     : text;
 }
 export const Results = memo(function Results({
@@ -29,95 +53,141 @@ export const Results = memo(function Results({
   const [sort, setSort] = useState("relevance");
   const [filter, setFilter] = useState(["", "", ""]);
   const [selected, select] = useState(0);
-  const [top, setTop] = useState(0);
+  const [start, setStart] = useState(0);
   const [copied, setCopied] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const query = [text, ...filter].join(" ").trim();
   const current = page?.rows[selected];
+  const match = useMemo(() => pattern(page?.terms ?? []), [page?.terms]);
+  const displayed = useRef("");
+  const lastInput = useRef(-Infinity);
+  const receive = useLatestCallback(
+    (result: Page, key: string, refresh: boolean) => {
+      if (refresh && !result.rows.length && offset > 0) {
+        setOffset(offset - 60);
+        return;
+      }
+      const next = refresh
+        ? result.rows.findIndex((h) => h.id === current?.id)
+        : -1;
+      select(next < 0 ? 0 : next);
+      if (next < 0 || current?.path !== result.rows[next]?.path)
+        setCopied(false);
+      if (!refresh) {
+        setStart(0);
+        if (list.current) list.current.scrollTop = 0;
+      }
+      displayed.current = key;
+      setPage(result);
+      setBusy(false);
+    },
+  );
   useEffect(() => {
+    const key = JSON.stringify([query, sort, offset]);
+    const refresh = displayed.current === key;
+    const now = performance.now();
+    // Coalesce a typing burst. Navigation and a first input need less delay.
+    const delay = refresh
+      ? 60
+      : !query
+        ? 0
+        : now - lastInput.current < 110
+          ? 72
+          : 24;
+    if (!refresh) {
+      lastInput.current = now;
+      setBusy(true);
+      setError("");
+    }
     let stale = false;
-    setBusy(true);
-    setError("");
+    let active = false;
+    const request = ++requestId;
     const timer = setTimeout(() => {
+      active = true;
       if (import.meta.env.MODE === "probe") performance.mark("dispatch");
-      invoke<Page>("search", { query: { text: query, sort, offset } })
+      invoke<Page>("search", { query: { text: query, sort, offset, request } })
         .then((result) => {
+          active = false;
           if (stale) return;
           if (import.meta.env.MODE === "probe") performance.mark("reply");
-          setPage(result);
-          setBusy(false);
-          select(0);
-          setCopied(false);
-          setTop(0);
-          if (list.current) list.current.scrollTop = 0;
+          receive(result, key, refresh);
         })
         .catch((e) => {
+          active = false;
           if (!stale) {
+            displayed.current = "";
             setPage(undefined);
             setBusy(false);
             setError(message(e));
           }
         });
-    }, 90);
+    }, delay);
     return () => {
       stale = true;
       clearTimeout(timer);
-      void invoke("cancel_search").catch(() => {});
+      if (active) void invoke("cancel_search", { request }).catch(() => {});
     };
   }, [query, sort, offset, revision]);
   useEffect(() => {
     setOffset(0);
   }, [text]);
-  async function action(action: string, hit = current) {
-    if (!hit || busy) return;
-    try {
-      const path = await invoke<string>("file_action", { action, id: hit.id });
-      if (action === "copy") {
-        await navigator.clipboard.writeText(path);
-        setCopied(true);
+  const action = useCallback(
+    async (action: string, hit?: Hit) => {
+      if (!hit || busy) return;
+      try {
+        const path = await invoke<string>("file_action", {
+          action,
+          id: hit.id,
+        });
+        if (action === "copy") {
+          await navigator.clipboard.writeText(path);
+          setCopied(true);
+        }
+      } catch (e) {
+        setError(
+          e instanceof DOMException ? "Clipboard unavailable" : message(e),
+        );
       }
-    } catch (e) {
-      setError(
-        e instanceof DOMException ? "Clipboard unavailable" : message(e),
-      );
-    }
-  }
-  const choose = (i: number) => {
+    },
+    [busy],
+  );
+  const choose = useCallback((i: number) => {
     select(i);
     setCopied(false);
     setError("");
-    list.current
-      ?.querySelector("#file" + i)
-      ?.scrollIntoView?.({ block: "nearest" });
-  };
-  useEffect(() => {
-    function key(e: KeyboardEvent) {
-      if (
-        !page?.rows.length ||
-        busy ||
-        e.target instanceof HTMLSelectElement ||
-        e.target instanceof HTMLButtonElement
-      )
-        return;
-      if (e.key === "Enter") void action("open");
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        const i = Math.max(
-          0,
-          Math.min(
-            page.rows.length - 1,
-            selected + (e.key === "ArrowDown" ? 1 : -1),
-          ),
-        );
-        choose(i);
-        if (list.current && !list.current.querySelector("#file" + i))
-          list.current.scrollTop = i * 76;
+  }, []);
+  const key = useLatestCallback((e: KeyboardEvent) => {
+    if (
+      !page?.rows.length ||
+      busy ||
+      e.target instanceof HTMLSelectElement ||
+      e.target instanceof HTMLButtonElement
+    )
+      return;
+    if (e.key === "Enter") void action("open", current);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const i = Math.max(
+        0,
+        Math.min(
+          page.rows.length - 1,
+          selected + (e.key === "ArrowDown" ? 1 : -1),
+        ),
+      );
+      choose(i);
+      const el = list.current;
+      if (el) {
+        const top = i * rowHeight;
+        if (top < el.scrollTop) el.scrollTop = top;
+        else if (top + rowHeight > el.scrollTop + el.clientHeight)
+          el.scrollTop = top + rowHeight - el.clientHeight;
       }
     }
+  });
+  useEffect(() => {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  });
-  const start = Math.max(0, Math.floor(top / 76) - 3);
+  }, []);
   return (
     <>
       <div className="filters">
@@ -217,77 +287,126 @@ export const Results = memo(function Results({
                 : undefined
             }
             aria-label="Search results"
-            onScroll={(e) => setTop(e.currentTarget.scrollTop)}
+            onScroll={(e) => {
+              const next = windowStart(e.currentTarget.scrollTop);
+              if (next !== start) setStart(next);
+            }}
           >
-            <div style={{ height: (page?.rows.length ?? 0) * 76 }}>
+            <div style={{ height: (page?.rows.length ?? 0) * rowHeight }}>
               {page?.rows.slice(start, start + 24).map((h, k) => (
-                <div
-                  id={"file" + (start + k)}
-                  role="option"
-                  aria-selected={start + k === selected}
+                <Row
                   key={h.id}
-                  style={{ top: (start + k) * 76 }}
-                  onClick={() => choose(start + k)}
-                  onDoubleClick={() => void action("open", h)}
-                >
-                  <i className={h.category}>
-                    <Icon name={h.category} />
-                  </i>
-                  <div>
-                    <strong>{highlight(h.name, page.terms)}</strong>
-                    <small>{highlight(h.parent, page.terms)}</small>
-                    {h.snippet && (
-                      <small>{highlight(h.snippet, page.terms)}</small>
-                    )}
-                  </div>
-                  <div>
-                    <small>{bytes(h.size)}</small>
-                    <small>{date(h.modified)}</small>
-                  </div>
-                </div>
+                  h={h}
+                  i={start + k}
+                  selected={start + k === selected}
+                  match={match}
+                  choose={choose}
+                  action={action}
+                />
               ))}
             </div>
           </div>
         </div>
         {current && (
-          <aside className="inspector">
-            <i className={current.category}>
-              <Icon name={current.category} />
-            </i>
-            <h3>{current.name}</h3>
-            {Object.entries({
-              "File type": current.category,
-              "Full path": current.path,
-              "File size": bytes(current.size),
-              Created: date(current.created),
-              Modified: date(current.modified),
-              "Text extraction": current.status,
-            }).map(([label, value]) => (
-              <div key={label}>
-                <small>{label}</small>
-                {value}
-              </div>
-            ))}
-            <button className="primary" onClick={() => void action("open")}>
-              <Icon name="open" />
-              Open file
-            </button>
-            <button onClick={() => void action("reveal")}>
-              <Icon name="folder" />
-              Reveal in{" "}
-              {platform === "macos"
-                ? "Finder"
-                : platform === "windows"
-                  ? "Explorer"
-                  : "folder"}
-            </button>
-            <button onClick={() => void action("copy")}>
-              <Icon name="copy" />
-              {copied ? "Copied" : "Copy file path"}
-            </button>
-          </aside>
+          <Inspector
+            current={current}
+            platform={platform}
+            copied={copied}
+            action={action}
+          />
         )}
       </section>
     </>
+  );
+});
+
+type Action = (action: string, hit: Hit) => Promise<void>;
+const Row = memo(function Row({
+  h,
+  i,
+  selected,
+  match,
+  choose,
+  action,
+}: {
+  h: Hit;
+  i: number;
+  selected: boolean;
+  match: RegExp | null;
+  choose: (i: number) => void;
+  action: Action;
+}) {
+  return (
+    <div
+      id={"file" + i}
+      role="option"
+      aria-selected={selected}
+      style={{ top: i * rowHeight }}
+      onClick={() => choose(i)}
+      onDoubleClick={() => void action("open", h)}
+    >
+      <i className={h.category}>
+        <Icon name={h.category} />
+      </i>
+      <div>
+        <strong>{highlight(h.name, match)}</strong>
+        <small>{highlight(h.parent, match)}</small>
+        {h.snippet && <small>{highlight(h.snippet, match)}</small>}
+      </div>
+      <div>
+        <small>{bytes(h.size)}</small>
+        <small>{date(h.modified)}</small>
+      </div>
+    </div>
+  );
+});
+const Inspector = memo(function Inspector({
+  current,
+  platform,
+  copied,
+  action,
+}: {
+  current: Hit;
+  platform?: string;
+  copied: boolean;
+  action: Action;
+}) {
+  return (
+    <aside className="inspector">
+      <i className={current.category}>
+        <Icon name={current.category} />
+      </i>
+      <h3>{current.name}</h3>
+      {Object.entries({
+        "File type": current.category,
+        "Full path": current.path,
+        "File size": bytes(current.size),
+        Created: date(current.created),
+        Modified: date(current.modified),
+        "Text extraction": current.status,
+      }).map(([label, value]) => (
+        <div key={label}>
+          <small>{label}</small>
+          {value}
+        </div>
+      ))}
+      <button className="primary" onClick={() => void action("open", current)}>
+        <Icon name="open" />
+        Open file
+      </button>
+      <button onClick={() => void action("reveal", current)}>
+        <Icon name="folder" />
+        Reveal in{" "}
+        {platform === "macos"
+          ? "Finder"
+          : platform === "windows"
+            ? "Explorer"
+            : "folder"}
+      </button>
+      <button onClick={() => void action("copy", current)}>
+        <Icon name="copy" />
+        {copied ? "Copied" : "Copy file path"}
+      </button>
+    </aside>
   );
 });

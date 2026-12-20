@@ -50,10 +50,14 @@ fn launch(app: &tauri::AppHandle) -> CommandResult<Snapshot> {
 }
 #[tauri::command]
 async fn manage(app: tauri::AppHandle, id: i64, action: Action) -> CommandResult<Snapshot> {
-    app.state::<Index>()
-        .control(id, action)
-        .map_err(|_| "Could not update location")?;
-    launch(&app)
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Index>()
+            .control(id, action)
+            .map_err(|_| "Could not update location")?;
+        launch(&app)
+    })
+    .await
+    .map_err(|_| "Location task failed")?
 }
 #[tauri::command]
 async fn preferences(
@@ -62,10 +66,14 @@ async fn preferences(
     cap: usize,
     exclusions: String,
 ) -> CommandResult<Snapshot> {
-    app.state::<Index>()
-        .configure(&theme, cap, &exclusions)
-        .map_err(|_| "Could not save settings")?;
-    launch(&app)
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Index>()
+            .configure(&theme, cap, &exclusions)
+            .map_err(|_| "Could not save settings")?;
+        launch(&app)
+    })
+    .await
+    .map_err(|_| "Settings task failed")?
 }
 #[tauri::command]
 async fn add_folder(app: tauri::AppHandle, suggestion: String) -> CommandResult<Snapshot> {
@@ -118,27 +126,52 @@ async fn add_folder(app: tauri::AppHandle, suggestion: String) -> CommandResult<
     }
     launch(&app)
 }
+#[derive(serde::Deserialize)]
+struct Request {
+    request: u64,
+    #[serde(flatten)]
+    query: Query,
+}
 #[tauri::command]
-async fn search(app: tauri::AppHandle, query: Query) -> CommandResult<Page> {
+async fn search(app: tauri::AppHandle, query: Request) -> CommandResult<Page> {
     #[cfg(feature = "probe")]
     let start = std::time::Instant::now();
-    let answer = app.state::<Index>().search(&query);
+    let index = app.state::<Index>().inner().clone();
+    let answer = tauri::async_runtime::spawn_blocking(move || {
+        index.search_request(query.request, &query.query)
+    })
+    .await
+    .map_err(|_| "Search unavailable")?;
     #[cfg(feature = "probe")]
-    if std::env::var_os("PROFILE_MODE").is_some() {
-        if let Ok(page) = &answer {
-            println!("SQL {} {}", page.ms, start.elapsed().as_secs_f64() * 1000.);
-        }
+    if std::env::var_os("PROFILE_MODE").is_some()
+        && let Ok(page) = &answer
+    {
+        let rust_ms = start.elapsed().as_secs_f64() * 1000.;
+        let timer = std::time::Instant::now();
+        // Estimate serialization independently without changing the Tauri wire format.
+        let _body = tauri::ipc::IpcResponse::body(page).map_err(|_| "Serialization failed")?;
+        println!(
+            "SQL {} {} {}",
+            page.ms,
+            rust_ms,
+            timer.elapsed().as_secs_f64() * 1000.
+        );
     }
     answer
 }
 #[tauri::command]
-fn cancel_search(index: tauri::State<'_, Index>) {
-    index.cancel_search()
+fn cancel_search(index: tauri::State<'_, Index>, request: u64) {
+    index.cancel_request(request)
 }
 #[tauri::command]
 async fn file_action(app: tauri::AppHandle, id: i64, action: String) -> CommandResult<String> {
-    let p = app
-        .state::<Index>()
+    let index = app.state::<Index>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || operate(&index, id, &action))
+        .await
+        .map_err(|_| "File task failed")?
+}
+fn operate(index: &Engine, id: i64, action: &str) -> CommandResult<String> {
+    let p = index
         .authorized(id)
         .map_err(|_| "File changed or unavailable. Rescan this folder.")?;
     if action == "copy" {

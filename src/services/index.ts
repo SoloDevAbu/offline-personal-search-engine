@@ -50,11 +50,12 @@ export const bytes = (n: number) =>
     : n < 1048576
       ? (n / 1024).toFixed(1) + " KB"
       : (n / 1048576).toFixed(1) + " MB";
+let formatter: Intl.DateTimeFormat | undefined;
 export const date = (n: number | null) =>
-  n
-    ? new Date(n * 1000).toLocaleDateString(undefined, {
+  n === null
+    ? "Unavailable"
+    : (formatter ??= new Intl.DateTimeFormat(undefined, {
         month: "short",
         day: "numeric",
         year: "numeric",
-      })
-    : "Unavailable";
+      })).format(n * 1000);

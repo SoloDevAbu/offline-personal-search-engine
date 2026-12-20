@@ -372,3 +372,19 @@ fn ordered_pages_match_general_query_after_commits() {
     scan(&e);
     assert_eq!(hits(&e, "testneedle combine")[0].name, "testneedle.txt");
 }
+
+#[test]
+fn cancellation_is_ordered_even_when_ipc_is_reversed() {
+    let t = fixture();
+    let (e, _, _) = setup(t.path());
+    let q = Query::default();
+    e.cancel_request(10);
+    assert!(e.search_request(10, &q).is_err());
+    e.search_request(12, &q).unwrap();
+    e.cancel_request(11);
+    assert!(e.search_request(11, &q).is_err());
+    e.search_request(13, &q).unwrap();
+    assert!(e.search_request(13, &q).is_err());
+    e.cancel_request(13);
+    e.search_request(14, &q).unwrap();
+}

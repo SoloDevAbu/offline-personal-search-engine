@@ -227,6 +227,23 @@ impl Engine {
     }
     pub fn search(&self, q: &Query) -> Result<Page, String> {
         let serial = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
+        self.run_search(serial, q)
+    }
+    // IPC delivery and blocking-pool scheduling can reorder requests. Odd
+    // values retire only their corresponding even request and older work.
+    pub fn cancel_request(&self, request: u64) {
+        if let Some(serial) = request.checked_mul(2) {
+            self.latest.fetch_max(serial + 1, Ordering::AcqRel);
+        }
+    }
+    pub fn search_request(&self, request: u64, q: &Query) -> Result<Page, String> {
+        let serial = request.checked_mul(2).ok_or("Invalid request")?;
+        if self.latest.fetch_max(serial, Ordering::AcqRel) >= serial {
+            return Err("Cancelled".into());
+        }
+        self.run_search(serial, q)
+    }
+    fn run_search(&self, serial: u64, q: &Query) -> Result<Page, String> {
         let db = self.reader.lock().unwrap();
         let latest = self.latest.clone();
         if latest.load(Ordering::Acquire) != serial {
@@ -234,7 +251,9 @@ impl Engine {
         }
         db.connection()
             .progress_handler(1000, Some(move || latest.load(Ordering::Acquire) != serial));
-        db.search(q)
+        let result = db.search(q);
+        db.connection().progress_handler(0, None::<fn() -> bool>);
+        result
     }
     pub fn authorized(&self, id: i64) -> Result<PathBuf> {
         let lock = self.db.lock().unwrap();
