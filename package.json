@@ -20,6 +20,8 @@
     "test:native": "node scripts/benchmarks/run.mjs native",
     "build": "vite build",
     "build:desktop": "tauri build --no-bundle -- --locked",
+    "bench:quick": "node scripts/benchmarks/workload.mjs smoke",
+    "bench:search": "node scripts/benchmarks/workload.mjs full",
     "perf:smoke": "node scripts/benchmarks/run.mjs smoke",
     "perf:full": "node scripts/benchmarks/run.mjs full",
     "perf:compare": "node scripts/benchmarks/compare.mjs",

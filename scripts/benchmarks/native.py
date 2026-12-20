@@ -12,8 +12,8 @@ import time
 import psutil
 
 
-def capture():
-    path = str(Path("reports/native.png").absolute())
+def capture(name="native"):
+    path = str(Path(f"reports/{name}.png").absolute())
     if sys.platform == "linux":
         subprocess.run(["import", "-window", "Offline Personal Search Engine", path], check=True, timeout=3)
     elif sys.platform == "darwin":
@@ -38,7 +38,14 @@ def run(first):
 
     def read():
         for line in process.stdout:
-            if line.startswith("READY "):
+            if line.startswith("SHOT metrics "):
+                elapsed, frame = map(float,line.split()[2:])
+                Path("reports/interaction.json").write_text(json.dumps({"inputToPaintMs":elapsed,"frameMs":frame}))
+            elif line.startswith("SHOT ") and sys.platform=="linux":
+                name = line.split()[1]
+                if name in {"onboarding","locations","indexing","results","inspector","light","dark"}:
+                    capture(name)
+            elif line.startswith("READY "):
                 events.put((time.monotonic(), *map(float, line.split()[1:])))
 
     threading.Thread(target=read, daemon=True).start()
@@ -86,4 +93,21 @@ def run(first):
 
 with tempfile.TemporaryDirectory() as data:
     os.environ["XDG_DATA_HOME"] = data
-    print(json.dumps([run(i == 0) for i in range(int(sys.argv[2]))]))
+    os.environ["PROBE_DB"] = str(Path(data)/"startup")
+    runs = [run(i == 0) for i in range(int(sys.argv[2]))]
+    if len(runs) == 4 or os.getenv("TEST_INTERFACE"):
+        os.environ["PROBE_DB"] = str(Path(data)/"feature")
+        fixture = Path(data)/"Field notes"
+        fixture.mkdir()
+        for i in range(1200):
+            name = f"Research {i:02} – Architecture.md" if i<12 else f"Journal {i}.txt"
+            text = "Notes on distributed systems and databases" if i<12 else "Design reviews and product plans. " * 250
+            (fixture/name).write_text(text,encoding="utf-8")
+        os.environ["OFFLINE_SEARCH_FIXTURE"]=str(fixture)
+        Path("reports/interaction.json").unlink(missing_ok=True)
+        usage=run(False)
+        if not Path("reports/interaction.json").exists():
+            raise RuntimeError("Native interaction failed")
+        report=Path("reports/interaction.json")
+        report.write_text(json.dumps({**json.loads(report.read_text()),"functionalRun":usage}))
+    print(json.dumps(runs))

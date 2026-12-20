@@ -70,4 +70,5 @@ const built = check(full ? "build:desktop" : "build");
 if (full) check("test:e2e", built ? undefined : null);
 const kind = full ? "full" : "smoke";
 check("perf:" + kind, built ? () => measure(kind) : null);
+check(full?"bench:search":"bench:quick");
 console.table(results);
