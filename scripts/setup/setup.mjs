@@ -9,16 +9,31 @@ if (
 )
   throw Error("Use Node 24.22.3 and pnpm 11.25.0");
 try {
-  run("rustup", "show", "active-toolchain");
-  run("rustup", "component", "add", "rustfmt", "clippy");
-  pnpm("install", "--frozen-lockfile");
-  const host = execFileSync("rustc", ["-vV"], { encoding: "utf8" }).match(
-    /host: (.+)/,
-  )[1];
+  // rustup resolves the project pin and components from rust-toolchain.toml.
+  const host = execFileSync("rustc", ["-vV"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+  })
+    .match(/host: (.+)/)[1]
+    .trim();
+  const installed = execFileSync(
+    "rustup",
+    ["component", "list", "--installed"],
+    { encoding: "utf8" },
+  );
+  const missing = ["rustfmt", "clippy"].filter(
+    (name) => !installed.includes(name + "-"),
+  );
+  if (missing.length) run("rustup", "component", "add", ...missing);
+  // Let the package managers check manifests and integrity even on warm runs.
+  pnpm("install", "--frozen-lockfile", "--prefer-offline");
   run("cargo", "fetch", "--locked", "--target", host);
-  if (!existsSync("/usr/bin/chromium"))
-    pnpm("exec", "playwright", "install", "chromium");
-  pnpm("run", "doctor");
+  if (
+    !existsSync("/usr/bin/chromium") &&
+    !existsSync((await import("@playwright/test")).chromium.executablePath())
+  )
+    pnpm("exec", "playwright", "install", "--no-shell", "chromium");
+  await import("./doctor.mjs");
 } catch (e) {
   console.error(
     "Check rustup, native SDKs, Python psutil and registry access. See docs/ENVIRONMENT_SETUP.md.",
