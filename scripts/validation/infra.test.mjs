@@ -114,6 +114,25 @@ test("unknown changes and milestones retain full coverage", () => {
   assert(plan([], { inputs: { platform: "acceptance" } }).installer);
   assert(!plan([], {}, "linux").installer);
 });
+test("Windows validation preserves MSVC command resolution and all acceptance flags", () => {
+  for (const job of [pr.jobs.verify, manual.jobs.native]) {
+    const launch = job.steps.filter((step) =>
+      step.run?.includes("pnpm verify:full"),
+    );
+    assert.equal(launch.length, 2);
+    const [unix, windows] = launch;
+    assert.match(unix.if, /runner.os != 'Windows'/);
+    assert.match(windows.if, /runner.os == 'Windows'/);
+    assert.equal(windows.shell, "pwsh");
+    assert.match(windows.run, /Get-Command link.exe/);
+    assert.match(windows.run, /exit \$LASTEXITCODE/);
+    assert.deepEqual(windows.env, unix.env);
+    assert.equal(
+      windows.env.VERIFY_INSTALLER,
+      "${{ steps.scope.outputs.installer }}",
+    );
+  }
+});
 test("desktop allows local resources and no plugin permissions", () => {
   const read = (name) =>
     JSON.parse(fs.readFileSync("src-tauri/" + name, "utf8"));

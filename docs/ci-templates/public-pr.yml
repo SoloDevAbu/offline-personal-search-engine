@@ -60,13 +60,13 @@ jobs:
       - if: steps.scope.outputs.full == 'true' && runner.os != 'Linux'
         run: pnpm run setup
       - name: Full validation and selected installer checks
-        if: steps.scope.outputs.full == 'true'
+        if: steps.scope.outputs.full == 'true' && runner.os != 'Windows'
         shell: bash
         run: |
           set -o pipefail
           mkdir -p reports
           pnpm verify:full 2>&1 | tee reports/validation.log
-        env:
+        env: &verification
           OFFLINE_PROBE: "1"
           OS_INTERACTIONS: "1"
           RELEASE_TEST_HOST: ${{ steps.scope.outputs.installer == 'true' && '1' || '0' }}
@@ -74,6 +74,18 @@ jobs:
           BENCH_CLASS: github-${{ matrix.os }}
           CARGO_BUILD_JOBS: "2"
           PYTHONUTF8: "1"
+      # Git Bash prepends its own link.exe ahead of the MSVC linker.
+      - name: Full validation and selected installer checks with MSVC
+        if: steps.scope.outputs.full == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        env: *verification
+        run: |
+          if ((Get-Command link.exe).Source -notlike '*\MSVC\*\bin\Host*\x64\link.exe') {
+            throw 'MSVC x64 linker must be first on PATH'
+          }
+          New-Item -ItemType Directory -Force reports | Out-Null
+          pnpm verify:full 2>&1 | Tee-Object -FilePath reports/validation.log
+          exit $LASTEXITCODE
       - name: Report local evidence
         if: always() && steps.scope.outputs.full == 'true'
         run: node scripts/validation/summary.mjs
