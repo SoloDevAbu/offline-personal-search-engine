@@ -134,7 +134,7 @@ if (process.env.GITHUB_ACTIONS === "true") {
       .split(/\r?\n/)
       .filter(
         (line) =>
-          /^(?:error(?:\[E\d+\])?:|[\w.]*Error:|thread '.+' panicked at|test [\w:]+ \.\.\. FAILED|.*\bfailed window|.*Error: Command failed:|.*\.ps1 : |.*\bfatal error:|session |soak |restart |.*\bfailed to bundle|.*bwrap:|.*\bBudget exceeded)/i.test(
+          /^(?:perf:full |installer and cleanup |production window and exit |.*(?:[A-Za-z]+Error|assertion failed|Error: linking)|error(?:\[E\d+\])?:|[\w.]*Error:|thread '.+' panicked at|test [\w:]+ \.\.\. FAILED|.*\bfailed window|.*Error: Command failed:|.*\.ps1 : |.*\bfatal error:|session |soak |restart |.*\bfailed to bundle|.*bwrap:|.*\bBudget exceeded)/i.test(
             line,
           ) && !/https?:|token=|secret|authorization|password/i.test(line),
       )
