@@ -274,6 +274,22 @@ fn measured(window: tauri::WebviewWindow, ipc: f64, render: f64, done: bool) -> 
 pub fn run() {
     let builder = tauri::Builder::default()
         .setup(|app| {
+            // Without a GPU the accelerated compositor can spin several
+            // software raster threads for seconds after each scroll.
+            #[cfg(target_os = "linux")]
+            if !std::path::Path::new("/dev/dri").exists()
+                && !std::path::Path::new("/dev/nvidia0").exists()
+                && std::env::var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_none()
+                && let Some(window) = app.get_webview_window("main")
+            {
+                window.with_webview(|webview| {
+                    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+                    if let Some(settings) = webview.inner().settings() {
+                        settings
+                            .set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+                    }
+                })?;
+            }
             let dir = app.path().app_local_data_dir()?;
             #[cfg(feature = "probe")]
             let dir = std::env::var_os("PROBE_DB")

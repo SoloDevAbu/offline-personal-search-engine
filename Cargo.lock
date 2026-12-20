@@ -2077,6 +2077,7 @@ dependencies = [
  "storage",
  "tauri",
  "tauri-build",
+ "webkit2gtk",
 ]
 
 [[package]]

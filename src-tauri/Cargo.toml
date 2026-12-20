@@ -12,6 +12,7 @@ serde = { version = "1", features = ["derive"] }
 
 [target.'cfg(target_os="linux")'.dependencies]
 gtk = "0.19"
+webkit2gtk = { version = "3", features = ["v2_16"] }
 
 [target.'cfg(not(target_os="linux"))'.dependencies]
 rfd = { version = "0.16", default-features = false }
