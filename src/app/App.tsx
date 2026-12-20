@@ -31,6 +31,17 @@ const categories = [
 ];
 const active = (l: Location) =>
   ["Indexing", "Queued", "Paused", "Cancelling"].includes(l.state);
+const pauseAction = (l: Location) =>
+  l.state === "Paused" ? "Resume" : "Pause";
+function locationActions(l: Location) {
+  if (!l.enabled) return ["Enable", "Remove"];
+  const jobs = !active(l)
+    ? ["Rescan", "Rebuild"]
+    : l.state === "Cancelling"
+      ? []
+      : [pauseAction(l), "Cancel"];
+  return [...jobs, "Disable", "Remove"];
+}
 export default function App() {
   const [state, setSnapshot] = useState<Snapshot>();
   const update = (next: Snapshot) =>
@@ -128,10 +139,8 @@ export default function App() {
     void command("manage", { id, action });
   };
   const pause = (l: Location) => (
-    <button
-      onClick={() => control(l.id, l.state === "Paused" ? "Resume" : "Pause")}
-    >
-      {l.state === "Paused" ? "Resume" : "Pause"}
+    <button onClick={() => control(l.id, pauseAction(l))}>
+      {pauseAction(l)}
     </button>
   );
   const addButton = (
@@ -242,27 +251,7 @@ export default function App() {
                   {l.changed} updated · {l.errors} errors
                 </p>
                 <div className="buttons">
-                  {l.enabled &&
-                    (active(l) ? (
-                      l.state !== "Cancelling" && (
-                        <>
-                          {pause(l)}
-                          <button onClick={() => control(l.id, "Cancel")}>
-                            Cancel
-                          </button>
-                        </>
-                      )
-                    ) : (
-                      <>
-                        <button onClick={() => control(l.id, "Rescan")}>
-                          Rescan
-                        </button>
-                        <button onClick={() => control(l.id, "Rebuild")}>
-                          Rebuild
-                        </button>
-                      </>
-                    ))}
-                  {[l.enabled ? "Disable" : "Enable", "Remove"].map((a) => (
+                  {locationActions(l).map((a) => (
                     <button key={a} onClick={() => control(l.id, a)}>
                       {a}
                     </button>

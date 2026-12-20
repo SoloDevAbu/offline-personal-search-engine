@@ -91,6 +91,8 @@ def profile(binary, directory, fixture):
     for mode in ("session", "restart"):
         result[mode] = trace(binary, env, mode)
         result[mode]["summary"] = summarize(result[mode])
+        if mode == "session" and len(result[mode]["events"]) != 13:
+            raise RuntimeError("Incomplete feature trace")
         Path("reports/desktop.json").write_text(json.dumps(result))
 
 

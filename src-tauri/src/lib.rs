@@ -273,7 +273,18 @@ async fn probe_folder(app: tauri::AppHandle) -> CommandResult<bool> {
 #[cfg(feature = "probe")]
 #[tauri::command]
 fn profile_mode() -> String {
-    std::env::var("PROFILE_MODE").unwrap_or_default()
+    let Some(dir) = std::env::var_os("PROBE_DB").map(PathBuf::from) else {
+        return String::new();
+    };
+    let Some(fixture) = std::env::var_os("OFFLINE_SEARCH_FIXTURE").map(PathBuf::from) else {
+        return String::new();
+    };
+    if dir.is_absolute() && dir.ends_with("profile") && fixture == dir.with_file_name("Field notes")
+    {
+        std::env::var("PROFILE_MODE").unwrap_or_default()
+    } else {
+        String::new()
+    }
 }
 #[cfg(feature = "probe")]
 #[tauri::command]

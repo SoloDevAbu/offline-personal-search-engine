@@ -146,6 +146,30 @@ export async function profile(mode: string, ipc: number) {
     await wait(round === 2 ? 15000 : 4000);
     await report({ name: "recovery", counts: counts() });
   }
+  // This probe has its own new database and a single generated folder.
+  find('nav [aria-label="Indexed Locations"]')!.click();
+  await until(() => find("article"));
+  for (let id = 1; id <= 3; id++) {
+    await signal("remove" + id);
+    const empty = await invoke<{ total: number; locations: unknown[] }>(
+      "manage",
+      { id, action: "Remove" },
+    );
+    if (empty.total || empty.locations.length)
+      throw Error("Fixture was not removed");
+    await signal("reindex" + id);
+    await invoke("probe_folder");
+    await until(() => find("footer [title]"));
+    await until(() => find("article")?.textContent?.includes("Completed"));
+    if (
+      !find("article")?.textContent?.includes(
+        "1200 checked · 1200 updated · 0 errors",
+      )
+    )
+      throw Error("Incomplete rescan");
+    await signal("settled" + id);
+    await wait(4000);
+  }
   await signal("done");
   return finish();
 }

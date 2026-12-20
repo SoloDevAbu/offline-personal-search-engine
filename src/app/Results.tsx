@@ -12,7 +12,7 @@ import { bytes, date, message, type Page, type Hit } from "../services";
 import { Icon } from "./icons";
 
 // Keep the installed listener stable and publish only committed state.
-function useLatestCallback<T extends unknown[]>(fn: (...args: T) => void) {
+function useLatestCallback<T extends unknown[], R>(fn: (...args: T) => R) {
   const latest = useRef(fn);
   useLayoutEffect(() => {
     latest.current = fn;
@@ -131,26 +131,23 @@ export const Results = memo(function Results({
   useEffect(() => {
     setOffset(0);
   }, [text]);
-  const action = useCallback(
-    async (action: string, hit?: Hit) => {
-      if (!hit || busy) return;
-      try {
-        const path = await invoke<string>("file_action", {
-          action,
-          id: hit.id,
-        });
-        if (action === "copy") {
-          await navigator.clipboard.writeText(path);
-          setCopied(true);
-        }
-      } catch (e) {
-        setError(
-          e instanceof DOMException ? "Clipboard unavailable" : message(e),
-        );
+  const action = useLatestCallback(async (action: string, hit?: Hit) => {
+    if (!hit || busy) return;
+    try {
+      const path = await invoke<string>("file_action", {
+        action,
+        id: hit.id,
+      });
+      if (action === "copy") {
+        await navigator.clipboard.writeText(path);
+        setCopied(true);
       }
-    },
-    [busy],
-  );
+    } catch (e) {
+      setError(
+        e instanceof DOMException ? "Clipboard unavailable" : message(e),
+      );
+    }
+  });
   const choose = useCallback((i: number) => {
     select(i);
     setCopied(false);
@@ -390,23 +387,29 @@ const Inspector = memo(function Inspector({
           {value}
         </div>
       ))}
-      <button className="primary" onClick={() => void action("open", current)}>
-        <Icon name="open" />
-        Open file
-      </button>
-      <button onClick={() => void action("reveal", current)}>
-        <Icon name="folder" />
-        Reveal in{" "}
-        {platform === "macos"
-          ? "Finder"
-          : platform === "windows"
-            ? "Explorer"
-            : "folder"}
-      </button>
-      <button onClick={() => void action("copy", current)}>
-        <Icon name="copy" />
-        {copied ? "Copied" : "Copy file path"}
-      </button>
+      {[
+        ["open", "open", "Open file"],
+        [
+          "reveal",
+          "folder",
+          "Reveal in " +
+            (platform === "macos"
+              ? "Finder"
+              : platform === "windows"
+                ? "Explorer"
+                : "folder"),
+        ],
+        ["copy", "copy", copied ? "Copied" : "Copy file path"],
+      ].map(([name, icon, label]) => (
+        <button
+          key={name}
+          className={name === "open" ? "primary" : undefined}
+          onClick={() => void action(name, current)}
+        >
+          <Icon name={icon} />
+          {label}
+        </button>
+      ))}
     </aside>
   );
 });
