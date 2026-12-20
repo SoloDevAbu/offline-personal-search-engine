@@ -181,10 +181,15 @@ pub fn extract(p: &Path, m: &Metadata, cap: usize, stop: impl Fn() -> bool) -> E
             Err(_) => return entry,
         }
     }
-    if !f
-        .metadata()
-        .is_ok_and(|now| now.len() == m.len() && stamp(&now) == entry.stamp)
-    {
+    // An atomic rename can leave the open handle unchanged while the
+    // selected path refers to a different file. Retry on next rescan.
+    if !p.symlink_metadata().is_ok_and(|now| {
+        now.is_file()
+            && !unsafe_entry(&now)
+            && identity(&now) == entry.identity
+            && now.len() == m.len()
+            && stamp(&now) == entry.stamp
+    }) {
         return entry;
     }
     let truncated = m.len() > cap as u64;
@@ -204,4 +209,34 @@ pub fn extract(p: &Path, m: &Metadata, cap: usize, stop: impl Fn() -> bool) -> E
         entry.text = Some(text.into_owned())
     }
     entry
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    #[test]
+    fn replacement_during_read_cannot_publish_old_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("draft.txt");
+        let replacement = tmp.path().join("replacement.txt");
+        fs::write(&p, "old content".repeat(4096)).unwrap();
+        fs::write(&replacement, "changed").unwrap();
+        let calls = Cell::new(0);
+        let entry = extract(&p, &p.metadata().unwrap(), 65536, || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                fs::rename(&replacement, &p).unwrap();
+            }
+            false
+        });
+        assert_eq!(entry.status, "Unreadable");
+        assert!(entry.text.is_none());
+    }
+    #[test]
+    fn placeholder_and_key_names_are_excluded() {
+        for name in [".note.icloud", "doc.iCloud", "secret.pem", "ID_ED25519"] {
+            assert!(excluded(Path::new(name), ""));
+        }
+    }
 }

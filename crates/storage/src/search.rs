@@ -391,19 +391,31 @@ impl Database {
                 .map(|t| quote(t))
                 .collect::<Vec<_>>()
                 .join(" OR ");
-            let mut snippet = self.0.prepare_cached(
-                "SELECT snippet(docs,0,'','','…',14) FROM docs WHERE rowid=? AND docs MATCH ?",
-            )?;
+            // FTS snippet scoring is expensive on highly repetitive documents.
+            // Only bypass scoring for a full, space-delimited single term
+            // already visible in the opening excerpt of a long document.
+            let early = terms.len() == 1 && needle.bytes().all(|b| b.is_ascii_alphanumeric());
+            let mut snippet = self.0.prepare_cached(if early {
+                "SELECT CASE WHEN length(CAST(body AS BLOB))>1024
+                 AND instr(' '||lower(substr(body,1,140)), ' '||?3||' ')>0
+                 THEN substr(body,1,160)||'…' ELSE snippet(docs,0,'','','…',14) END
+                 FROM docs WHERE rowid=?1 AND docs MATCH ?2"
+            } else {
+                "SELECT snippet(docs,0,'','','…',14) FROM docs WHERE rowid=?1 AND docs MATCH ?2"
+            })?;
             while let Some(row) = rows.next()? {
                 let p = path(row.get(1)?);
                 let id = row.get(0)?;
-                let text = if snippet_query.is_empty() {
+                let text = if snippet_query.is_empty() || hits.len() == PAGE {
                     None
                 } else {
-                    snippet
-                        .query_row((id, &snippet_query), |r| r.get::<_, String>(0))
-                        .optional()?
-                        .map(|v| v.chars().take(300).collect())
+                    if early {
+                        snippet.query_row((id, &snippet_query, &needle), |r| r.get::<_, String>(0))
+                    } else {
+                        snippet.query_row((id, &snippet_query), |r| r.get::<_, String>(0))
+                    }
+                    .optional()?
+                    .map(|v| v.chars().take(300).collect())
                 };
                 hits.push(Hit {
                     id,

@@ -388,3 +388,101 @@ fn cancellation_is_ordered_even_when_ipc_is_reversed() {
     e.cancel_request(13);
     e.search_request(14, &q).unwrap();
 }
+
+#[test]
+fn long_documents_show_early_and_late_matches() {
+    let t = fixture();
+    let (e, r, _) = setup(t.path());
+    fs::write(r.join("early.txt"), "sample Notes ".repeat(512)).unwrap();
+    fs::write(r.join("late.txt"), "footnotes ".repeat(512) + "notes end").unwrap();
+    scan(&e);
+    let rows = hits(&e, "notes");
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        let s = row.snippet.unwrap();
+        assert!(s.chars().count() <= 300);
+        if row.name == "early.txt" {
+            assert!(s.starts_with("sample Notes "));
+        } else {
+            assert!(s.ends_with("notes end"));
+        }
+    }
+}
+
+#[test]
+fn reconnect_and_repeated_controls_preserve_originals() {
+    let t = fixture();
+    let (e, root, id) = setup(t.path());
+    let mut dir = root.clone();
+    for i in 0..9 {
+        dir = dir.join(format!("日本語-notes-{i:02}-archive"));
+    }
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("draft.txt");
+    fs::write(&file, "original").unwrap();
+    for _ in 0..4 {
+        e.drain(|s| {
+            if s.locations[0].state == "Indexing" {
+                e.control(id, Pause).unwrap();
+            }
+        })
+        .unwrap();
+        assert_eq!(e.snapshot().unwrap().locations[0].state, "Paused");
+        e.control(id, Resume).unwrap();
+    }
+    scan(&e);
+    let old = hits(&e, "original")[0].id;
+    assert!(e.authorized(-1).is_err());
+    fs::rename(&root, t.path().join("detached")).unwrap();
+    e.control(id, Rescan).unwrap();
+    scan(&e);
+    assert!(e.authorized(old).is_err());
+    assert_eq!(e.snapshot().unwrap().locations[0].state, "Unavailable");
+    fs::rename(t.path().join("detached"), &root).unwrap();
+    for i in 0..25 {
+        let tmp = dir.join(format!("edit{i}.txt"));
+        fs::write(&tmp, "intermediate").unwrap();
+        fs::rename(&tmp, dir.join("stage.txt")).unwrap();
+        fs::remove_file(dir.join("stage.txt")).unwrap();
+    }
+    fs::write(dir.join("edit.txt"), "replacement").unwrap();
+    fs::rename(dir.join("edit.txt"), &file).unwrap();
+    assert!(e.authorized(old).is_err());
+    e.control(id, Rescan).unwrap();
+    scan(&e);
+    assert!(hits(&e, "original").is_empty());
+    assert_eq!(hits(&e, "replacement").len(), 1);
+    assert_eq!(e.snapshot().unwrap().total, 1);
+    e.control(id, Remove).unwrap();
+    assert!(e.authorized(old).is_err());
+    assert!(file.exists());
+}
+
+#[test]
+fn control_during_batched_commits_prevents_late_writes() {
+    let t = fixture();
+    let (e, r, id) = setup(t.path());
+    for i in 0..1400 {
+        fs::write(r.join(format!("item{i}.txt")), "pending data ".repeat(80)).unwrap();
+    }
+    for action in [Cancel, Remove] {
+        std::thread::scope(|scope| {
+            let task = scope.spawn(|| scan(&e));
+            // A read through the separate WAL connection observes a real commit.
+            while !task.is_finished() && hits(&e, "pending").is_empty() {
+                std::thread::yield_now();
+            }
+            e.control(id, action).unwrap();
+            task.join().unwrap();
+        });
+        if matches!(action, Cancel) {
+            scan(&e);
+            assert_eq!(e.snapshot().unwrap().locations[0].state, "Cancelled");
+            e.control(id, Rebuild).unwrap();
+        }
+    }
+    assert!(e.snapshot().unwrap().locations.is_empty());
+    assert_eq!(e.snapshot().unwrap().total, 0);
+    assert!(hits(&e, "pending").is_empty());
+    assert!(r.join("item0.txt").exists());
+}
