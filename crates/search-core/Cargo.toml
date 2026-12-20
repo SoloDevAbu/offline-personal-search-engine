@@ -7,6 +7,12 @@ publish = false
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 storage = { path = "../storage" }
+walkdir = "2"
+encoding_rs = "0.8"
+rusqlite = "0.37"
 
 [dev-dependencies]
 tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

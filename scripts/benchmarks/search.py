@@ -1,0 +1,116 @@
+"""Generate immutable SQLite fixtures once, then benchmark isolated working copies."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import sqlite3
+import time
+
+import psutil
+
+binary = Path("target/release/examples/workload" + (".exe" if os.name == "nt" else ""))
+cache = Path("benchmarks/datasets")
+cache.mkdir(parents=True, exist_ok=True)
+out = Path("reports/search.json")
+out.parent.mkdir(exist_ok=True)
+sizes = [1000] if sys.argv[1] == "smoke" else [1000, 10000, 100000, 500000, 1000000]
+
+
+def digest(file):
+    with file.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def run(*args):
+    start = time.monotonic()
+    rss = []
+    cpu = 0
+    with tempfile.TemporaryFile() as log:
+        child = subprocess.Popen([binary, *map(str, args)], stdout=log)
+        proc = psutil.Process(child.pid)
+        while child.poll() is None:
+            try:
+                rss.append(proc.memory_info().rss)
+                times = proc.cpu_times()
+                cpu = times.user + times.system
+            except psutil.NoSuchProcess:
+                break
+            time.sleep(.01)
+        if child.wait():
+            raise RuntimeError(f"{args[0]} failed")
+        log.seek(0)
+        result = {"peakMB": max(rss, default=0)/1e6, "lastMB": rss[-1]/1e6 if rss else None,
+                  "cpuPct": cpu*100/(time.monotonic()-start)}
+        for line in log:
+            name, *values = line.decode().split()
+            nums = sorted(map(float, values))
+            if name.endswith("Ms"):
+                result[name] = nums[0]
+            elif nums:
+                result[name] = dict(samples=len(nums), **{
+                    f"p{p}": nums[(p*len(nums)-1)//100] for p in [50,95,99]})
+        if rss:
+            result["firstMB"]=rss[0]/1e6
+            result["recoveredMB"]=(max(rss)-rss[-1])/1e6
+        return result
+
+
+report = dict(mode="release", platform=platform.system(), arch=platform.machine(),
+              cpu=platform.processor() or platform.machine(),ram=psutil.virtual_memory().total, cores=os.cpu_count(), hardware=os.getenv("BENCH_CLASS","local"),
+              date=time.time(), commit=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(), tiers=[])
+# Seed 7919, deterministic v2. Only generated synthetic records are reused.
+previous = None
+start = 0
+total_ms = 0
+for size in sizes:
+    key = f"v2-generator2-7919-{sys.platform}-{platform.machine()}-{size}"
+    immutable = cache / (key+".sqlite")
+    metadata = cache / (key+".json")
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        working = Path(tmp)/"index.sqlite"
+        cached=immutable.exists() and metadata.exists()
+        if not cached:
+            if previous:
+                shutil.copyfile(previous,working)
+            stats = run("generate",working,start,size)
+            stats["sha256"] = digest(working)
+            working.replace(immutable)
+            metadata.write_text(json.dumps(stats))
+        stats = json.loads(metadata.read_text())
+        if digest(immutable) != stats["sha256"]:
+            raise RuntimeError("Fixture integrity mismatch: "+key)
+        total_ms += stats["buildMs"]
+        tier = dict(count=size,fixture=key,reused=cached,generation=stats,bytes=immutable.stat().st_size,
+                    bytesPerRecord=immutable.stat().st_size/size,recordsPerSec=size*1000/total_ms)
+        if sys.argv[1] != "prepare":
+            shutil.copyfile(immutable,working)
+            tier["searchMs"] = run("search",working,size)
+            with sqlite3.connect(working) as con:
+                tier["plans"] = {label:[r[3] for r in con.execute("EXPLAIN QUERY PLAN "+statement)]
+                    for label,statement in {
+                        "prefix": "SELECT id FROM files WHERE name >= 'report' AND name < 'reporu' ORDER BY name,id LIMIT 61",
+                        "ext": "SELECT id FROM files WHERE ext='txt' ORDER BY modified DESC,id DESC LIMIT 61",
+                        "content":"SELECT rowid FROM docs WHERE docs MATCH 'weekly' ORDER BY rowid DESC LIMIT 61",
+                        "substring":"SELECT rowid FROM names WHERE names MATCH 'ésumé' ORDER BY rowid DESC LIMIT 61"
+                    }.items()}
+                try:
+                    tier["indexBytes"] = con.execute("SELECT sum(pgsize) FROM dbstat WHERE name NOT IN ('files','docs_content')").fetchone()[0]
+                except sqlite3.OperationalError:
+                    tier["indexBytes"] = None
+            con.close()
+            target={100000:50,1000000:150}.get(size)
+            if target:
+                tier["targetMisses"]=[k for k,v in tier["searchMs"].items() if isinstance(v,dict) and v["p95"]>=target]
+                if tier["targetMisses"]:
+                    print("Search p95 target missed",size,tier["targetMisses"])
+        report["tiers"].append(tier)
+        print(size, round(tier["recordsPerSec"]), "records/s",flush=True)
+        previous,start = immutable,size
+if sys.argv[1] != "prepare":
+    report["physical"] = run("physical")
+    out.write_text(json.dumps(report,indent=2))

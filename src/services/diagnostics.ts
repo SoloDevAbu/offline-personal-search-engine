@@ -14,9 +14,17 @@ export async function check() {
 export function capture(ipc: number) {
   if (import.meta.env.MODE === "probe") {
     requestAnimationFrame(() =>
-      requestAnimationFrame(
-        () => void invoke("measured", { ipc, render: performance.now() }),
-      ),
+      requestAnimationFrame(async () => {
+        if (
+          await invoke<boolean>("measured", {
+            ipc,
+            render: performance.now(),
+            done: false,
+          })
+        ) {
+          await (await import("./exercise")).exercise(ipc);
+        }
+      }),
     );
   }
 }

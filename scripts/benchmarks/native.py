@@ -12,8 +12,8 @@ import time
 import psutil
 
 
-def capture():
-    path = str(Path("reports/native.png").absolute())
+def capture(name="native"):
+    path = str(Path(f"reports/{name}.png").absolute())
     if sys.platform == "linux":
         subprocess.run(["import", "-window", "Offline Personal Search Engine", path], check=True, timeout=3)
     elif sys.platform == "darwin":
@@ -38,7 +38,14 @@ def run(first):
 
     def read():
         for line in process.stdout:
-            if line.startswith("READY "):
+            if line.startswith("SHOT metrics "):
+                elapsed, frame = map(float,line.split()[2:])
+                Path("reports/interaction.json").write_text(json.dumps({"inputToPaintMs":elapsed,"frameMs":frame}))
+            elif line.startswith("SHOT ") and sys.platform=="linux":
+                name = line.split()[1]
+                if name in {"onboarding","locations","indexing","results","inspector","light","dark"}:
+                    capture(name)
+            elif line.startswith("READY "):
                 events.put((time.monotonic(), *map(float, line.split()[1:])))
 
     threading.Thread(target=read, daemon=True).start()
@@ -55,22 +62,27 @@ def run(first):
                 ready, ipc, render = events.get()
                 if first and (sys.platform == "linux" or os.getenv("CAPTURE_TEST_DESKTOP") == "1"):
                     capture()
-            rss = cpu = 0
+            rss = cpu = backend = 0
             for proc in [root, *root.children(recursive=True)]:
                 try:
-                    rss += proc.memory_info().rss
+                    resident = proc.memory_info().rss
+                    rss += resident
+                    if proc.pid == process.pid:
+                        backend = resident
                     times = proc.cpu_times()
                     cpu += times.user + times.system
                 except psutil.NoSuchProcess:
                     continue
             peak = max(peak, rss)
             if ready and 1.5 < now - ready < 5.5:
-                idle.append((now, cpu, rss))
+                idle.append((now, cpu, rss, backend))
             time.sleep(.1)
         if process.returncode or not ready or len(idle) < 20:
             raise RuntimeError(f"Native probe failed (exit {process.returncode}, ready {bool(ready)})")
         delta = idle[-1][0] - idle[0][0]
-        return {"startupMs": (ready-start)*1000, "ipcMs": ipc, "renderMs": render,
+        return {"backendMB": sum(x[3] for x in idle)/len(idle)/1e6,
+                "childrenMB": sum(x[2]-x[3] for x in idle)/len(idle)/1e6,
+                "startupMs": (ready-start)*1000, "ipcMs": ipc, "renderMs": render,
                 "idleCpuPct": sum(max(0, b[1]-a[1]) for a,b in zip(idle,idle[1:]))*100/delta,
                 "idleMB": sum(x[2] for x in idle)/len(idle)/1e6, "peakMB": peak/1e6}
     finally:
@@ -79,6 +91,24 @@ def run(first):
             process.wait()
 
 
-with tempfile.TemporaryDirectory() as data:
+# Windows TEMP usually lives under AppData, which the engine rejects.
+with tempfile.TemporaryDirectory(dir=Path("reports").resolve() if os.name == "nt" else None) as data:
     os.environ["XDG_DATA_HOME"] = data
-    print(json.dumps([run(i == 0) for i in range(int(sys.argv[2]))]))
+    os.environ["PROBE_DB"] = str(Path(data)/"startup")
+    runs = [run(i == 0) for i in range(int(sys.argv[2]))]
+    if len(runs) == 4 or os.getenv("TEST_INTERFACE"):
+        os.environ["PROBE_DB"] = str(Path(data)/"feature")
+        fixture = Path(data)/"Field notes"
+        fixture.mkdir()
+        for i in range(1200):
+            name = f"Research {i:02} – Architecture.md" if i<12 else f"Journal {i}.txt"
+            text = "Notes on distributed systems and databases" if i<12 else "Design reviews and product plans. " * 250
+            (fixture/name).write_text(text,encoding="utf-8")
+        os.environ["OFFLINE_SEARCH_FIXTURE"]=str(fixture)
+        Path("reports/interaction.json").unlink(missing_ok=True)
+        usage=run(False)
+        if not Path("reports/interaction.json").exists():
+            raise RuntimeError("Native interaction failed")
+        report=Path("reports/interaction.json")
+        report.write_text(json.dumps({**json.loads(report.read_text()),"functionalRun":usage}))
+    print(json.dumps(runs))

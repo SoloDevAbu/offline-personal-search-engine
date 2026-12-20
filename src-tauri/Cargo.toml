@@ -7,6 +7,14 @@ publish = false
 [dependencies]
 tauri = { version = "2", features = [] }
 search-core = { path = "../crates/search-core" }
+storage = { path = "../crates/storage" }
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_os="linux")'.dependencies]
+gtk = "0.19"
+
+[target.'cfg(not(target_os="linux"))'.dependencies]
+rfd = { version = "0.16", default-features = false }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

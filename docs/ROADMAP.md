@@ -1,5 +1,5 @@
 - Phase 0 - Environment and infrastructure
-- Phase 1 - Core indexing and basic search
+- Phase 1 - Core indexing and basic search (implemented for review, target-platform acceptance pending)
 - Phase 2 - Real-time filesystem monitoring
 - Phase 3 - Advanced search and ranking
 - Phase 4 - PDF content extraction

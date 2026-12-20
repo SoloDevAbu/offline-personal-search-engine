@@ -1,0 +1,318 @@
+use search_core::{Action::*, Engine};
+use std::{fs, path::Path};
+use storage::search::{Hit, Query};
+fn fixture() -> tempfile::TempDir {
+    // Avoid the AppData exclusion on Windows without changing the real scanner.
+    #[cfg(windows)]
+    return tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    #[cfg(not(windows))]
+    tempfile::tempdir().unwrap()
+}
+
+fn hits(e: &Engine, s: &str) -> Vec<Hit> {
+    e.search(&Query {
+        text: s.into(),
+        ..Default::default()
+    })
+    .unwrap()
+    .rows
+}
+fn scan(e: &Engine) {
+    e.drain(|_| {}).unwrap()
+}
+fn setup(dir: &Path) -> (Engine, std::path::PathBuf, i64) {
+    let root = dir.join("work");
+    fs::create_dir_all(root.join("team")).unwrap();
+    let e = Engine::open(&dir.join("data")).unwrap();
+    let id = e.add(&root).unwrap();
+    (e, root, id)
+}
+#[test]
+fn lifecycle() {
+    let t = fixture();
+    let (e, r, id) = setup(t.path());
+    let p = r.join("team/Résumé.txt");
+    fs::write(&p, "hello distributed systems").unwrap();
+    fs::write(r.join("Slides.pdf"), "not searchable").unwrap();
+    scan(&e);
+    assert_eq!(hits(&e, "rés").len(), 1);
+    assert_eq!(hits(&e, "team").len(), 1);
+    assert_eq!(hits(&e, "searchable").len(), 0);
+    let h = hits(
+        &e,
+        "ext:txt type:document modified:today size:<1KB \"distributed systems\"",
+    );
+    assert_eq!(h.len(), 1);
+    assert!(h[0].snippet.as_ref().unwrap().contains("systems"));
+    assert_eq!(e.authorized(h[0].id).unwrap(), p.canonicalize().unwrap());
+    e.control(id, Rescan).unwrap();
+    scan(&e);
+    assert_eq!(e.snapshot().unwrap().locations[0].changed, 0);
+    fs::write(&p, "replacement").unwrap();
+    fs::write(r.join("new.md"), "another").unwrap();
+    assert!(e.authorized(h[0].id).is_err());
+    e.control(id, Rescan).unwrap();
+    scan(&e);
+    assert!(hits(&e, "distributed").is_empty());
+    assert_eq!(hits(&e, "replacement").len(), 1);
+    assert_eq!(hits(&e, "").len(), 3);
+    fs::remove_file(r.join("new.md")).unwrap();
+    e.control(id, Rescan).unwrap();
+    e.drain(|s| {
+        if s.locations[0].state == "Indexing" {
+            e.control(id, Pause).unwrap()
+        }
+    })
+    .unwrap();
+    assert_eq!(hits(&e, "").len(), 3);
+    e.control(id, Resume).unwrap();
+    scan(&e);
+    assert_eq!(hits(&e, "").len(), 2);
+    e.control(id, Rebuild).unwrap();
+    e.drain(|s| {
+        if s.locations[0].state == "Indexing" {
+            e.control(id, Cancel).unwrap()
+        }
+    })
+    .unwrap();
+    assert_eq!(e.snapshot().unwrap().locations[0].state, "Cancelled");
+    e.control(id, Rescan).unwrap();
+    drop(e);
+    let e = Engine::open(&t.path().join("data")).unwrap();
+    assert_eq!(e.snapshot().unwrap().locations[0].state, "Interrupted");
+    assert_eq!(hits(&e, "replacement").len(), 1);
+    let sub = e.add(&r.join("team")).unwrap();
+    scan(&e);
+    assert_eq!(hits(&e, "replacement").len(), 1);
+    e.control(id, Remove).unwrap();
+    assert_eq!(hits(&e, "").len(), 1);
+    e.control(sub, Disable).unwrap();
+    assert!(hits(&e, "").is_empty());
+    assert!(e.authorized(h[0].id).is_err());
+    e.control(sub, Enable).unwrap();
+    scan(&e);
+    assert_eq!(hits(&e, "").len(), 1);
+    e.control(0, Clear).unwrap();
+    assert!(hits(&e, "").is_empty());
+    assert!(p.exists());
+}
+#[test]
+fn skipped_and_unavailable() {
+    let t = fixture();
+    let (e, r, id) = setup(t.path());
+    fs::create_dir(r.join(".git")).unwrap();
+    fs::write(r.join(".git/private.txt"), "private").unwrap();
+    for (n, b) in [
+        ("a.txt", b"ok\0".as_slice()),
+        ("b.txt", &[255]),
+        ("c.txt", b"abcdefghijkl"),
+    ] {
+        fs::write(r.join(n), b).unwrap()
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(&r, r.join("loop")).unwrap();
+        symlink(r.join("absent"), r.join("bad")).unwrap();
+    }
+    e.configure("Dark", 6, "").unwrap();
+    scan(&e);
+    let rows = hits(&e, "");
+    assert_eq!(rows.len(), 3);
+    for kind in ["Truncated", "Invalid encoding", "Binary"] {
+        assert!(rows.iter().any(|h| h.status == kind))
+    }
+    e.configure("System", 128, "b.txt").unwrap();
+    scan(&e);
+    assert_eq!(hits(&e, "").len(), 2);
+    fs::rename(&r, t.path().join("gone")).unwrap();
+    e.control(id, Rescan).unwrap();
+    scan(&e);
+    assert_eq!(e.snapshot().unwrap().locations[0].state, "Unavailable");
+    assert_eq!(hits(&e, "").len(), 2);
+}
+#[test]
+fn ranking_and_pages() {
+    let t = fixture();
+    let (e, r, id) = setup(t.path());
+    for n in [
+        "report",
+        "report.pdf",
+        "weekly-report.pdf",
+        "myreport.pdf",
+        "other.txt",
+        "team/report.pdf",
+    ] {
+        fs::write(r.join(n), "report").unwrap()
+    }
+    for i in 0..100 {
+        fs::write(r.join(format!("a{i}.txt")), "other").unwrap()
+    }
+    scan(&e);
+    let rows = hits(&e, "report");
+    assert_eq!(rows.len(), 6);
+    assert_eq!(rows[0].name, "report");
+    assert_eq!(rows[3].name, "weekly-report.pdf");
+    assert_eq!(rows[5].name, "other.txt");
+    assert_eq!(hits(&e, "re").len(), 3);
+    assert_eq!(hits(&e, "eport").len(), 5);
+    assert_eq!(hits(&e, "team report").len(), 1);
+    assert!(hits(&e, "***").is_empty());
+    assert!(
+        e.search(&Query {
+            text: "size:abc".into(),
+            ..Default::default()
+        })
+        .is_err()
+    );
+    let page = e.search(&Query::default()).unwrap();
+    assert!(page.more);
+    let next = e
+        .search(&Query {
+            offset: 60,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(next.rows.len(), 46);
+    assert!(
+        !next
+            .rows
+            .iter()
+            .any(|h| page.rows.iter().any(|p| p.id == h.id))
+    );
+    e.control(id, Rescan).unwrap();
+    e.drain(|s| {
+        if s.locations.first().is_some_and(|l| l.state == "Indexing") {
+            e.control(id, Remove).unwrap()
+        }
+    })
+    .unwrap();
+    assert!(hits(&e, "").is_empty())
+}
+
+#[cfg(unix)]
+#[test]
+fn raw_names_symlink_escape_and_partial_walk() {
+    use std::os::unix::{
+        ffi::OsStringExt,
+        fs::{PermissionsExt, symlink},
+    };
+    let tmp = fixture();
+    let (e, r, id) = setup(tmp.path());
+    let p = r.join("team/a.txt");
+    fs::write(&p, "known").unwrap();
+    for raw in [254u8, 255] {
+        fs::write(r.join(std::ffi::OsString::from_vec(vec![raw])), b"").unwrap()
+    }
+    scan(&e);
+    assert_eq!(hits(&e, "").len(), 3);
+    let f = hits(&e, "known")[0].id;
+    fs::set_permissions(r.join("team"), fs::Permissions::from_mode(0o0)).unwrap();
+    if fs::read_dir(r.join("team")).is_err() {
+        e.control(id, Rescan).unwrap();
+        scan(&e);
+        assert_eq!(hits(&e, "known").len(), 1);
+        assert_eq!(
+            e.snapshot().unwrap().locations[0].state,
+            "Completed with errors"
+        );
+    }
+    fs::set_permissions(r.join("team"), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::remove_file(&p).unwrap();
+    symlink(tmp.path().join("data/foundation.sqlite"), &p).unwrap();
+    assert!(e.authorized(f).is_err());
+    e.control(id, Rescan).unwrap();
+    scan(&e);
+    assert!(hits(&e, "known").is_empty());
+}
+#[test]
+fn concurrent_commits_and_interruption() {
+    let t = fixture();
+    let (e, r, id) = setup(t.path());
+    let e = std::sync::Arc::new(e);
+    for n in 0..450 {
+        fs::write(r.join(format!("unit{n}.txt")), b"test").unwrap()
+    }
+    let reader = e.clone();
+    let thread = std::thread::spawn(move || {
+        for _ in 0..20 {
+            assert!(hits(&reader, "test").len() <= 60)
+        }
+    });
+    scan(&e);
+    thread.join().unwrap();
+    assert_eq!(e.snapshot().unwrap().total, 450);
+    e.control(id, Rebuild).unwrap();
+    e.drain(|s| {
+        if s.locations[0].state == "Indexing" {
+            e.interrupt().unwrap()
+        }
+    })
+    .unwrap();
+    assert_eq!(e.snapshot().unwrap().total, 450);
+    assert_eq!(e.snapshot().unwrap().locations[0].state, "Interrupted");
+}
+#[test]
+fn replaced_root_does_not_reconcile() {
+    let t = fixture();
+    let (e, r, id) = setup(t.path());
+    fs::write(r.join("test.txt"), "sample").unwrap();
+    scan(&e);
+    fs::rename(&r, t.path().join("old")).unwrap();
+    fs::create_dir(&r).unwrap();
+    e.control(id, Rescan).unwrap();
+    scan(&e);
+    assert_eq!(e.snapshot().unwrap().locations[0].state, "Unavailable");
+    assert_eq!(hits(&e, "sample").len(), 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn junction_cannot_import_a_sibling_tree() {
+    let t = fixture();
+    let (e, root, _) = setup(t.path());
+    fs::create_dir(t.path().join("outside")).unwrap();
+    fs::write(t.path().join("outside/private.txt"), "outside").unwrap();
+    let status = std::process::Command::new("cmd.exe")
+        .current_dir(&root)
+        .args(["/d", "/c", "mklink", "/J", "junction", r"..\outside"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(root.join("junction/private.txt").exists());
+    assert!(e.add(&root.join("junction")).is_err());
+    scan(&e);
+    assert!(hits(&e, "").is_empty());
+    fs::remove_dir(root.join("junction")).unwrap();
+    assert!(t.path().join("outside/private.txt").exists());
+}
+
+#[test]
+fn bounded_decoding_and_settings_survive_restart() {
+    let t = fixture();
+    let (e, r, _) = setup(t.path());
+    let utf16: Vec<_> = "\u{feff}café"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    fs::write(r.join("notes.txt"), utf16).unwrap();
+    fs::write(r.join("source.rs"), "sample abcé").unwrap();
+    fs::write(r.join("omitted.json"), "omitneedle").unwrap();
+    e.configure("Light", 11, "OMITTED.json").unwrap();
+    scan(&e);
+    drop(e);
+    let e = Engine::open(&t.path().join("data")).unwrap();
+    let s = e.snapshot().unwrap();
+    assert_eq!(
+        (s.theme.as_str(), s.cap, s.exclusions.as_str()),
+        ("Light", 11, "omitted.json")
+    );
+    assert_eq!(s.total, 2);
+    assert_eq!(hits(&e, "café")[0].status, "Indexed");
+    assert_eq!(hits(&e, "sample")[0].status, "Truncated");
+    assert!(hits(&e, "omitneedle").is_empty());
+    e.configure("Light", 0, "omitted.json").unwrap();
+    scan(&e);
+    assert!(hits(&e, "sample").is_empty());
+    assert_eq!(hits(&e, "source")[0].status, "Metadata only");
+}

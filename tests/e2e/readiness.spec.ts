@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-test("browser only, no IPC bridge, local assets and offline controls", async ({
+test("browser only, local assets and offline controls without the native bridge", async ({
   page,
   context,
 }) => {
@@ -12,21 +12,27 @@ test("browser only, no IPC bridge, local assets and offline controls", async ({
     return route.abort();
   });
   await page.goto("/");
-  await expect(page.getByRole("heading")).toHaveText("System readiness");
+  await expect(page.getByRole("heading")).toHaveText(
+    "Find your files, faster.",
+  );
   await expect(page.getByRole("alert")).toContainText(
     "Desktop connection unavailable",
   );
   await context.setOffline(true);
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("textbox")).toBeFocused();
   await page.keyboard.press("Tab");
-  const theme = page.getByRole("combobox");
-  await expect(theme).toBeFocused();
-  for (const value of ["Dark", "Light", "System"]) {
-    await theme.selectOption(value);
-    await expect(page.locator(".page")).toHaveAttribute("data-theme", value);
-  }
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("button")).toBeFocused();
+  await expect(page.getByRole("button", { name: "Add Folder" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("alert")).toBeVisible();
+  await page.getByRole("button", { name: "Settings" }).click();
+  for (const value of ["Dark", "Light", "System"]) {
+    await page.getByLabel("Appearance").selectOption(value);
+    await expect(page.locator(".shell")).toHaveAttribute("data-theme", value);
+  }
+  await page.getByText("Run system diagnostics").click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading")).toContainText("Find your files");
   expect(errors).toEqual([]);
 });

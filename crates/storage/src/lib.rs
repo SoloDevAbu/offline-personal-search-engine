@@ -1,16 +1,23 @@
 use rusqlite::{Connection, Error, Result};
 use std::{path::Path, time::Duration};
 
+pub mod search;
+pub const VERSION: i64 = 2;
 pub struct Database(Connection);
 impl Database {
     pub fn open(path: &Path) -> Result<Self> {
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(2))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
+        db.pragma_update(None, "foreign_keys", true)?;
+        db.pragma_update(None, "cache_size", -8192)?;
+        if db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == VERSION {
+            return Ok(Self(db));
+        }
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         match tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
-            0 => tx.execute_batch("PRAGMA user_version = 1;")?,
-            1 => (),
+            0 | 1 => tx.execute_batch(include_str!("schema.sql"))?,
+            VERSION => (),
             _ => return Err(Error::InvalidQuery),
         }
         tx.commit()?;
@@ -37,4 +44,81 @@ impl Database {
     pub fn close(self) -> Result<()> {
         self.0.close().map_err(|(_, e)| e)
     }
+}
+
+#[cfg(unix)]
+pub fn key(p: &Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+    p.as_os_str().as_bytes().to_owned()
+}
+#[cfg(unix)]
+pub fn path(bytes: Vec<u8>) -> std::path::PathBuf {
+    use std::os::unix::ffi::OsStringExt;
+    std::ffi::OsString::from_vec(bytes).into()
+}
+#[cfg(windows)]
+pub fn key(p: &Path) -> Vec<u8> {
+    use std::os::windows::ffi::OsStrExt;
+    p.as_os_str()
+        .encode_wide()
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+#[cfg(windows)]
+pub fn path(bytes: Vec<u8>) -> std::path::PathBuf {
+    use std::os::windows::ffi::OsStringExt;
+    std::ffi::OsString::from_wide(
+        &bytes
+            .chunks_exact(2)
+            .map(|v| u16::from_le_bytes([v[0], v[1]]))
+            .collect::<Vec<_>>(),
+    )
+    .into()
+}
+pub struct Entry {
+    pub path: std::path::PathBuf,
+    pub size: i64,
+    pub created: Option<i64>,
+    pub stamp: i64,
+    pub identity: String,
+    pub category: &'static str,
+    pub status: &'static str,
+    pub text: Option<String>,
+}
+impl Database {
+    pub fn connection(&self) -> &Connection {
+        &self.0
+    }
+    pub fn transaction(&mut self) -> Result<rusqlite::Transaction<'_>> {
+        self.0.transaction()
+    }
+    pub fn reader(p: &Path) -> Result<Self> {
+        let db = Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.busy_timeout(Duration::from_secs(2))?;
+        Ok(Self(db))
+    }
+    pub fn unchanged(
+        &self,
+        p: &Path,
+        size: i64,
+        stamp: i64,
+        identity: &str,
+    ) -> Result<Option<i64>> {
+        use rusqlite::OptionalExtension;
+        self.0.prepare_cached("SELECT id FROM files WHERE path=? AND size=? AND stamp=? AND identity=? AND status!='Unreadable'")?.query_row(rusqlite::params![key(p),size,stamp,identity],|r|r.get(0)).optional()
+    }
+}
+pub fn save(tx: &rusqlite::Transaction<'_>, entry: &Entry) -> Result<i64> {
+    let p = &entry.path;
+    let norm = |s: &std::ffi::OsStr| s.to_string_lossy().to_lowercase();
+    let id=tx.prepare_cached("INSERT INTO files(path,name,parent,ext,category,size,created,modified,stamp,identity,indexed,status)
+ VALUES(?,?,?,?,?,?,?,?,?,?,unixepoch(),?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,created=excluded.created,modified=excluded.modified,stamp=excluded.stamp,identity=excluded.identity,indexed=excluded.indexed,status=excluded.status RETURNING id")?
+ .query_row(rusqlite::params![key(p),norm(p.file_name().unwrap_or_default()),norm(p.parent().unwrap_or(Path::new("")).as_os_str()),norm(p.extension().unwrap_or_default()),entry.category,entry.size,entry.created,entry.stamp/1_000_000_000,entry.stamp,entry.identity,entry.status],|r|r.get(0))?;
+    tx.prepare_cached("DELETE FROM docs WHERE rowid=?")?
+        .execute([id])?;
+    if let Some(ref text) = entry.text {
+        tx.prepare_cached("INSERT INTO docs(rowid,body) VALUES(?,?)")?
+            .execute((id, text))?;
+    }
+    Ok(id)
 }

@@ -1,38 +1,168 @@
-import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
+import type { Snapshot, Page } from "../services";
 import App from "./App";
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
+const info = {
+  version: "1",
+  platform: "linux",
+  arch: "arm",
+  sqlite: 2,
+  fts5: true,
+};
+const state: Snapshot = {
+  sequence: 0,
+  locations: [],
+  total: 0,
+  bytes: 80,
+  cap: 1024,
+  theme: "Dark",
+  exclusions: "",
+};
+const folder = {
+  id: 1,
+  root: "/fixture",
+  state: "Indexing",
+  processed: 42,
+  changed: 1,
+  errors: 0,
+  enabled: true,
+};
+const indexed = { ...state, locations: [folder], total: 60 };
+const page: Page = {
+  terms: ["report"],
+  more: false,
+  ms: 8,
+  rows: Array.from({ length: 60 }, (_, i) => ({
+    id: i,
+    name: "report" + i,
+    path: "/folder/report" + i,
+    parent: "/folder",
+    status: "Indexed",
+    category: "document",
+    size: 123,
+    created: null,
+    modified: 1,
+    snippet: "<script>sample</script>",
+  })),
+};
+let send: (s: Snapshot) => void;
+beforeEach(() => {
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "connect") {
+      send = (args as { updates: { onmessage: typeof send } }).updates
+        .onmessage;
+      return state;
+    }
+    if (name === "diagnostics") return info;
+    if (name === "search") return page;
+    if (name === "preferences") return { ...state, ...args };
+    return indexed;
+  });
+});
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
 });
-it("renders while the backend is pending", () => {
-  vi.mocked(invoke).mockReturnValue(new Promise(() => {}));
+it("renders onboarding, handles progress and pauses through location management", async () => {
+  const u = userEvent.setup();
   render(<App />);
-  expect(screen.getByRole("heading").textContent).toBe("System readiness");
-  expect(screen.getByRole("button").hasAttribute("disabled")).toBe(true);
-  expect(screen.getAllByText("Checking…")).toHaveLength(4);
-});
-it("retries a failed diagnostic by keyboard and switches appearance", async () => {
-  const user = userEvent.setup();
-  vi.mocked(invoke).mockRejectedValueOnce("SQLite").mockResolvedValue({
-    version: "1",
-    platform: "linux",
-    arch: "arm",
-    sqlite: 1,
-    fts5: true,
+  expect(screen.getByRole("heading").textContent).toContain("Find your files");
+  await u.click(screen.getByText("Documents", { selector: ".suggest button" }));
+  expect(invoke).toHaveBeenCalledWith("add_folder", {
+    suggestion: "Documents",
   });
+  await screen.findByText(/42 checked · 1 updated/);
+  await u.click(screen.getAllByText("Pause")[0]);
+  expect(invoke).toHaveBeenCalledWith("manage", { action: "Pause", id: 1 });
+  act(() =>
+    send({
+      ...indexed,
+      locations: [{ ...folder, state: "Paused", processed: 80 }],
+    }),
+  );
+  expect(screen.getAllByText("Resume")).toHaveLength(2);
+});
+it("shows diagnostic loading, error, retry and persisted appearance", async () => {
+  const u = userEvent.setup();
+  vi.mocked(invoke).mockImplementationOnce(() => new Promise(() => {}));
   const { container } = render(<App />);
-  expect((await screen.findByRole("alert")).textContent).toContain("SQLite");
-  await user.tab();
-  expect(document.activeElement).toBe(screen.getByRole("combobox"));
-  await user.selectOptions(screen.getByRole("combobox"), "Dark");
+  await u.click(screen.getByRole("button", { name: "Settings" }));
+  expect(
+    screen.getByRole("button", { name: "Checking…" }).hasAttribute("disabled"),
+  ).toBe(true);
   expect(container.firstElementChild?.getAttribute("data-theme")).toBe("Dark");
-  await user.tab();
-  await user.keyboard("{Enter}");
+  await u.selectOptions(screen.getByLabelText("Appearance"), "Light");
+  expect(invoke).toHaveBeenCalledWith(
+    "preferences",
+    expect.objectContaining({ theme: "Light" }),
+  );
+});
+it("retries failed diagnostics", async () => {
+  const u = userEvent.setup();
+  vi.mocked(invoke).mockRejectedValueOnce("SQLite");
+  render(<App />);
+  await screen.findByRole("alert");
+  await u.click(screen.getByRole("button", { name: "Settings" }));
+  await u.click(screen.getByText("Run system diagnostics"));
   expect(await screen.findAllByText("✓ Ready")).toHaveLength(4);
-  expect(invoke).toHaveBeenCalledTimes(2);
-  expect(screen.queryByRole("alert")).toBeNull();
+});
+it("bounds rows, escapes snippets, combines filters, navigates and opens by ID", async () => {
+  const u = userEvent.setup();
+  render(<App />);
+  await u.keyboard("{Control>}k{/Control}");
+  expect(document.activeElement).toBe(screen.getByRole("textbox"));
+  await u.keyboard("report");
+  await screen.findAllByRole("option", { selected: true });
+  await waitFor(() =>
+    expect(document.querySelectorAll("[role=option]").length).toBe(24),
+  );
+  expect(document.querySelector(".list script")).toBeNull();
+  await u.keyboard("{ArrowDown}{Enter}");
+  expect(invoke).toHaveBeenCalledWith("file_action", { action: "open", id: 1 });
+  await u.selectOptions(screen.getByLabelText("All types"), "type:document");
+  await u.selectOptions(screen.getByLabelText("Any size"), "size:>1MB");
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("search", {
+      query: expect.objectContaining({
+        text: "report type:document  size:>1MB",
+      }),
+    }),
+  );
+  expect(invoke).toHaveBeenCalledWith("cancel_search");
+  await u.click(screen.getByText("Reveal in folder"));
+  expect(invoke).toHaveBeenCalledWith("file_action", {
+    action: "reveal",
+    id: 0,
+  });
+  await u.keyboard("{Escape}");
+  expect(screen.getByRole("heading").textContent).toContain("Find your files");
+});
+it("ignores late search replies and displays empty and invalid searches", async () => {
+  const u = userEvent.setup();
+  render(<App />);
+  let finish!: (page: Page) => void;
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name !== "search") return;
+    const q = (args as { query: { text: string } }).query.text;
+    if (q === "old")
+      return new Promise<Page>((resolve) => {
+        finish = resolve;
+      });
+    if (q === "bad:filter") throw "Check filter";
+    return { ...page, rows: [] };
+  });
+  const field = screen.getByRole("textbox");
+  await u.type(field, "old");
+  await waitFor(() => expect(finish).toBeDefined());
+  await u.clear(field);
+  await u.type(field, "new");
+  await screen.findByText(/No matching files/);
+  await act(async () => finish(page));
+  expect(document.querySelector(".inspector")).toBeNull();
+  await u.clear(field);
+  await u.type(field, "bad:filter");
+  expect((await screen.findByRole("alert")).textContent).toBe("Check filter");
 });

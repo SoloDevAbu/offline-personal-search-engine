@@ -132,6 +132,10 @@ export function measure(kind) {
         kind === "full" ? "4" : "1",
       ),
     );
+    fs.writeFileSync(
+      "reports/" + kind + "-processes.json",
+      JSON.stringify(results, null, 2),
+    );
     assert.equal(results.length, kind === "full" ? 4 : 1);
     record("coldMs", [results[0].startupMs]);
     if (results.length > 1)

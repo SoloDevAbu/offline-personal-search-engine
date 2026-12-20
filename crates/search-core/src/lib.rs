@@ -49,9 +49,12 @@ mod tests {
         for _ in 0..2 {
             let d = diagnose(&dir.path().join("data"), "test".into()).unwrap();
             assert!(d.fts5);
-            assert_eq!(d.sqlite, 1);
+            assert_eq!(d.sqlite, storage::VERSION);
             assert_eq!(d.version, "test");
         }
         dir.close().unwrap();
     }
 }
+mod engine;
+mod extract;
+pub use engine::*;

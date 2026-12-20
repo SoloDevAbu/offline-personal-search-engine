@@ -1,0 +1,448 @@
+use crate::extract::*;
+use rusqlite::{Error, OptionalExtension, Result, params};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use storage::{
+    Database, Entry, key, path,
+    search::{Page, Query},
+};
+use walkdir::WalkDir;
+
+#[derive(Debug, Serialize)]
+pub struct Location {
+    pub id: i64,
+    pub root: String,
+    pub enabled: bool,
+    pub state: String,
+    pub processed: i64,
+    pub changed: i64,
+    pub errors: i64,
+}
+#[derive(Debug, Serialize)]
+pub struct Snapshot {
+    pub sequence: u64,
+    pub locations: Vec<Location>,
+    pub total: i64,
+    pub bytes: u64,
+    pub theme: String,
+    pub cap: usize,
+    pub exclusions: String,
+}
+#[derive(Deserialize, Copy, Clone)]
+pub enum Action {
+    Pause,
+    Resume,
+    Cancel,
+    Disable,
+    Enable,
+    Remove,
+    Rescan,
+    Rebuild,
+    Clear,
+}
+pub struct Engine {
+    db: Mutex<Database>,
+    reader: Mutex<Database>,
+    file: PathBuf,
+    latest: Arc<AtomicU64>,
+    sequence: AtomicU64,
+    revision: AtomicU64,
+    worker: Mutex<()>,
+}
+struct Job {
+    id: i64,
+    root: PathBuf,
+    anchor: String,
+    generation: i64,
+    rebuild: bool,
+    cap: usize,
+    rules: String,
+}
+impl Engine {
+    pub fn open(dir: &Path) -> Result<Self> {
+        fs::create_dir_all(dir).map_err(|_| Error::InvalidPath(dir.into()))?;
+        let file = dir.join("foundation.sqlite");
+        let db = Database::open(&file)?;
+        db.connection().execute_batch("UPDATE locations SET state='Interrupted' WHERE state IN ('Queued','Indexing','Cancelling'); CREATE TEMP TABLE seen(id INTEGER PRIMARY KEY)")?;
+        Ok(Self {
+            reader: Mutex::new(Database::reader(&file)?),
+            file,
+            db: Mutex::new(db),
+            latest: Arc::default(),
+            sequence: AtomicU64::new(0),
+            revision: AtomicU64::new(0),
+            worker: Mutex::new(()),
+        })
+    }
+    pub fn snapshot(&self) -> Result<Snapshot> {
+        let lock = self.db.lock().unwrap();
+        let c = lock.connection();
+        let locations = c
+            .prepare_cached(
+                "SELECT id,root,enabled,state,processed,changed,errors FROM locations ORDER BY id",
+            )?
+            .query_map([], |r| {
+                Ok(Location {
+                    id: r.get(0)?,
+                    root: path(r.get(1)?).to_string_lossy().into_owned(),
+                    enabled: r.get(2)?,
+                    state: r.get(3)?,
+                    processed: r.get(4)?,
+                    changed: r.get(5)?,
+                    errors: r.get(6)?,
+                })
+            })?
+            .collect::<Result<_>>()?;
+        let bytes = [self.file.clone(), self.file.with_extension("sqlite-wal")]
+            .iter()
+            .filter_map(|p| fs::metadata(p).ok())
+            .map(|m| m.len())
+            .sum();
+        c.query_row("SELECT total,theme,cap,exclusions FROM settings", [], |r| {
+            Ok(Snapshot {
+                sequence: self.sequence.fetch_add(1, Ordering::Relaxed),
+                locations,
+                bytes,
+                total: r.get(0)?,
+                theme: r.get(1)?,
+                cap: r.get(2)?,
+                exclusions: r.get(3)?,
+            })
+        })
+    }
+    pub fn add(&self, root: &Path) -> Result<i64> {
+        if !root
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir() && !unsafe_entry(&m))
+        {
+            return Err(Error::InvalidQuery);
+        }
+        let root = root.canonicalize().map_err(|_| Error::InvalidQuery)?;
+        if root.parent().is_none()
+            || root.starts_with(self.file.parent().unwrap())
+            || excluded(&root, "")
+            || root.ancestors().skip(1).any(|p| {
+                p.file_name().is_some_and(|n| {
+                    matches!(
+                        n.to_string_lossy().to_lowercase().as_str(),
+                        ".ssh"
+                            | ".aws"
+                            | ".gnupg"
+                            | ".git"
+                            | ".kube"
+                            | "node_modules"
+                            | "appdata"
+                            | "windows"
+                            | "system"
+                    )
+                })
+            })
+        {
+            return Err(Error::InvalidQuery);
+        }
+        let db = self.db.lock().unwrap();
+        let c = db.connection();
+        if c.query_row("SELECT count(*) FROM locations", [], |r| {
+            r.get::<_, usize>(0)
+        })? >= 128
+        {
+            return Err(Error::InvalidQuery);
+        }
+        let anchor = identity(&root.symlink_metadata().map_err(|_| Error::InvalidQuery)?);
+        c.execute(
+            "INSERT INTO locations(root,anchor) VALUES(?,?)",
+            (key(&root), anchor),
+        )?;
+        Ok(c.last_insert_rowid())
+    }
+    pub fn configure(&self, theme: &str, cap: usize, rules: &str) -> Result<()> {
+        if cap > 2 * 1024 * 1024
+            || rules.len() > 4096
+            || !matches!(theme, "System" | "Light" | "Dark")
+        {
+            return Err(Error::InvalidQuery);
+        }
+        let rules = rules.to_lowercase();
+        let mut lock = self.db.lock().unwrap();
+        let tx = lock.transaction()?;
+        if tx.query_row(
+            "SELECT cap!=? OR exclusions!=? FROM settings",
+            (cap, &rules),
+            |r| r.get::<_, bool>(0),
+        )? {
+            tx.execute_batch("DELETE FROM links; UPDATE locations SET generation=generation+1,state='Queued',processed=0,changed=0,errors=0 WHERE enabled")?;
+        }
+        tx.execute(
+            "UPDATE settings SET theme=?,cap=?,exclusions=?",
+            (theme, cap, rules),
+        )?;
+        tx.commit()?;
+        self.signal();
+        Ok(())
+    }
+    fn signal(&self) {
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+    pub fn control(&self, id: i64, op: Action) -> Result<()> {
+        let mut lock = self.db.lock().unwrap();
+        let tx = lock.transaction()?;
+        let sql = match op {
+            Action::Remove => "DELETE FROM locations WHERE id=?",
+            Action::Disable => {
+                tx.execute("DELETE FROM links WHERE location=?", [id])?;
+                "UPDATE locations SET enabled=0,state='Cancelled',generation=generation+1 WHERE id=?"
+            }
+            Action::Pause => {
+                "UPDATE locations SET state='Paused',generation=generation+1 WHERE id=? AND state IN ('Queued','Indexing')"
+            }
+            Action::Cancel => {
+                "UPDATE locations SET state=CASE WHEN state='Indexing' THEN 'Cancelling' ELSE 'Cancelled' END,generation=generation+1 WHERE id=?"
+            }
+            Action::Clear => "DELETE FROM locations WHERE ? IS NOT NULL",
+            Action::Rebuild => {
+                "UPDATE locations SET state='Queued',generation=generation+1,rebuild=1 WHERE enabled AND id=?"
+            }
+            Action::Enable => {
+                "UPDATE locations SET state='Queued',generation=generation+1,enabled=1 WHERE id=?"
+            }
+            Action::Resume | Action::Rescan => {
+                "UPDATE locations SET state='Queued',generation=generation+1 WHERE enabled AND id=?"
+            }
+        };
+        tx.execute(sql, [id])?;
+        tx.commit()?;
+        self.signal();
+        Ok(())
+    }
+    pub fn cancel_search(&self) {
+        self.latest.fetch_add(1, Ordering::SeqCst);
+    }
+    pub fn search(&self, q: &Query) -> Result<Page, String> {
+        let serial = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
+        let db = self.reader.lock().unwrap();
+        let latest = self.latest.clone();
+        if latest.load(Ordering::Acquire) != serial {
+            return Err("Cancelled".into());
+        }
+        db.connection()
+            .progress_handler(1000, Some(move || latest.load(Ordering::Acquire) != serial));
+        db.search(q)
+    }
+    pub fn authorized(&self, id: i64) -> Result<PathBuf> {
+        let lock = self.db.lock().unwrap();
+        let (p,root,native,modified,size)=lock.connection().query_row("SELECT path,root,identity,stamp,size FROM files JOIN links ON files.id=file JOIN locations ON locations.id=location WHERE enabled AND files.id=?",[id],|r|Ok((path(r.get(0)?),path(r.get(1)?),r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,u64>(4)?)))?;
+        let m = p.symlink_metadata().map_err(|_| Error::InvalidQuery)?;
+        if !m.is_file()
+            || unsafe_entry(&m)
+            || identity(&m) != native
+            || stamp(&m) != modified
+            || size != m.len()
+            || !p.starts_with(root)
+            || p.canonicalize().ok().as_ref() != Some(&p)
+        {
+            return Err(Error::InvalidQuery);
+        }
+        Ok(p)
+    }
+    pub fn interrupt(&self) -> Result<()> {
+        self.db.lock().unwrap().connection().execute("UPDATE locations SET generation=generation+1,state='Interrupted' WHERE state IN ('Queued','Indexing','Cancelling')",[])?;
+        self.signal();
+        self.cancel_search();
+        Ok(())
+    }
+    pub fn drain(&self, notify: impl Fn(Snapshot)) -> Result<()> {
+        let Ok(worker) = self.worker.try_lock() else {
+            return Ok(());
+        };
+        loop {
+            let job = {
+                let lock = self.db.lock().unwrap();
+                let c = lock.connection();
+                c.execute(
+                    "UPDATE locations SET state='Cancelled' WHERE state='Cancelling'",
+                    [],
+                )?;
+                let Some(job)=c.query_row("SELECT locations.id,root,generation,rebuild,cap,exclusions,anchor FROM locations,settings WHERE enabled AND state='Queued' ORDER BY locations.id LIMIT 1",[],|r|Ok(Job{id:r.get(0)?,root:path(r.get(1)?),generation:r.get(2)?,rebuild:r.get(3)?,cap:r.get(4)?,rules:r.get(5)?,anchor:r.get(6)?})).optional()? else{drop(worker);drop(lock);notify(self.snapshot()?);return Ok(())};
+                c.execute_batch("DELETE FROM seen")?;
+                c.execute("UPDATE locations SET state='Indexing',processed=0,errors=0,changed=0 WHERE id=?",[job.id])?;
+                job
+            };
+            notify(self.snapshot()?);
+            if let Err(e) = self.scan(&job, &notify) {
+                self.db.lock().unwrap().connection().execute(
+                    "UPDATE locations SET state='Interrupted' WHERE id=? AND generation=?",
+                    (job.id, job.generation),
+                )?;
+                notify(self.snapshot()?);
+                return Err(e);
+            }
+            notify(self.snapshot()?);
+        }
+    }
+    fn scan(&self, j: &Job, notify: &impl Fn(Snapshot)) -> Result<()> {
+        let active = || {
+            self.db.lock().unwrap().connection().query_row("SELECT 1 FROM locations WHERE id=? AND generation=? AND enabled AND state='Indexing'",(j.id,j.generation),|_|Ok(())).is_ok()
+        };
+        let mut revision = self.revision.load(Ordering::Acquire);
+        let available = || {
+            j.root
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir() && !unsafe_entry(&m) && identity(&m) == j.anchor)
+                && j.root.canonicalize().ok().as_ref() == Some(&j.root)
+        };
+        let mut batch = Vec::new();
+        let mut bytes = 0;
+        let mut errors = 0;
+        let mut last = Instant::now();
+        let mut complete = available();
+        let uncertain = std::cell::Cell::new(false);
+        if !active() {
+            return Ok(());
+        }
+        if complete && !excluded(&j.root, &j.rules) {
+            let walk = WalkDir::new(&j.root)
+                .follow_root_links(false)
+                .max_open(32)
+                .into_iter()
+                .filter_entry(|e| {
+                    if e.depth() == 0 {
+                        return true;
+                    }
+                    if e.path() == self.file.parent().unwrap()
+                        || excluded(e.path(), &j.rules)
+                        || e.file_type().is_symlink()
+                    {
+                        return false;
+                    }
+                    #[cfg(any(windows, target_os = "macos"))]
+                    match e.metadata() {
+                        Ok(m) if unsafe_entry(&m) => return false,
+                        Err(_) => {
+                            uncertain.set(true);
+                            return false;
+                        }
+                        _ => {}
+                    }
+                    true
+                });
+            for item in walk {
+                let current = self.revision.load(Ordering::Acquire);
+                if current != revision {
+                    if !active() {
+                        return Ok(());
+                    }
+                    revision = current
+                }
+                let Ok(e) = item else {
+                    errors += 1;
+                    complete = false;
+                    continue;
+                };
+                if !e.file_type().is_file() {
+                    continue;
+                }
+                let p = e.path();
+                let Ok(m) = p.symlink_metadata() else {
+                    errors += 1;
+                    complete = false;
+                    continue;
+                };
+                if unsafe_entry(&m) || !m.is_file() {
+                    continue;
+                }
+                let old = if j.rebuild || stamp(&m) == 0 {
+                    None
+                } else {
+                    self.db.lock().unwrap().unchanged(
+                        p,
+                        m.len() as i64,
+                        stamp(&m),
+                        &identity(&m),
+                    )?
+                };
+                if let Some(id) = old {
+                    batch.push(Item::Known(id))
+                } else {
+                    if p.canonicalize().ok().as_deref() != Some(p) {
+                        errors += 1;
+                        complete = false;
+                        continue;
+                    }
+                    let entry = extract(p, &m, j.cap, || {
+                        self.revision.load(Ordering::Acquire) != revision && !active()
+                    });
+                    if entry.status == "Unreadable" {
+                        errors += 1;
+                    }
+                    bytes += entry.text.as_ref().map_or(0, String::len);
+                    batch.push(Item::New(entry))
+                }
+                if batch.len() >= 128
+                    || bytes >= 2 * 1024 * 1024
+                    || last.elapsed() >= Duration::from_millis(250)
+                {
+                    if !self.flush(j, &batch, errors)? {
+                        return Ok(());
+                    }
+                    batch.clear();
+                    bytes = 0;
+                    if last.elapsed() >= Duration::from_millis(250) {
+                        notify(self.snapshot()?);
+                        last = Instant::now()
+                    }
+                }
+            }
+        }
+        if !self.flush(j, &batch, errors)? {
+            return Ok(());
+        }
+        if uncertain.get() {
+            errors += 1;
+            complete = false
+        }
+        let online = available();
+        let mut lock = self.db.lock().unwrap();
+        let tx = lock.transaction()?;
+        let state = if !online {
+            "Unavailable"
+        } else if errors != 0 || !complete {
+            "Completed with errors"
+        } else {
+            "Completed"
+        };
+        if tx.execute("UPDATE locations SET state=?,errors=?,rebuild=0 WHERE id=? AND generation=? AND enabled",params![state,errors,j.id,j.generation])?>0 &&complete&&online&&errors==0{
+ tx.execute("DELETE FROM links WHERE location=? AND file NOT IN (SELECT id FROM seen)",[j.id])?;
+ }
+        tx.commit()
+    }
+    fn flush(&self, j: &Job, batch: &[Item], errors: i64) -> Result<bool> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction()?;
+        let changed = batch.iter().filter(|i| matches!(i, Item::New(_))).count();
+        if tx.execute("UPDATE locations SET processed=processed+?,changed=changed+?,errors=? WHERE id=? AND generation=? AND enabled AND state='Indexing'",params![batch.len(),changed,errors,j.id,j.generation])?==0{return Ok(false)}
+        for item in batch {
+            let id = match item {
+                Item::New(e) => storage::save(&tx, e)?,
+                Item::Known(id) => *id,
+            };
+            tx.prepare_cached("INSERT OR IGNORE INTO links VALUES(?,?)")?
+                .execute((j.id, id))?;
+            tx.prepare_cached("INSERT OR IGNORE INTO seen VALUES(?)")?
+                .execute([id])?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+}
+enum Item {
+    Known(i64),
+    New(Entry),
+}
