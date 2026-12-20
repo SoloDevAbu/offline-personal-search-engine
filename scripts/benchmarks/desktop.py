@@ -15,11 +15,18 @@ from summary import summarize
 
 def sample(root, details):
     groups = {}
-    for proc in [root, *root.children(recursive=True)]:
+    processes = [root, *root.children(recursive=True)]
+    ids = {p.pid for p in processes}
+    # WebKit XPC services can be parented by launchd. Report these
+    # separately on disposable macOS hosts. Attribution is approximate.
+    if sys.platform == "darwin" and os.getenv("GITHUB_ACTIONS") == "true":
+        processes.extend(p for p in psutil.process_iter(["name"])
+                         if p.pid not in ids and "webkit." in (p.info["name"] or "").lower())
+    for proc in processes:
         try:
             with proc.oneshot():
                 name = proc.name().lower()
-                kind = ("host" if proc.pid == root.pid else
+                kind = ("webkitXPC" if proc.pid not in ids else "host" if proc.pid == root.pid else
                         "graphics" if "gpu" in name else
                         "web" if "webkitweb" in name or "webview" in name or "webkit.webcontent" in name else "other")
                 mem = proc.memory_info()
@@ -28,11 +35,22 @@ def sample(root, details):
                 row["rss"] += mem.rss
                 row["cpu"] += cpu.user + cpu.system
                 row["threads"] += proc.num_threads()
+                row["processes"] = row.get("processes", 0) + 1
+                if hasattr(mem,"private"):
+                    row["private"] = row.get("private",0) + mem.private
+                try:
+                    handles = proc.num_handles() if os.name=="nt" else proc.num_fds()
+                    row["handles"] = row.get("handles",0) + handles
+                except psutil.Error:
+                    pass
                 if hasattr(proc, "io_counters"):
+                    row["reads"] = row.get("reads", 0) + proc.io_counters().read_bytes
                     row["writes"] = row.get("writes", 0) + proc.io_counters().write_bytes
-                if details and sys.platform == "linux":
+                if details:
                     full = proc.memory_full_info()
-                    for key in ("pss", "uss"):
+                    for key in ("uss","pss"):
+                        if not hasattr(full,key):
+                            continue
                         row[key] = row.get(key, 0) + getattr(full, key)
         except (psutil.Error, OSError):
             continue
@@ -44,7 +62,7 @@ def trace(binary, env, mode):
     child = subprocess.Popen([binary], stdout=subprocess.PIPE, text=True,
                              env=dict(env, PROFILE_MODE=mode))
     root = psutil.Process(child.pid)
-    data = dict(samples=[], events=[], sql=[])
+    data = dict(samples=[], events=[], sql=[],storage=[])
     phase = "startup"
 
     def read():
@@ -57,6 +75,19 @@ def trace(binary, env, mode):
                 else:
                     phase = value
                     print(mode, phase, file=sys.stderr, flush=True)
+                    if mode == "soak" and phase.startswith("change"):
+                        fixture = Path(env["OFFLINE_SEARCH_FIXTURE"])
+                        i = int(phase[6:])
+                        (fixture/"Journal 42.txt").write_text(f"revisiontoken{i} " + "v"*i)
+                        (fixture/f"Journal {100+i}.txt").unlink()
+                        (fixture/f"Added {i}.txt").write_text("generated")
+                    if mode == "soak" and phase.startswith("recover"):
+                        db = Path(env["PROBE_DB"])/"foundation.sqlite"
+                        data["storage"].append(dict(dbBytes=db.stat().st_size,walBytes=Path(str(db)+"-wal").stat().st_size))
+            elif line.startswith("MINIMIZED "):
+                data["minimized"] = line.split()[1]=="true"
+            elif line.startswith("CLOSING"):
+                data["closing"] = time.monotonic()
             elif line.startswith("SQL "):
                 data["sql"].append([phase, *map(float, line.split()[1:])])
 
@@ -65,16 +96,23 @@ def trace(binary, env, mode):
     try:
         while child.poll() is None:
             elapsed = time.monotonic() - start
-            if elapsed > 150:
+            if elapsed > 300:
                 raise TimeoutError("Desktop profile stalled in " + phase)
             try:
                 data["samples"].append([elapsed, phase, sample(root, len(data["samples"]) % 5 == 0)])
             except psutil.NoSuchProcess:
                 break
             time.sleep(.2)
+        ended = time.monotonic()
         reader.join(3)
-        if child.wait(timeout=5) or phase != ("done" if mode == "session" else "restored"):
+        data["shutdownMs"] = (ended-data.pop("closing"))*1000
+        if child.wait(timeout=5) or phase != ("restored" if mode == "restart" else "done"):
             raise RuntimeError("Incomplete desktop profile")
+        if mode == "soak":
+            if len(data["events"])!=6 or len(data["storage"])!=6:
+                raise RuntimeError("Incomplete recovery sequence")
+            for event,storage in zip(data["events"],data["storage"]):
+                storage.update(event)
         return data
     finally:
         if child.poll() is None:
@@ -88,7 +126,7 @@ def profile(binary, directory, fixture):
     result = dict(platform=platform.platform(), hardware=os.getenv("BENCH_CLASS", "local"),
                   mode="release", arch=platform.machine(), files=1200,
                   commit=subprocess.check_output(["git","rev-parse","HEAD"], text=True).strip())
-    for mode in ("session", "restart"):
+    for mode in ("session", "restart", "soak"):
         result[mode] = trace(binary, env, mode)
         result[mode]["summary"] = summarize(result[mode])
         if mode == "session" and len(result[mode]["events"]) != 13:

@@ -3,8 +3,31 @@ use std::{path::Path, time::Duration};
 
 pub mod search;
 pub const VERSION: i64 = 2;
-pub struct Database(Connection);
+#[cfg(feature = "probe")]
+static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(feature = "probe")]
+struct ConnectionGuard;
+#[cfg(feature = "probe")]
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        LIVE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+pub struct Database(Connection, #[cfg(feature = "probe")] ConnectionGuard);
+#[cfg(feature = "probe")]
+pub fn live_connections() -> usize {
+    LIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
 impl Database {
+    fn track(db: Connection) -> Self {
+        #[cfg(feature = "probe")]
+        LIVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self(
+            db,
+            #[cfg(feature = "probe")]
+            ConnectionGuard,
+        )
+    }
     pub fn open(path: &Path) -> Result<Self> {
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(2))?;
@@ -12,7 +35,7 @@ impl Database {
         db.pragma_update(None, "foreign_keys", true)?;
         db.pragma_update(None, "cache_size", -8192)?;
         if db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == VERSION {
-            return Ok(Self(db));
+            return Ok(Self::track(db));
         }
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         match tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
@@ -21,7 +44,7 @@ impl Database {
             _ => return Err(Error::InvalidQuery),
         }
         tx.commit()?;
-        Ok(Self(db))
+        Ok(Self::track(db))
     }
     pub fn version(&self) -> Result<i64> {
         self.0.query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -95,7 +118,7 @@ impl Database {
     pub fn reader(p: &Path) -> Result<Self> {
         let db = Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.busy_timeout(Duration::from_secs(2))?;
-        Ok(Self(db))
+        Ok(Self::track(db))
     }
     pub fn unchanged(
         &self,

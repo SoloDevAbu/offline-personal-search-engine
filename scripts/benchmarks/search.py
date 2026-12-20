@@ -92,6 +92,7 @@ for size in sizes:
             tier["searchMs"] = run("search",working,size)
             if size in (100000, 1000000):
                 tier["extendedMs"] = run("extended",working,size)
+                tier["repeatMs"] = run("repeat",working,size)
             with sqlite3.connect(working) as con:
                 tier["plans"] = {label:[r[3] for r in con.execute("EXPLAIN QUERY PLAN "+statement)]
                     for label,statement in {

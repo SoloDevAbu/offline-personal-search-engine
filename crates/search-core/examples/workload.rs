@@ -84,7 +84,7 @@ fn generate(file: &Path, start: usize, end: usize) {
     db.close().unwrap();
     println!("buildMs {}", time.elapsed().as_secs_f64() * 1000.);
 }
-fn search(file: &Path, n: usize) {
+fn search(file: &Path, n: usize, repeat: bool) {
     let db = Database::reader(file).unwrap();
     for (name, term) in [
         ("filename", "report & 0"),
@@ -94,8 +94,11 @@ fn search(file: &Path, n: usize) {
         ("common", "weekly"),
         ("browse", "type:image"),
     ] {
+        if repeat && name != if n == 100_000 { "common" } else { "filename" } {
+            continue;
+        }
         let mut sample = Vec::new();
-        for i in 0..25 {
+        for i in 0..if repeat { 175 } else { 25 } {
             let text = if name == "filename" {
                 let k = 11 * ((i * 3191) % (n / 11));
                 format!("\"report & {}\"", if k.is_multiple_of(37) { 0 } else { k })
@@ -112,6 +115,11 @@ fn search(file: &Path, n: usize) {
                 assert!(!page.rows.is_empty())
             }
             sample.push(page.ms);
+        }
+        if repeat {
+            for (window, chunk) in sample.chunks_exact(25).enumerate() {
+                series(&format!("window{window}"), chunk);
+            }
         }
         println!(
             "{name} {}",
@@ -394,7 +402,11 @@ fn main() {
             args[3].parse().unwrap(),
             args[4].parse().unwrap(),
         ),
-        "search" => search(Path::new(&args[2]), args[3].parse().unwrap()),
+        "search" | "repeat" => search(
+            Path::new(&args[2]),
+            args[3].parse().unwrap(),
+            args[1] == "repeat",
+        ),
         "physical" => physical(),
         "extended" => extended(Path::new(&args[2]), args[3].parse().unwrap()),
         "sustained" => sustained(),

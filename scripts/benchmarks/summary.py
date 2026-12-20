@@ -26,10 +26,14 @@ def summarize(data):
                 return samples[-1].get(key,0) - samples[0].get(key,0)
             entry["groups"][group] = dict(
                 cpu=100*delta("cpu")/seconds,
+                cpuSeconds=delta("cpu"),
+                reads=delta("reads") if "reads" in samples[0] else None,
+                handles=samples[-1].get("handles"),
+                processes=samples[-1].get("processes"),
                 writes=delta("writes") if "writes" in samples[0] else None,
                 threads=samples[-1]["threads"],
                 **{key:mean(s[key] for s in samples if key in s)/1e6
-                   for key in ("rss","pss","uss") if any(key in s for s in samples)})
+                   for key in ("rss","pss","uss","private") if any(key in s for s in samples)})
         usage[name] = entry
     summary = dict(usage=usage)
     events = data["events"]

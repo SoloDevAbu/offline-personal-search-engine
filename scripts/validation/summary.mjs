@@ -54,6 +54,9 @@ const desktop = read("desktop");
 for (const mode of ["session", "restart", "soak"]) {
   const summary = desktop?.[mode]?.summary;
   if (!summary) continue;
+  row(mode, { shutdownMs: desktop[mode].shutdownMs });
+  if (mode === "soak" && !desktop[mode].minimized)
+    lines.push("- Minimization unconfirmed");
   for (const key of ["total", "scroll"]) row(key, summary[key]);
   for (const [phase, data] of Object.entries(summary.usage)) {
     if (

@@ -288,11 +288,26 @@ fn profile_mode() -> String {
 }
 #[cfg(feature = "probe")]
 #[tauri::command]
-async fn background(window: tauri::WebviewWindow) -> Result<(), String> {
-    window.hide().map_err(|_| "hide")?;
+async fn probe_state(app: tauri::AppHandle) -> CommandResult<(Snapshot, usize)> {
+    let snapshot = app.state::<Index>().snapshot().map_err(|_| "snapshot")?;
+    Ok((snapshot, storage::live_connections()))
+}
+#[cfg(feature = "probe")]
+#[tauri::command]
+async fn background(window: tauri::WebviewWindow, minimize: Option<bool>) -> Result<(), String> {
+    if minimize == Some(true) {
+        window.minimize().map_err(|_| "minimize")?;
+    } else {
+        window.hide().map_err(|_| "hide")?;
+    }
     tauri::async_runtime::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_secs(7)))
         .await
         .map_err(|_| "wait")?;
+    if minimize == Some(true) {
+        let minimized = window.is_minimized().map_err(|_| "state")?;
+        println!("MINIMIZED {minimized}");
+        window.unminimize().map_err(|_| "restore")?;
+    }
     window.show().map_err(|_| "show".into())
 }
 #[cfg(feature = "probe")]
@@ -310,6 +325,7 @@ fn measured(window: tauri::WebviewWindow, ipc: f64, render: f64, done: bool) -> 
         println!("READY {ipc} {render}");
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(6));
+            println!("CLOSING");
             window.close().expect("close test window");
         });
     }
@@ -362,6 +378,7 @@ pub fn run() {
         measured,
         frame,
         profile_mode,
+        probe_state,
         background,
         probe_folder
     ]);
