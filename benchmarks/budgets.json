@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "gates": { "bundleBytes": 300000, "sqliteInitMs": 50, "sqliteQueryMs": 0.5 },
+  "targets": { "coldMs": 1500, "idleCpuPct": 0.5, "idleMB": 120 },
+  "future": {
+    "searchMB": 200,
+    "scrollFPS": 60,
+    "search100kP95Ms": 50,
+    "search1mP95Ms": 150
+  }
+}

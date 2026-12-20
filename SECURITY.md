@@ -1,0 +1,1 @@
+Report security issues privately to the repository owner. Include affected versions, expected behavior and reproduction steps using synthetic data. Omit credentials, user content and private paths. Do not attach unreviewed diagnostics. Review CSP, capabilities, dependencies and data handling with each IPC change. See [privacy](docs/PRIVACY.md).

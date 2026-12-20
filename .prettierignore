@@ -1,0 +1,7 @@
+pnpm-lock.yaml
+*.toml
+src-tauri/gen
+reports
+dist
+test-results
+playwright-report
