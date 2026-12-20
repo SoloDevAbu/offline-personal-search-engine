@@ -218,3 +218,23 @@ it("retains keyboard selection, scroll and page on an indexing refresh", async (
   expect(list.scrollTop).toBe(140);
   expect(screen.getByText(/61–120/)).toBeTruthy();
 });
+
+it("applies every navigation key before opening during a burst", async () => {
+  const u = userEvent.setup();
+  render(<App />);
+  await u.type(screen.getByRole("textbox"), "report");
+  await screen.findByText("report0", { selector: "h3" });
+  act(() => {
+    for (const key of [
+      "ArrowDown",
+      "ArrowDown",
+      "ArrowDown",
+      "ArrowUp",
+      "Enter",
+    ]) {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key }));
+    }
+  });
+  expect(screen.getByRole("heading").textContent).toBe("report2");
+  expect(invoke).toHaveBeenCalledWith("file_action", { action: "open", id: 2 });
+});

@@ -53,6 +53,12 @@ export const Results = memo(function Results({
   const [sort, setSort] = useState("relevance");
   const [filter, setFilter] = useState(["", "", ""]);
   const [selected, select] = useState(0);
+  // A burst can contain several key events before React commits a frame.
+  // Keep the logical cursor synchronous with clicks and keyboard movement.
+  const cursor = useRef(0);
+  useLayoutEffect(() => {
+    cursor.current = selected;
+  }, [page, selected]);
   const [start, setStart] = useState(0);
   const [copied, setCopied] = useState(false);
   const list = useRef<HTMLDivElement>(null);
@@ -149,6 +155,7 @@ export const Results = memo(function Results({
     }
   });
   const choose = useCallback((i: number) => {
+    cursor.current = i;
     select(i);
     setCopied(false);
     setError("");
@@ -161,14 +168,14 @@ export const Results = memo(function Results({
       e.target instanceof HTMLButtonElement
     )
       return;
-    if (e.key === "Enter") void action("open", current);
+    if (e.key === "Enter") void action("open", page.rows[cursor.current]);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const i = Math.max(
         0,
         Math.min(
           page.rows.length - 1,
-          selected + (e.key === "ArrowDown" ? 1 : -1),
+          cursor.current + (e.key === "ArrowDown" ? 1 : -1),
         ),
       );
       choose(i);
