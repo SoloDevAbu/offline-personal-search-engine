@@ -73,7 +73,7 @@ for (const mode of ["session", "restart", "soak"]) {
   for (const key of ["total", "scroll"]) row(key, summary[key]);
   for (const [phase, data] of Object.entries(summary.usage)) {
     if (
-      !/^(fresh|postIndex|existing|background|search1|settled\d+|recover\d+|minimized)$/.test(
+      !/^(fresh|postIndex|existing|background|search1|settled\d+|recover\d+|cooldown|minimized)$/.test(
         phase,
       )
     )

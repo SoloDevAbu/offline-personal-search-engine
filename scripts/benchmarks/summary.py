@@ -23,10 +23,17 @@ def summarize(data):
         for group in set.intersection(*(set(g) for _,g in series)):
             samples = [g[group] for _,g in series]
             def delta(key):
-                return samples[-1].get(key,0) - samples[0].get(key,0)
+                # A group losing a member cannot yield a valid cumulative delta.
+                if any(key not in s for s in samples):
+                    return None
+                if any(b["processes"] != a["processes"] or b[key] < a[key]
+                       for a,b in zip(samples,samples[1:])):
+                    return None
+                return samples[-1][key] - samples[0][key]
+            cpu = delta("cpu")
             entry["groups"][group] = dict(
-                cpu=100*delta("cpu")/seconds,
-                cpuSeconds=delta("cpu"),
+                cpu=100*cpu/seconds if cpu is not None else None,
+                cpuSeconds=cpu,
                 reads=delta("reads") if "reads" in samples[0] else None,
                 handles=samples[-1].get("handles"),
                 processes=samples[-1].get("processes"),

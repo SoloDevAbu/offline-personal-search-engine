@@ -36,10 +36,13 @@ def run(first):
     start = time.monotonic()
     process = subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE, text=True, env=env)
     events = queue.Queue()
+    software = threading.Event()
 
     def read():
         for line in process.stdout:
-            if line.startswith("SHOT metrics "):
+            if line.startswith("SOFTWARE_PAINT"):
+                software.set()
+            elif line.startswith("SHOT metrics "):
                 elapsed, frame = map(float,line.split()[2:])
                 Path("reports/interaction.json").write_text(json.dumps({"inputToPaintMs":elapsed,"frameMs":frame}))
             elif line.startswith("SHOT ") and sys.platform=="linux":
@@ -81,7 +84,8 @@ def run(first):
         if process.returncode or not ready or len(idle) < 20:
             raise RuntimeError(f"Native probe failed (exit {process.returncode}, ready {bool(ready)})")
         delta = idle[-1][0] - idle[0][0]
-        return {"backendMB": sum(x[3] for x in idle)/len(idle)/1e6,
+        return {**({"softwarePaint": int(software.is_set())} if sys.platform=="linux" else {}),
+                "backendMB": sum(x[3] for x in idle)/len(idle)/1e6,
                 "childrenMB": sum(x[2]-x[3] for x in idle)/len(idle)/1e6,
                 "startupMs": (ready-start)*1000, "ipcMs": ipc, "renderMs": render,
                 "idleCpuPct": sum(max(0, b[1]-a[1]) for a,b in zip(idle,idle[1:]))*100/delta,

@@ -46,10 +46,12 @@ async function scroll(name: string, move: boolean) {
 export async function profile(mode: string, ipc: number) {
   const finish = () =>
     invoke("measured", { ipc, render: performance.now(), done: true });
+  if (mode === "picker") {
+    await invoke("add_folder", { suggestion: "" });
+    await signal("pickerClosed");
+    return finish();
+  }
   if (mode === "os") {
-    const { data } = await import("./diagnostics").then((m) => m.check());
-    if (data.platform === "windows")
-      await invoke("add_folder", { suggestion: "" });
     await until(() => find(".inspector"));
     input("revisiontoken5");
     await until(() => find(".inspector h3")?.textContent === "Journal 42.txt");
@@ -291,6 +293,8 @@ async function soak() {
     await report({ round, connections, records: state.total });
     await wait(4500);
   }
+  await signal("cooldown");
+  await wait(15000);
   await signal("minimized");
   await invoke("background", { minimize: true });
   await signal("done");
