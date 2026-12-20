@@ -55,8 +55,16 @@ export async function profile(mode: string, ipc: number) {
     await until(() => find(".inspector"));
     input("revisiontoken5");
     await until(() => find(".inspector h3")?.textContent === "Journal 42.txt");
-    find(".inspector button:last-child")!.click();
+    const copy = find(".inspector button:last-child")!;
+    if (!navigator.clipboard) await signal("clipboardUnavailable");
+    if (navigator.userActivation?.isActive === false)
+      await signal("noActivation");
+    copy.click();
     await wait(1000);
+    if (copy.textContent?.includes("Copied"))
+      await signal("clipboardAcknowledged");
+    if (document.body.textContent?.includes("Clipboard unavailable"))
+      await signal("clipboardDenied");
     const result = await invoke<{ rows: { id: number; name: string }[] }>(
       "search",
       {

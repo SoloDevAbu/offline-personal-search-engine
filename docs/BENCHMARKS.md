@@ -6,7 +6,7 @@ Smoke measures all uncompressed Vite output and 25 fresh temporary WAL databases
 
 Full also sizes the production executable and launches an instrumented release four times. First process is a cold proxy without flushing OS caches. Warm samples reuse filesystem caches. Startup runs from spawn through a visible window and React reporting after two animation frames. Render time is navigation to this callback including IPC. IPC includes actual storage work. The probe requests normal window close at six seconds. Every launch must exit cleanly.
 
-psutil samples the process and recursive children every 100 ms, including WebView children where visible. Peak is sampled summed RSS. Idle averages RSS and sums positive CPU time changes between 1.5 and 5.5 seconds after readiness. Shared pages can count multiple times, detached helper processes may be absent and short runs have limited CPU resolution. Do not extrapolate these values across OSes.
+psutil samples the process and recursive children every 100 ms, including WebView children where visible. On macOS the harness enumerates descendants with proc_listchildpids, falls back to psutil on overflow or error and includes the sampling cost in each 100 ms interval. Each launch must provide at least 20 real idle readings. Peak is sampled summed RSS. Idle averages RSS and sums positive CPU time changes between 1.5 and 5.5 seconds after readiness. Shared pages can count multiple times, detached helper processes may be absent and short runs have limited CPU resolution. Do not extrapolate these values across OSes.
 
 ## Search workloads
 

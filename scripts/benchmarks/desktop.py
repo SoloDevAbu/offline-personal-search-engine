@@ -27,9 +27,41 @@ def mac_accounting(directory):
     return usage
 
 
+def descendants(root):
+    if sys.platform != "darwin":
+        return root.children(recursive=True)
+    # proc_listchildpids queries one parent. Walking the entire machine's
+    # process table on each 100 ms tick can consume the sampling interval.
+    pending = [root.pid]
+    seen = {root.pid}
+    children = []
+    while pending:
+        parent = pending.pop()
+        buf = (ctypes.c_int * 128)()
+        count = list_children(parent, buf, ctypes.sizeof(buf))
+        if count < 0 or count >= len(buf):
+            return root.children(recursive=True)
+        for pid in buf[:count]:
+            if pid <= 0 or pid in seen:
+                continue
+            seen.add(pid)
+            try:
+                children.append(psutil.Process(pid))
+                pending.append(pid)
+            except psutil.NoSuchProcess:
+                continue
+    return children
+
+
+if sys.platform == "darwin":
+    list_children = ctypes.CDLL("/usr/lib/libproc.dylib").proc_listchildpids
+    list_children.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_int), ctypes.c_int]
+    list_children.restype = ctypes.c_int
+
+
 def sample(root, details, usage):
     groups = {}
-    processes = [root, *root.children(recursive=True)]
+    processes = [root, *descendants(root)]
     ids = {p.pid for p in processes}
     # WebKit XPC services can be parented by launchd. Report these
     # separately on disposable macOS hosts. Attribution is approximate.

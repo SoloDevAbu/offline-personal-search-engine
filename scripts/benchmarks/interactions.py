@@ -35,6 +35,9 @@ def interactions(binary, env, fixture):
         except (OSError, ValueError):
             copied = False
         report["clipboard"] = "PASSED" if copied else "BLOCKED"
+        for marker in ("clipboardUnavailable","noActivation","clipboardAcknowledged","clipboardDenied"):
+            if "SHOT profile "+marker in output:
+                report[marker] = "observed"
         for key in ("open", "reveal"):
             report[key + "Request"] = "PASSED" if "SHOT profile "+key+"Accepted" in output else "FAILED"
         if "FAILED" in report.values():

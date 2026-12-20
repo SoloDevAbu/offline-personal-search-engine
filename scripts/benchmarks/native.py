@@ -10,7 +10,7 @@ import threading
 import time
 
 import psutil
-from desktop import populate, profile
+from desktop import descendants, populate, profile
 
 
 def capture(name="native"):
@@ -67,7 +67,7 @@ def run(first):
                 if first and (sys.platform == "linux" or os.getenv("CAPTURE_TEST_DESKTOP") == "1"):
                     capture()
             rss = cpu = backend = 0
-            for proc in [root, *root.children(recursive=True)]:
+            for proc in [root, *descendants(root)]:
                 try:
                     resident = proc.memory_info().rss
                     rss += resident
@@ -80,11 +80,14 @@ def run(first):
             peak = max(peak, rss)
             if ready and 1.5 < now - ready < 5.5:
                 idle.append((now, cpu, rss, backend))
-            time.sleep(.1)
+            # Include sampling overhead in the interval. Never invent missed samples.
+            delay = .1 - (time.monotonic() - now) if sys.platform == "darwin" else .1
+            time.sleep(max(0, delay))
         if process.returncode or not ready or len(idle) < 20:
-            raise RuntimeError(f"Native probe failed (exit {process.returncode}, ready {bool(ready)})")
+            raise RuntimeError(f"Native probe failed (exit {process.returncode}, ready {bool(ready)}, idle samples {len(idle)})")
         delta = idle[-1][0] - idle[0][0]
         return {**({"softwarePaint": int(software.is_set())} if sys.platform=="linux" else {}),
+                "idleSamples":len(idle),
                 "backendMB": sum(x[3] for x in idle)/len(idle)/1e6,
                 "childrenMB": sum(x[2]-x[3] for x in idle)/len(idle)/1e6,
                 "startupMs": (ready-start)*1000, "ipcMs": ipc, "renderMs": render,
