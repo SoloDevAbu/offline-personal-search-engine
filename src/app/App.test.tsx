@@ -17,15 +17,13 @@ it("renders while the backend is pending", () => {
 });
 it("retries a failed diagnostic by keyboard and switches appearance", async () => {
   const user = userEvent.setup();
-  vi.mocked(invoke)
-    .mockRejectedValueOnce("SQLite")
-    .mockResolvedValue({
-      version: "1",
-      platform: "linux",
-      arch: "arm",
-      sqlite: 1,
-      fts5: true,
-    });
+  vi.mocked(invoke).mockRejectedValueOnce("SQLite").mockResolvedValue({
+    version: "1",
+    platform: "linux",
+    arch: "arm",
+    sqlite: 1,
+    fts5: true,
+  });
   const { container } = render(<App />);
   expect((await screen.findByRole("alert")).textContent).toContain("SQLite");
   await user.tab();

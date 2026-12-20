@@ -53,7 +53,7 @@ def run(first):
                 raise TimeoutError("No clean desktop shutdown")
             if ready is None and not events.empty():
                 ready, ipc, render = events.get()
-                if first:
+                if first and (sys.platform == "linux" or os.getenv("CAPTURE_TEST_DESKTOP") == "1"):
                     capture()
             rss = cpu = 0
             for proc in [root, *root.children(recursive=True)]:
