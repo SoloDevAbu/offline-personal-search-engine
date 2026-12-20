@@ -1,4 +1,5 @@
 """Supplementary runs only. Keep smaps and workload markers out of v1."""
+import ctypes
 import json
 import os
 import platform
@@ -14,7 +15,19 @@ from summary import summarize
 from interactions import interactions
 
 
-def sample(root, details):
+def mac_accounting(directory):
+    if sys.platform != "darwin":
+        return None
+    dylib = str(Path(directory)/"usage.dylib")
+    subprocess.run(["xcrun", "clang", "-dynamiclib", "scripts/benchmarks/darwin.c",
+                    "-o", dylib], check=True, timeout=45)
+    usage = ctypes.CDLL(dylib).process_usage
+    usage.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_uint64)]
+    usage.restype = ctypes.c_int
+    return usage
+
+
+def sample(root, details, usage):
     groups = {}
     processes = [root, *root.children(recursive=True)]
     ids = {p.pid for p in processes}
@@ -44,10 +57,15 @@ def sample(root, details):
                     row["handles"] = row.get("handles",0) + handles
                 except psutil.Error:
                     pass
-                if hasattr(proc, "io_counters"):
+                if usage is None and hasattr(proc, "io_counters"):
                     row["reads"] = row.get("reads", 0) + proc.io_counters().read_bytes
                     row["writes"] = row.get("writes", 0) + proc.io_counters().write_bytes
-                if details:
+                if usage is not None:
+                    values = (ctypes.c_uint64 * 3)()
+                    if usage(proc.pid, values) == 0:
+                        for key,value in zip(("footprint","reads","writes"),values):
+                            row[key] = row.get(key,0) + value
+                elif details:
                     full = proc.memory_full_info()
                     for key in ("uss","pss"):
                         if not hasattr(full,key):
@@ -58,7 +76,7 @@ def sample(root, details):
     return groups
 
 
-def trace(binary, env, mode):
+def trace(binary, env, mode, usage):
     start = time.monotonic()
     child = subprocess.Popen([binary], stdout=subprocess.PIPE, text=True,
                              env=dict(env, PROFILE_MODE=mode))
@@ -100,7 +118,7 @@ def trace(binary, env, mode):
             if elapsed > 300:
                 raise TimeoutError("Desktop profile stalled in " + phase)
             try:
-                data["samples"].append([elapsed, phase, sample(root, len(data["samples"]) % 5 == 0)])
+                data["samples"].append([elapsed, phase, sample(root, len(data["samples"]) % 5 == 0, usage)])
             except psutil.NoSuchProcess:
                 break
             time.sleep(.2)
@@ -127,8 +145,9 @@ def profile(binary, directory, fixture):
     result = dict(platform=platform.platform(), hardware=os.getenv("BENCH_CLASS", "local"),
                   mode="release", arch=platform.machine(), files=1200,
                   commit=subprocess.check_output(["git","rev-parse","HEAD"], text=True).strip())
+    usage = mac_accounting(directory)
     for mode in ("session", "restart", "soak"):
-        result[mode] = trace(binary, env, mode)
+        result[mode] = trace(binary, env, mode, usage)
         result[mode]["summary"] = summarize(result[mode])
         if mode == "session" and len(result[mode]["events"]) != 13:
             raise RuntimeError("Incomplete feature trace")

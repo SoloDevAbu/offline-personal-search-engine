@@ -63,7 +63,7 @@ if (windows) {
   )
     throw Error("Invalid x64 binary or NSIS installer");
 } else {
-  run("lipo", "-verify_arch", "arm64", output + "offline-search");
+  run("lipo", output + "offline-search", "-verify_arch", "arm64");
   run("hdiutil", "verify", path);
 }
 const hash = createHash("sha256");

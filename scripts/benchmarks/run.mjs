@@ -137,7 +137,7 @@ export function measure(kind) {
         bin,
         kind === "full" ? "4" : "1",
       ],
-      { stdio: "inherit" },
+      { stdio: "inherit", timeout: 900000, killSignal: "SIGKILL" },
     );
     const results = JSON.parse(fs.readFileSync(launches, "utf8"));
     fs.writeFileSync(

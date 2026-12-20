@@ -33,7 +33,7 @@ def summarize(data):
                 writes=delta("writes") if "writes" in samples[0] else None,
                 threads=samples[-1]["threads"],
                 **{key:mean(s[key] for s in samples if key in s)/1e6
-                   for key in ("rss","pss","uss","private") if any(key in s for s in samples)})
+                   for key in ("rss","pss","uss","private","footprint") if any(key in s for s in samples)})
         usage[name] = entry
     summary = dict(usage=usage)
     events = data["events"]

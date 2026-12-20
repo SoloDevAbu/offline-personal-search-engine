@@ -17,7 +17,7 @@ const windows = (flag, file) =>
   );
 export function launch(binary) {
   if (process.platform === "win32") return windows("-Binary", binary);
-  run("lipo", "-verify_arch", "arm64", binary);
+  run("lipo", binary, "-verify_arch", "arm64");
   run("swift", "scripts/packaging/smoke.swift", path.resolve(binary));
 }
 
