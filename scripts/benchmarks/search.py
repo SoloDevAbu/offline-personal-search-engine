@@ -49,7 +49,7 @@ def run(*args):
         for line in log:
             name, *values = line.decode().split()
             nums = sorted(map(float, values))
-            if name.endswith("Ms"):
+            if name.endswith(("Ms","Bytes")):
                 result[name] = nums[0]
             elif nums:
                 result[name] = dict(samples=len(nums), **{
@@ -90,6 +90,8 @@ for size in sizes:
         if sys.argv[1] != "prepare":
             shutil.copyfile(immutable,working)
             tier["searchMs"] = run("search",working,size)
+            if size in (100000, 1000000):
+                tier["extendedMs"] = run("extended",working,size)
             with sqlite3.connect(working) as con:
                 tier["plans"] = {label:[r[3] for r in con.execute("EXPLAIN QUERY PLAN "+statement)]
                     for label,statement in {
@@ -100,6 +102,7 @@ for size in sizes:
                     }.items()}
                 try:
                     tier["indexBytes"] = con.execute("SELECT sum(pgsize) FROM dbstat WHERE name NOT IN ('files','docs_content')").fetchone()[0]
+                    tier["storage"] = dict(con.execute("SELECT name,sum(pgsize) FROM dbstat GROUP BY name"))
                 except sqlite3.OperationalError:
                     tier["indexBytes"] = None
             con.close()
@@ -113,4 +116,6 @@ for size in sizes:
         previous,start = immutable,size
 if sys.argv[1] != "prepare":
     report["physical"] = run("physical")
+    if sys.argv[1] == "full":
+        report["sustained"] = run("sustained")
     out.write_text(json.dumps(report,indent=2))

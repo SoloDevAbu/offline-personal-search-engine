@@ -1,6 +1,6 @@
 const paths: Record<string, string> = {
   search: "M17 17l5 5 M19 10.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 1 1 17 0",
-  all: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  all: "M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z",
   document: "M5 2h9l5 5v15H5z M14 2v6h5 M8 12h8 M8 16h6",
   image:
     "M3 3h18v18H3z M3 17l6-6 5 5 3-3 4 4 M14 8a1 1 0 1 0 2 0 1 1 0 1 0-2 0",
@@ -9,7 +9,7 @@ const paths: Record<string, string> = {
     "M9 17V5l12-3v13 M9 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M21 15a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
   archive: "M2 3h20v5H2z M4 8v13h16V8 M10 13h4",
   other: "M5 2h9l5 5v15H5z M14 2v6h5",
-  folder: "M2 5q0-1 2-1h5l3 3h9q1 0 1 2v10q0 1-1 1H3q-1 0-1-1z M2 10h20",
+  folder: "M2 4h7l3 3h10v13H2zM2 10h20",
   settings:
     "M3 7h5m4 0h9M3 17h9m4 0h5M12 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0M16 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
   lock: "M5 10h14v11H5z M8 10V7a4 4 0 1 1 8 0v3 M12 14v3",

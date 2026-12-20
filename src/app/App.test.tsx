@@ -131,7 +131,6 @@ it("bounds rows, escapes snippets, combines filters, navigates and opens by ID",
       }),
     }),
   );
-  expect(invoke).toHaveBeenCalledWith("cancel_search");
   await u.click(screen.getByText("Reveal in folder"));
   expect(invoke).toHaveBeenCalledWith("file_action", {
     action: "reveal",
@@ -158,6 +157,14 @@ it("ignores late search replies and displays empty and invalid searches", async 
   await u.type(field, "old");
   await waitFor(() => expect(finish).toBeDefined());
   await u.clear(field);
+  const prior = vi
+    .mocked(invoke)
+    .mock.calls.find(([name]) => name === "search")![1] as {
+    query: { request: number };
+  };
+  expect(invoke).toHaveBeenCalledWith("cancel_search", {
+    request: prior.query.request,
+  });
   await u.type(field, "new");
   await screen.findByText(/No matching files/);
   await act(async () => finish(page));
@@ -165,4 +172,69 @@ it("ignores late search replies and displays empty and invalid searches", async 
   await u.clear(field);
   await u.type(field, "bad:filter");
   expect((await screen.findByRole("alert")).textContent).toBe("Check filter");
+});
+
+it("retains keyboard selection, scroll and page on an indexing refresh", async () => {
+  const u = userEvent.setup();
+  const next = { ...page, more: true };
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "diagnostics") return info;
+    if (name === "connect") {
+      send = (args as { updates: { onmessage: typeof send } }).updates
+        .onmessage;
+      return indexed;
+    }
+    return next;
+  });
+  render(<App />);
+  await screen.findByText("report0", { selector: "h3" });
+  await u.click(screen.getByText("Next"));
+  await screen.findByText(/61–120/);
+  const list = screen.getByRole("listbox");
+  list.focus();
+  await u.keyboard("{ArrowDown}");
+  list.scrollTop = 140;
+  const calls = () =>
+    vi.mocked(invoke).mock.calls.filter(([n]) => n === "search");
+  const count = calls().length;
+  act(() =>
+    send({
+      ...indexed,
+      sequence: 1,
+      locations: [{ ...folder, processed: 2048, changed: 1 }],
+    }),
+  );
+  await act(() => new Promise((r) => setTimeout(r, 100)));
+  expect(calls()).toHaveLength(count);
+  act(() =>
+    send({
+      ...indexed,
+      sequence: 2,
+      locations: [{ ...folder, state: "Completed" }],
+    }),
+  );
+  await waitFor(() => expect(calls()).toHaveLength(count + 1));
+  expect(screen.getByRole("heading").textContent).toBe("report1");
+  expect(list.scrollTop).toBe(140);
+  expect(screen.getByText(/61–120/)).toBeTruthy();
+});
+
+it("applies every navigation key before opening during a burst", async () => {
+  const u = userEvent.setup();
+  render(<App />);
+  await u.type(screen.getByRole("textbox"), "report");
+  await screen.findByText("report0", { selector: "h3" });
+  act(() => {
+    for (const key of [
+      "ArrowDown",
+      "ArrowDown",
+      "ArrowDown",
+      "ArrowUp",
+      "Enter",
+    ]) {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key }));
+    }
+  });
+  expect(screen.getByRole("heading").textContent).toBe("report2");
+  expect(invoke).toHaveBeenCalledWith("file_action", { action: "open", id: 2 });
 });

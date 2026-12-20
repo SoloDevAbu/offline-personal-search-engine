@@ -10,6 +10,7 @@ import threading
 import time
 
 import psutil
+from desktop import populate, profile
 
 
 def capture(name="native"):
@@ -99,11 +100,7 @@ with tempfile.TemporaryDirectory(dir=Path("reports").resolve() if os.name == "nt
     if len(runs) == 4 or os.getenv("TEST_INTERFACE"):
         os.environ["PROBE_DB"] = str(Path(data)/"feature")
         fixture = Path(data)/"Field notes"
-        fixture.mkdir()
-        for i in range(1200):
-            name = f"Research {i:02} – Architecture.md" if i<12 else f"Journal {i}.txt"
-            text = "Notes on distributed systems and databases" if i<12 else "Design reviews and product plans. " * 250
-            (fixture/name).write_text(text,encoding="utf-8")
+        populate(fixture)
         os.environ["OFFLINE_SEARCH_FIXTURE"]=str(fixture)
         Path("reports/interaction.json").unlink(missing_ok=True)
         usage=run(False)
@@ -111,4 +108,6 @@ with tempfile.TemporaryDirectory(dir=Path("reports").resolve() if os.name == "nt
             raise RuntimeError("Native interaction failed")
         report=Path("reports/interaction.json")
         report.write_text(json.dumps({**json.loads(report.read_text()),"functionalRun":usage}))
+        if len(runs) == 4:
+            profile(sys.argv[1], data, fixture)
     print(json.dumps(runs))

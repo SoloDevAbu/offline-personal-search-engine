@@ -316,3 +316,173 @@ fn bounded_decoding_and_settings_survive_restart() {
     assert!(hits(&e, "sample").is_empty());
     assert_eq!(hits(&e, "source")[0].status, "Metadata only");
 }
+
+#[test]
+fn ordered_pages_match_general_query_after_commits() {
+    let tmp = fixture();
+    let (e, root, id) = setup(tmp.path());
+    for i in 0..750 {
+        let name = if i % 2 == 0 { "combine" } else { "sample" };
+        let text = if i % 2 == 0 {
+            "testneedle"
+        } else {
+            "testneedle combine"
+        };
+        fs::write(root.join(format!("{name}{i}.txt")), text).unwrap();
+    }
+    scan(&e);
+    let compare = |text: &str, sort: &str, offset: u32| {
+        let fetch = |text: String| {
+            let page = e
+                .search(&Query {
+                    text,
+                    sort: sort.into(),
+                    offset,
+                })
+                .unwrap();
+            (
+                page.more,
+                page.rows.into_iter().map(|h| h.id).collect::<Vec<_>>(),
+            )
+        };
+        // A redundant filter deliberately exercises the general plan.
+        let fast = fetch(text.into());
+        assert_eq!(fast, fetch(format!("{text} size:>0")));
+        fast.1
+    };
+    for sort in ["recent", "size", "oldest", "relevance"] {
+        let first = compare("testneedle combine", sort, 0);
+        assert_eq!(first.len(), 60);
+        assert!(
+            compare("testneedle combine", sort, 60)
+                .iter()
+                .all(|i| !first.contains(i))
+        );
+    }
+    let old = compare("testneedle", "relevance", 600);
+    fs::write(root.join("later.txt"), "testneedle").unwrap();
+    e.control(id, Rescan).unwrap();
+    scan(&e);
+    let new = compare("testneedle", "relevance", 600);
+    assert_eq!(old[..59], new[1..]);
+    assert_eq!(compare("testneedle", "relevance", 720).len(), 31);
+    assert!(compare("testneedle absentword", "recent", 0).is_empty());
+    fs::write(root.join("testneedle.txt"), "combine").unwrap();
+    e.control(id, Rescan).unwrap();
+    scan(&e);
+    assert_eq!(hits(&e, "testneedle combine")[0].name, "testneedle.txt");
+}
+
+#[test]
+fn cancellation_is_ordered_even_when_ipc_is_reversed() {
+    let t = fixture();
+    let (e, _, _) = setup(t.path());
+    let q = Query::default();
+    e.cancel_request(10);
+    assert!(e.search_request(10, &q).is_err());
+    e.search_request(12, &q).unwrap();
+    e.cancel_request(11);
+    assert!(e.search_request(11, &q).is_err());
+    e.search_request(13, &q).unwrap();
+    assert!(e.search_request(13, &q).is_err());
+    e.cancel_request(13);
+    e.search_request(14, &q).unwrap();
+}
+
+#[test]
+fn long_documents_show_early_and_late_matches() {
+    let t = fixture();
+    let (e, r, _) = setup(t.path());
+    fs::write(r.join("early.txt"), "sample Notes ".repeat(512)).unwrap();
+    fs::write(r.join("late.txt"), "footnotes ".repeat(512) + "notes end").unwrap();
+    scan(&e);
+    let rows = hits(&e, "notes");
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        let s = row.snippet.unwrap();
+        assert!(s.chars().count() <= 300);
+        if row.name == "early.txt" {
+            assert!(s.starts_with("sample Notes "));
+        } else {
+            assert!(s.ends_with("notes end"));
+        }
+    }
+}
+
+#[test]
+fn reconnect_and_repeated_controls_preserve_originals() {
+    let t = fixture();
+    let (e, root, id) = setup(t.path());
+    let mut dir = root.clone();
+    for i in 0..9 {
+        dir = dir.join(format!("日本語-notes-{i:02}-archive"));
+    }
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("draft.txt");
+    fs::write(&file, "original").unwrap();
+    for _ in 0..4 {
+        e.drain(|s| {
+            if s.locations[0].state == "Indexing" {
+                e.control(id, Pause).unwrap();
+            }
+        })
+        .unwrap();
+        assert_eq!(e.snapshot().unwrap().locations[0].state, "Paused");
+        e.control(id, Resume).unwrap();
+    }
+    scan(&e);
+    let old = hits(&e, "original")[0].id;
+    assert!(e.authorized(-1).is_err());
+    fs::rename(&root, t.path().join("detached")).unwrap();
+    e.control(id, Rescan).unwrap();
+    scan(&e);
+    assert!(e.authorized(old).is_err());
+    assert_eq!(e.snapshot().unwrap().locations[0].state, "Unavailable");
+    fs::rename(t.path().join("detached"), &root).unwrap();
+    for i in 0..25 {
+        let tmp = dir.join(format!("edit{i}.txt"));
+        fs::write(&tmp, "intermediate").unwrap();
+        fs::rename(&tmp, dir.join("stage.txt")).unwrap();
+        fs::remove_file(dir.join("stage.txt")).unwrap();
+    }
+    fs::write(dir.join("edit.txt"), "replacement").unwrap();
+    fs::rename(dir.join("edit.txt"), &file).unwrap();
+    assert!(e.authorized(old).is_err());
+    e.control(id, Rescan).unwrap();
+    scan(&e);
+    assert!(hits(&e, "original").is_empty());
+    assert_eq!(hits(&e, "replacement").len(), 1);
+    assert_eq!(e.snapshot().unwrap().total, 1);
+    e.control(id, Remove).unwrap();
+    assert!(e.authorized(old).is_err());
+    assert!(file.exists());
+}
+
+#[test]
+fn control_during_batched_commits_prevents_late_writes() {
+    let t = fixture();
+    let (e, r, id) = setup(t.path());
+    for i in 0..1400 {
+        fs::write(r.join(format!("item{i}.txt")), "pending data ".repeat(80)).unwrap();
+    }
+    for action in [Cancel, Remove] {
+        std::thread::scope(|scope| {
+            let task = scope.spawn(|| scan(&e));
+            // A read through the separate WAL connection observes a real commit.
+            while !task.is_finished() && hits(&e, "pending").is_empty() {
+                std::thread::yield_now();
+            }
+            e.control(id, action).unwrap();
+            task.join().unwrap();
+        });
+        if matches!(action, Cancel) {
+            scan(&e);
+            assert_eq!(e.snapshot().unwrap().locations[0].state, "Cancelled");
+            e.control(id, Rebuild).unwrap();
+        }
+    }
+    assert!(e.snapshot().unwrap().locations.is_empty());
+    assert_eq!(e.snapshot().unwrap().total, 0);
+    assert!(hits(&e, "pending").is_empty());
+    assert!(r.join("item0.txt").exists());
+}

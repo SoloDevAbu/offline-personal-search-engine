@@ -227,6 +227,23 @@ impl Engine {
     }
     pub fn search(&self, q: &Query) -> Result<Page, String> {
         let serial = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
+        self.run_search(serial, q)
+    }
+    // IPC delivery and blocking-pool scheduling can reorder requests. Odd
+    // values retire only their corresponding even request and older work.
+    pub fn cancel_request(&self, request: u64) {
+        if let Some(serial) = request.checked_mul(2) {
+            self.latest.fetch_max(serial + 1, Ordering::AcqRel);
+        }
+    }
+    pub fn search_request(&self, request: u64, q: &Query) -> Result<Page, String> {
+        let serial = request.checked_mul(2).ok_or("Invalid request")?;
+        if self.latest.fetch_max(serial, Ordering::AcqRel) >= serial {
+            return Err("Cancelled".into());
+        }
+        self.run_search(serial, q)
+    }
+    fn run_search(&self, serial: u64, q: &Query) -> Result<Page, String> {
         let db = self.reader.lock().unwrap();
         let latest = self.latest.clone();
         if latest.load(Ordering::Acquire) != serial {
@@ -234,23 +251,52 @@ impl Engine {
         }
         db.connection()
             .progress_handler(1000, Some(move || latest.load(Ordering::Acquire) != serial));
-        db.search(q)
+        let result = db.search(q);
+        db.connection().progress_handler(0, None::<fn() -> bool>);
+        result
     }
     pub fn authorized(&self, id: i64) -> Result<PathBuf> {
-        let lock = self.db.lock().unwrap();
-        let (p,root,native,modified,size)=lock.connection().query_row("SELECT path,root,identity,stamp,size FROM files JOIN links ON files.id=file JOIN locations ON locations.id=location WHERE enabled AND files.id=?",[id],|r|Ok((path(r.get(0)?),path(r.get(1)?),r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,u64>(4)?)))?;
+        let record = || {
+            self.db
+                .lock()
+                .unwrap()
+                .connection()
+                .prepare_cached(
+                    "SELECT path,root,anchor,identity,stamp,size FROM files
+                 JOIN links ON files.id=file JOIN locations ON locations.id=location
+                 WHERE enabled AND files.id=? ORDER BY length(root) DESC LIMIT 1",
+                )?
+                .query_row([id], |r| {
+                    Ok((
+                        path(r.get(0)?),
+                        path(r.get(1)?),
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, u64>(5)?,
+                    ))
+                })
+        };
+        let expected = record()?;
+        let (p, root, anchor, native, modified, size) = &expected;
+        // A disconnected or slow volume must not hold the writer lock.
+        // Revalidate membership after filesystem I/O, just before handoff.
         let m = p.symlink_metadata().map_err(|_| Error::InvalidQuery)?;
         if !m.is_file()
             || unsafe_entry(&m)
-            || identity(&m) != native
-            || stamp(&m) != modified
-            || size != m.len()
+            || identity(&m) != *native
+            || stamp(&m) != *modified
+            || *size != m.len()
             || !p.starts_with(root)
-            || p.canonicalize().ok().as_ref() != Some(&p)
+            || !root
+                .symlink_metadata()
+                .is_ok_and(|r| r.is_dir() && !unsafe_entry(&r) && identity(&r) == *anchor)
+            || p.canonicalize().ok().as_ref() != Some(p)
+            || record()? != expected
         {
             return Err(Error::InvalidQuery);
         }
-        Ok(p)
+        Ok(expected.0)
     }
     pub fn interrupt(&self) -> Result<()> {
         self.db.lock().unwrap().connection().execute("UPDATE locations SET generation=generation+1,state='Interrupted' WHERE state IN ('Queued','Indexing','Cancelling')",[])?;
@@ -266,11 +312,39 @@ impl Engine {
             let job = {
                 let lock = self.db.lock().unwrap();
                 let c = lock.connection();
-                c.execute(
+                let cancelled = c.execute(
                     "UPDATE locations SET state='Cancelled' WHERE state='Cancelling'",
                     [],
                 )?;
-                let Some(job)=c.query_row("SELECT locations.id,root,generation,rebuild,cap,exclusions,anchor FROM locations,settings WHERE enabled AND state='Queued' ORDER BY locations.id LIMIT 1",[],|r|Ok(Job{id:r.get(0)?,root:path(r.get(1)?),generation:r.get(2)?,rebuild:r.get(3)?,cap:r.get(4)?,rules:r.get(5)?,anchor:r.get(6)?})).optional()? else{drop(worker);drop(lock);notify(self.snapshot()?);return Ok(())};
+                let Some(job) = c
+                    .query_row(
+                        "SELECT locations.id,root,generation,rebuild,cap,exclusions,anchor
+                     FROM locations,settings WHERE enabled AND state='Queued'
+                     ORDER BY locations.id LIMIT 1",
+                        [],
+                        |r| {
+                            Ok(Job {
+                                id: r.get(0)?,
+                                root: path(r.get(1)?),
+                                generation: r.get(2)?,
+                                rebuild: r.get(3)?,
+                                cap: r.get(4)?,
+                                rules: r.get(5)?,
+                                anchor: r.get(6)?,
+                            })
+                        },
+                    )
+                    .optional()?
+                else {
+                    // Release while holding the queue lock to avoid losing
+                    // a concurrent enqueue. Completed jobs already notified.
+                    drop(worker);
+                    drop(lock);
+                    if cancelled > 0 {
+                        notify(self.snapshot()?);
+                    }
+                    return Ok(());
+                };
                 c.execute_batch("DELETE FROM seen")?;
                 c.execute("UPDATE locations SET state='Indexing',processed=0,errors=0,changed=0 WHERE id=?",[job.id])?;
                 job
@@ -418,25 +492,41 @@ impl Engine {
         } else {
             "Completed"
         };
-        if tx.execute("UPDATE locations SET state=?,errors=?,rebuild=0 WHERE id=? AND generation=? AND enabled",params![state,errors,j.id,j.generation])?>0 &&complete&&online&&errors==0{
- tx.execute("DELETE FROM links WHERE location=? AND file NOT IN (SELECT id FROM seen)",[j.id])?;
- }
+        let current=tx.execute(
+            "UPDATE locations SET state=?,errors=?,rebuild=0 WHERE id=? AND generation=? AND enabled",
+            params![state,errors,j.id,j.generation],
+        )?;
+        if current > 0 && complete && online && errors == 0 {
+            tx.execute(
+                "DELETE FROM links WHERE location=? AND file NOT IN (SELECT id FROM seen)",
+                [j.id],
+            )?;
+        }
         tx.commit()
     }
     fn flush(&self, j: &Job, batch: &[Item], errors: i64) -> Result<bool> {
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction()?;
         let changed = batch.iter().filter(|i| matches!(i, Item::New(_))).count();
-        if tx.execute("UPDATE locations SET processed=processed+?,changed=changed+?,errors=? WHERE id=? AND generation=? AND enabled AND state='Indexing'",params![batch.len(),changed,errors,j.id,j.generation])?==0{return Ok(false)}
-        for item in batch {
-            let id = match item {
-                Item::New(e) => storage::save(&tx, e)?,
-                Item::Known(id) => *id,
-            };
-            tx.prepare_cached("INSERT OR IGNORE INTO links VALUES(?,?)")?
-                .execute((j.id, id))?;
-            tx.prepare_cached("INSERT OR IGNORE INTO seen VALUES(?)")?
-                .execute([id])?;
+        if tx.execute(
+            "UPDATE locations SET processed=processed+?,changed=changed+?,errors=?
+             WHERE id=? AND generation=? AND enabled AND state='Indexing'",
+            params![batch.len(), changed, errors, j.id, j.generation],
+        )? == 0
+        {
+            return Ok(false);
+        }
+        {
+            let mut link = tx.prepare_cached("INSERT OR IGNORE INTO links VALUES(?,?)")?;
+            let mut seen = tx.prepare_cached("INSERT OR IGNORE INTO seen VALUES(?)")?;
+            for item in batch {
+                let id = match item {
+                    Item::New(e) => storage::save(&tx, e)?,
+                    Item::Known(id) => *id,
+                };
+                link.execute((j.id, id))?;
+                seen.execute([id])?;
+            }
         }
         tx.commit()?;
         Ok(true)

@@ -50,10 +50,14 @@ fn launch(app: &tauri::AppHandle) -> CommandResult<Snapshot> {
 }
 #[tauri::command]
 async fn manage(app: tauri::AppHandle, id: i64, action: Action) -> CommandResult<Snapshot> {
-    app.state::<Index>()
-        .control(id, action)
-        .map_err(|_| "Could not update location")?;
-    launch(&app)
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Index>()
+            .control(id, action)
+            .map_err(|_| "Could not update location")?;
+        launch(&app)
+    })
+    .await
+    .map_err(|_| "Location task failed")?
 }
 #[tauri::command]
 async fn preferences(
@@ -62,10 +66,14 @@ async fn preferences(
     cap: usize,
     exclusions: String,
 ) -> CommandResult<Snapshot> {
-    app.state::<Index>()
-        .configure(&theme, cap, &exclusions)
-        .map_err(|_| "Could not save settings")?;
-    launch(&app)
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Index>()
+            .configure(&theme, cap, &exclusions)
+            .map_err(|_| "Could not save settings")?;
+        launch(&app)
+    })
+    .await
+    .map_err(|_| "Settings task failed")?
 }
 #[tauri::command]
 async fn add_folder(app: tauri::AppHandle, suggestion: String) -> CommandResult<Snapshot> {
@@ -118,18 +126,52 @@ async fn add_folder(app: tauri::AppHandle, suggestion: String) -> CommandResult<
     }
     launch(&app)
 }
-#[tauri::command]
-async fn search(app: tauri::AppHandle, query: Query) -> CommandResult<Page> {
-    app.state::<Index>().search(&query)
+#[derive(serde::Deserialize)]
+struct Request {
+    request: u64,
+    #[serde(flatten)]
+    query: Query,
 }
 #[tauri::command]
-fn cancel_search(index: tauri::State<'_, Index>) {
-    index.cancel_search()
+async fn search(app: tauri::AppHandle, query: Request) -> CommandResult<Page> {
+    #[cfg(feature = "probe")]
+    let start = std::time::Instant::now();
+    let index = app.state::<Index>().inner().clone();
+    let answer = tauri::async_runtime::spawn_blocking(move || {
+        index.search_request(query.request, &query.query)
+    })
+    .await
+    .map_err(|_| "Search unavailable")?;
+    #[cfg(feature = "probe")]
+    if std::env::var_os("PROFILE_MODE").is_some()
+        && let Ok(page) = &answer
+    {
+        let rust_ms = start.elapsed().as_secs_f64() * 1000.;
+        let timer = std::time::Instant::now();
+        // Estimate serialization independently without changing the Tauri wire format.
+        let _body = tauri::ipc::IpcResponse::body(page).map_err(|_| "Serialization failed")?;
+        println!(
+            "SQL {} {} {}",
+            page.ms,
+            rust_ms,
+            timer.elapsed().as_secs_f64() * 1000.
+        );
+    }
+    answer
+}
+#[tauri::command]
+fn cancel_search(index: tauri::State<'_, Index>, request: u64) {
+    index.cancel_request(request)
 }
 #[tauri::command]
 async fn file_action(app: tauri::AppHandle, id: i64, action: String) -> CommandResult<String> {
-    let p = app
-        .state::<Index>()
+    let index = app.state::<Index>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || operate(&index, id, &action))
+        .await
+        .map_err(|_| "File task failed")?
+}
+fn operate(index: &Engine, id: i64, action: &str) -> CommandResult<String> {
+    let p = index
         .authorized(id)
         .map_err(|_| "File changed or unavailable. Rescan this folder.")?;
     if action == "copy" {
@@ -230,6 +272,31 @@ async fn probe_folder(app: tauri::AppHandle) -> CommandResult<bool> {
 }
 #[cfg(feature = "probe")]
 #[tauri::command]
+fn profile_mode() -> String {
+    let Some(dir) = std::env::var_os("PROBE_DB").map(PathBuf::from) else {
+        return String::new();
+    };
+    let Some(fixture) = std::env::var_os("OFFLINE_SEARCH_FIXTURE").map(PathBuf::from) else {
+        return String::new();
+    };
+    if dir.is_absolute() && dir.ends_with("profile") && fixture == dir.with_file_name("Field notes")
+    {
+        std::env::var("PROFILE_MODE").unwrap_or_default()
+    } else {
+        String::new()
+    }
+}
+#[cfg(feature = "probe")]
+#[tauri::command]
+async fn background(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.hide().map_err(|_| "hide")?;
+    tauri::async_runtime::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_secs(7)))
+        .await
+        .map_err(|_| "wait")?;
+    window.show().map_err(|_| "show".into())
+}
+#[cfg(feature = "probe")]
+#[tauri::command]
 fn frame(label: String) {
     println!("SHOT {label}")
 }
@@ -251,6 +318,22 @@ fn measured(window: tauri::WebviewWindow, ipc: f64, render: f64, done: bool) -> 
 pub fn run() {
     let builder = tauri::Builder::default()
         .setup(|app| {
+            // Without a GPU the accelerated compositor can spin several
+            // software raster threads for seconds after each scroll.
+            #[cfg(target_os = "linux")]
+            if !std::path::Path::new("/dev/dri").exists()
+                && !std::path::Path::new("/dev/nvidia0").exists()
+                && std::env::var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_none()
+                && let Some(window) = app.get_webview_window("main")
+            {
+                window.with_webview(|webview| {
+                    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+                    if let Some(settings) = webview.inner().settings() {
+                        settings
+                            .set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+                    }
+                })?;
+            }
             let dir = app.path().app_local_data_dir()?;
             #[cfg(feature = "probe")]
             let dir = std::env::var_os("PROBE_DB")
@@ -278,6 +361,8 @@ pub fn run() {
         file_action,
         measured,
         frame,
+        profile_mode,
+        background,
         probe_folder
     ]);
     #[cfg(not(feature = "probe"))]

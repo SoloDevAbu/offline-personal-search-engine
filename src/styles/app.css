@@ -22,6 +22,7 @@ body {
   --ink: #1b2c2b;
   --muted: #5c6c70;
   --edge: #e1e7e6;
+  --line: 1px solid var(--edge);
   --green: #116a59;
   --tint: #daeee7;
   --btn: #126b57;
@@ -72,7 +73,7 @@ textarea {
   font: inherit;
   color: inherit;
   background: var(--bg);
-  border: 1px solid var(--edge);
+  border: var(--line);
   border-radius: 8px;
   padding: 8px 12px;
 }
@@ -88,6 +89,7 @@ footer,
 .search,
 .buttons,
 .suggest,
+label,
 .health,
 .count,
 article strong,
@@ -129,7 +131,7 @@ button.primary:hover {
 }
 nav {
   background: var(--panel);
-  border-right: 1px solid var(--edge);
+  border-right: var(--line);
   padding: 0 13px 14px;
   overflow: auto;
   gap: 3px;
@@ -160,7 +162,7 @@ nav button {
   padding: 10px 12px;
   gap: 12px;
 }
-nav button svg {
+nav button:not([aria-current]) svg {
   color: var(--muted);
 }
 nav button[aria-current] {
@@ -168,16 +170,14 @@ nav button[aria-current] {
   color: var(--green);
   font-weight: 650;
 }
-nav button[aria-current] svg {
-  color: inherit;
-}
+
 nav button:last-child {
   margin-top: auto;
 }
 hr {
   width: 95%;
   border: none;
-  border-bottom: 1px solid var(--edge);
+  border-bottom: var(--line);
   margin: 13px auto;
 }
 small,
@@ -196,13 +196,13 @@ nav small {
 header {
   padding: 17px 26px;
   gap: 16px;
-  border-bottom: 1px solid var(--edge);
+  border-bottom: var(--line);
 }
 .search {
   flex: 1;
   min-width: 0;
   gap: 12px;
-  border: 1px solid var(--edge);
+  border: var(--line);
   border-radius: 11px;
   padding: 0 13px;
   height: 46px;
@@ -230,7 +230,7 @@ header {
 kbd {
   font: 12px system-ui;
   background: var(--panel);
-  border: 1px solid var(--edge);
+  border: var(--line);
   padding: 2px 7px;
   border-radius: 5px;
   white-space: nowrap;
@@ -280,7 +280,7 @@ h1 {
 }
 footer {
   grid-column: 1/-1;
-  border-top: 1px solid var(--edge);
+  border-top: var(--line);
   padding: 0 18px;
   font-size: 12px;
   gap: 16px;
@@ -312,7 +312,7 @@ footer button {
 }
 article,
 form {
-  border: 1px solid var(--edge);
+  border: var(--line);
   border-radius: 12px;
   margin: 18px 0;
   padding: 18px;
@@ -329,8 +329,6 @@ form p,
 }
 label,
 .health {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
   margin: 12px 0;
   gap: 10px;
@@ -350,7 +348,7 @@ textarea {
 .filters {
   padding: 12px 24px;
   flex-wrap: wrap;
-  border-bottom: 1px solid var(--edge);
+  border-bottom: var(--line);
 }
 select {
   padding: 6px;
@@ -376,6 +374,7 @@ select {
   margin-left: auto;
 }
 .list {
+  contain: layout paint;
   overflow: auto;
   flex: 1;
   outline-offset: -2px;
@@ -392,7 +391,7 @@ select {
   gap: 12px;
   align-items: center;
   padding: 0 18px;
-  border-top: 1px solid var(--edge);
+  border-top: var(--line);
   cursor: pointer;
 }
 [role="option"]:hover {
@@ -426,7 +425,7 @@ mark {
   min-width: 210px;
   max-width: 48%;
   overflow: auto;
-  border-left: 1px solid var(--edge);
+  border-left: var(--line);
   padding: 20px;
   background: var(--panel);
   overflow-wrap: anywhere;
@@ -503,7 +502,7 @@ mark {
     width: 100%;
     max-width: 100%;
     max-height: 38%;
-    border-top: 1px solid var(--edge);
+    border-top: var(--line);
     padding: 12px;
   }
   .inspector i,
