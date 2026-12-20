@@ -1,12 +1,21 @@
+import { smoke } from "./installed.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-const windows = process.argv[2] === "win32";
+const release = process.argv[2] === "release";
+const platform = release ? process.platform : process.argv[2];
+if (!["win32", "darwin"].includes(platform))
+  throw Error("Requires native Windows x64 or macOS arm64");
+if (release && process.env.RELEASE_TEST_HOST !== "1")
+  throw Error(
+    "Run release checks on a disposable installer host with RELEASE_TEST_HOST=1",
+  );
+const windows = platform === "win32";
 const target = windows ? "x86_64-pc-windows-msvc" : "aarch64-apple-darwin";
 const bundle = windows ? "nsis" : "dmg";
 const run = (file, ...args) => execFileSync(file, args, { encoding: "utf8" });
 if (
-  process.platform !== process.argv[2] ||
+  process.platform !== platform ||
   process.arch !== (windows ? "x64" : "arm64") ||
   !run("rustc", "-vV").includes("host: " + target)
 )
@@ -68,3 +77,4 @@ for await (const buffer of fs.createReadStream(path)) hash.update(buffer);
 const sum = hash.digest("hex");
 fs.writeFileSync(path + ".sha256", sum + "  " + files[0] + "\n");
 console.log(path, fs.statSync(path).size, "bytes", sum);
+if (release) smoke(path);

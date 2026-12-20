@@ -2,87 +2,117 @@ import os from "node:os";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-const kind = process.argv[2];
+import { pathToFileURL } from "node:url";
+import assert from "node:assert/strict";
+
 const run = (file, ...args) =>
   execFileSync(file, args, { encoding: "utf8", maxBuffer: 8e6 }).trim();
 const pnpm = (...args) =>
   run(process.execPath, process.env.npm_execpath, ...args);
-const budget = JSON.parse(fs.readFileSync("benchmarks/budgets.json"));
-const hardware = {
-  cpu: os.cpus()[0].model,
-  cores: os.cpus().length,
-  ramGiB: Math.round(os.totalmem() / 2 ** 30),
-  class: process.env.BENCH_CLASS || "local",
-};
-const { platform, arch } = process;
-const key = [
-  platform,
-  arch,
-  createHash("sha256")
-    .update(JSON.stringify(hardware))
-    .digest("hex")
-    .slice(0, 12),
-  kind,
-].join("-");
-const metrics = {},
-  samples = {},
-  raw = {};
-const record = (name, data) => {
-  if (!data.length || !data.every(Number.isFinite))
-    throw Error("Invalid " + name);
-  raw[name] = data;
-  samples[name] = data.length;
-  metrics[name] = [...data].sort((a, b) => a - b)[Math.floor(data.length / 2)];
-};
-fs.mkdirSync("reports", { recursive: true });
-if (kind !== "native") {
-  pnpm("build");
-  record("bundleBytes", [
-    fs
-      .readdirSync("dist", { recursive: true })
-      .map((f) => fs.statSync("dist/" + f))
-      .reduce((s, f) => s + (f.isFile() ? f.size : 0), 0),
-  ]);
-  const rows = run(
-    "cargo",
-    "bench",
-    "--locked",
-    "-p",
-    "storage",
-    "--bench",
-    "sqlite",
-  )
-    .split("\n")
-    .filter((x) => x.startsWith("sqlite "))
-    .map((l) => l.split(" ").slice(1).map(Number));
-  if (rows.length !== 25) throw Error("Incomplete SQLite benchmark");
-  record(
-    "sqliteInitMs",
-    rows.map((x) => x[0]),
-  );
-  record(
-    "sqliteQueryMs",
-    rows.map((x) => x[1]),
-  );
+// Standalone commands always build their own inputs. The validation runner
+// calls measure only after its production build succeeded in this invocation.
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const kind = process.argv[2];
+  assert(["full", "smoke", "native"].includes(kind));
+  if (kind !== "native") pnpm(kind === "full" ? "build:desktop" : "build");
+  measure(kind);
 }
-if (kind !== "smoke") {
-  const bin =
-    "target/release/offline-search" + (platform === "win32" ? ".exe" : "");
-  if (kind === "full") {
-    pnpm("build:desktop");
-    record("exeBytes", [fs.statSync(bin).size]);
-  }
-  try {
-    pnpm("exec", "vite", "build", "--mode", "probe");
-    run(
+export function measure(kind) {
+  const budget = JSON.parse(fs.readFileSync("benchmarks/budgets.json"));
+  const hardware = {
+    cpu: os.cpus()[0].model,
+    cores: os.cpus().length,
+    ramGiB: Math.round(os.totalmem() / 2 ** 30),
+    class: process.env.BENCH_CLASS || "local",
+  };
+  const { platform, arch } = process;
+  const key = [
+    platform,
+    arch,
+    createHash("sha256")
+      .update(JSON.stringify(hardware))
+      .digest("hex")
+      .slice(0, 12),
+    kind,
+  ].join("-");
+  const metrics = {},
+    samples = {},
+    raw = {};
+  const record = (name, data) => {
+    if (!data.length || !data.every(Number.isFinite))
+      throw Error("Invalid " + name);
+    raw[name] = data;
+    samples[name] = data.length;
+    metrics[name] = [...data].sort((a, b) => a - b)[
+      Math.floor(data.length / 2)
+    ];
+  };
+  fs.mkdirSync("reports", { recursive: true });
+  if (kind !== "native") {
+    record("bundleBytes", [
+      fs
+        .readdirSync("dist", { recursive: true })
+        .map((f) => fs.statSync("dist/" + f))
+        .reduce((s, f) => s + (f.isFile() ? f.size : 0), 0),
+    ]);
+    const rows = run(
       "cargo",
-      "build",
-      "--release",
+      "bench",
       "--locked",
       "-p",
-      "offline-search",
-      "--features",
-      "probe,custom-protocol",
+      "storage",
+      "--bench",
+      "sqlite",
+    )
+      .split("\n")
+      .filter((x) => x.startsWith("sqlite "))
+      .map((l) => l.split(" ").slice(1).map(Number));
+    if (rows.length !== 25) throw Error("Incomplete SQLite benchmark");
+    record(
+      "sqliteInitMs",
+      rows.map((x) => x[0]),
+    );
+    record(
+      "sqliteQueryMs",
+      rows.map((x) => x[1]),
+    );
+  }
+  if (kind !== "smoke") {
+    const bin =
+      "target/release/offline-search" + (platform === "win32" ? ".exe" : "");
+    if (kind === "full") {
+      record("exeBytes", [fs.statSync(bin).size]);
+    }
+    // Keep the test callback out of dist. Cargo tracks TAURI_CONFIG as a build input.
+    pnpm(
+      "exec",
+      "vite",
+      "build",
+      "--mode",
+      "probe",
+      "--outDir",
+      "reports/probe-dist",
+    );
+    execFileSync(
+      "cargo",
+      [
+        "build",
+        "--release",
+        "--locked",
+        "-p",
+        "offline-search",
+        "--features",
+        "probe,custom-protocol",
+      ],
+      {
+        stdio: "inherit",
+        env: {
+          ...process.env,
+          TAURI_CONFIG: JSON.stringify({
+            build: { frontendDist: "../reports/probe-dist" },
+          }),
+        },
+      },
     );
     const python = platform === "win32" ? "python" : "python3";
     const command =
@@ -102,41 +132,43 @@ if (kind !== "smoke") {
         kind === "full" ? "4" : "1",
       ),
     );
+    assert.equal(results.length, kind === "full" ? 4 : 1);
     record("coldMs", [results[0].startupMs]);
     if (results.length > 1)
       record(
         "warmMs",
         results.slice(1).map((r) => r.startupMs),
       );
-    for (const name of Object.keys(results[0]).slice(1))
+    for (const name of ["ipcMs", "renderMs", "idleCpuPct", "idleMB", "peakMB"])
       record(
         name,
         results.map((r) => r[name]),
       );
-  } finally {
-    pnpm("build");
   }
+  const report = {
+    key,
+    hardware,
+    platform,
+    arch,
+    mode: "release",
+    commit: run("git", "rev-parse", "HEAD"),
+    date: new Date().toISOString(),
+    budgetVersion: budget.version,
+    method: "v1 median, see docs/BENCHMARKS.md",
+    samples,
+    metrics,
+    raw,
+  };
+  fs.writeFileSync(
+    "reports/" + kind + ".json",
+    JSON.stringify(report, null, 2),
+  );
+  console.log(key, metrics);
+  for (const [name, max] of Object.entries(budget.gates))
+    if (metrics[name] >= max) {
+      console.error("Over budget", name);
+      throw Error("Budget exceeded: " + name);
+    }
+  for (const [name, max] of Object.entries(budget.targets))
+    if (metrics[name] >= max) console.warn("Target missed", name);
 }
-const report = {
-  key,
-  hardware,
-  platform,
-  arch,
-  mode: "release",
-  commit: run("git", "rev-parse", "HEAD"),
-  date: new Date().toISOString(),
-  budgetVersion: budget.version,
-  method: "v1 median, see docs/BENCHMARKS.md",
-  samples,
-  metrics,
-  raw,
-};
-fs.writeFileSync("reports/" + kind + ".json", JSON.stringify(report, null, 2));
-console.log(key, metrics);
-for (const [name, max] of Object.entries(budget.gates))
-  if (metrics[name] >= max) {
-    console.error("Over budget", name);
-    process.exitCode = 1;
-  }
-for (const [name, max] of Object.entries(budget.targets))
-  if (metrics[name] >= max) console.warn("Target missed", name);
