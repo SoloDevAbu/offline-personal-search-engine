@@ -44,6 +44,7 @@ export interface Hit {
   page?: number;
   pages?: number;
   through?: number;
+  matched?: string;
 }
 export interface Page {
   rows: Hit[];

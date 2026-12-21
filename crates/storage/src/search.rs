@@ -25,6 +25,8 @@ pub struct Hit {
     pub page: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub through: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched: Option<String>,
 }
 #[derive(Deserialize, Default, Clone, Debug)]
 pub struct Query {
@@ -237,6 +239,7 @@ impl Database {
                     pages,
                     page: None,
                     through: None,
+                    matched: None,
                     snippet: None,
                 })
             }
@@ -259,26 +262,44 @@ impl Database {
                 } else {
                     snippet.to_string()
                 };
+                // For common words highlight() can walk thousands of matches.
+                // Prove an exact first-page token in a small prefix when possible.
+                // Otherwise trust the FTS tokenizer for punctuation and Unicode.
                 let mut index = std::collections::HashMap::new();
+                let mut pdf_ids = Vec::new();
+                let mut ids = Vec::new();
                 for (i, h) in hits.iter().take(PAGE).enumerate() {
                     args.push(h.id.into());
+                    let param = format!("?{}", args.len());
+                    if h.pages.is_some() {
+                        pdf_ids.push(param.clone())
+                    }
+                    ids.push(param);
                     index.insert(h.id, i);
                 }
-                let ids = vec!["?"; index.len()].join(",");
-                // Highlight only PDF hits. No second document copy or per-file
-                // query. FTS markers, unlike substring searches, respect tokens.
-                let pdf = hits
-                    .iter()
-                    .take(PAGE)
-                    .filter(|h| h.pages.is_some())
-                    .map(|h| h.id.to_string())
-                    .collect::<Vec<_>>();
-                let excerpt = if pdf.is_empty() {
+                let ids = ids.join(",");
+                let mut literal = None;
+                let excerpt = if pdf_ids.is_empty() {
                     excerpt
                 } else {
+                    let mut marked = "highlight(docs,0,char(1),char(2))".to_owned();
+                    if let Some(t) = positive.iter().find(|t| {
+                        t.contents()
+                            && t.text.len() <= 100
+                            && t.text
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b' ')
+                    }) {
+                        literal = Some(t.text.as_str());
+                        args.push(format!(" {} ", t.text).into());
+                        marked = format!(
+                            "CASE WHEN instr(' '||lower(substr(body,1,256)),?{})>0 THEN char(3)||substr(body,1,512) ELSE {marked} END",
+                            args.len()
+                        );
+                    }
                     format!(
-                        "CASE WHEN rowid IN ({}) THEN highlight(docs,0,char(1),char(2)) ELSE {excerpt} END",
-                        pdf.join(",")
+                        "CASE WHEN rowid IN ({}) THEN {marked} ELSE {excerpt} END",
+                        pdf_ids.join(",")
                     )
                 };
                 let mut stmt = tx.prepare_cached(&format!(
@@ -290,6 +311,7 @@ impl Database {
                     if hits[i].pages.is_some() {
                         pdf_excerpt(
                             &mut hits[i],
+                            literal,
                             row.get_ref(1)?
                                 .as_str()
                                 .map_err(|_| rusqlite::Error::InvalidQuery)?,
@@ -330,13 +352,25 @@ fn pdf_status(raw: &str) -> (Option<u32>, &str) {
     (pages, parts.nth(1).unwrap_or("Failed"))
 }
 
-fn pdf_excerpt(hit: &mut Hit, marked: &str) {
+fn pdf_excerpt(hit: &mut Hit, literal: Option<&str>, marked: &str) {
+    if let Some(prefix) = marked.strip_prefix('\x03')
+        && let Some(word) = literal
+        && let Some(at) = format!(" {} ", prefix.to_ascii_lowercase()).find(&format!(" {word} "))
+    {
+        let (before, after) = prefix.split_at(at);
+        let (matched, rest) = after.split_at(word.len());
+        return set_excerpt(hit, before, matched, rest);
+    }
+
     let Some((before, after)) = marked.split_once('\x01') else {
         return;
     };
     let Some((matched, rest)) = after.split_once('\x02') else {
         return;
     };
+    set_excerpt(hit, before, matched, rest);
+}
+fn set_excerpt(hit: &mut Hit, before: &str, matched: &str, rest: &str) {
     let start = 1 + before.matches('\x0c').count() as u32;
     let end = start + matched.matches('\x0c').count() as u32;
     if hit.pages.is_some_and(|pages| end <= pages) {
@@ -354,5 +388,12 @@ fn pdf_excerpt(hit: &mut Hit, marked: &str) {
         .take(300)
         .map(|c| if c.is_whitespace() { ' ' } else { c })
         .collect::<String>();
+    hit.matched = Some(
+        matched
+            .chars()
+            .take(220)
+            .map(|c| if c.is_whitespace() { ' ' } else { c })
+            .collect(),
+    );
     hit.snippet = Some(text.trim().to_owned());
 }

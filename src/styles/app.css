@@ -709,3 +709,14 @@ i.pdf {
 .inspector i.pdf {
   font-size: 15px;
 }
+.pdf-details > div {
+  margin: 7px 0;
+}
+.pdf-details h3 {
+  margin: 9px 0;
+}
+.pdf-details i.pdf {
+  font-style: normal;
+  width: 44px;
+  height: 44px;
+}

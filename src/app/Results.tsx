@@ -39,6 +39,19 @@ function pattern(terms: string[]) {
     ? new RegExp("(" + escaped.join("|") + ")", "gi")
     : null;
 }
+function excerpt(h: Hit, match: RegExp | null) {
+  const text = h.snippet ?? "";
+  if (!h.matched) return highlight(text, match);
+  const start = text.indexOf(h.matched);
+  if (start < 0) return highlight(text, match);
+  return (
+    <>
+      {text.slice(0, start)}
+      <mark>{h.matched}</mark>
+      {highlight(text.slice(start + h.matched.length), match)}
+    </>
+  );
+}
 function highlight(text: string, match: RegExp | null) {
   if (import.meta.env.MODE === "probe") performance.mark("highlight");
   return match
@@ -485,7 +498,7 @@ const Row = memo(function Row({
         {h.snippet && (
           <small>
             {h.page && <b>{pageLabel(h)} · </b>}
-            {highlight(h.snippet, match)}
+            {excerpt(h, match)}
           </small>
         )}
         {isPdf(h) && !h.snippet && h.status !== "Indexed" && (
@@ -513,7 +526,7 @@ const Inspector = memo(function Inspector({
   action: Action;
 }) {
   return (
-    <aside className="inspector">
+    <aside className={isPdf(current) ? "inspector pdf-details" : "inspector"}>
       <FileIcon hit={current} />
       <h3>{current.name}</h3>
       {Object.entries({
@@ -534,15 +547,6 @@ const Inspector = memo(function Inspector({
       {isPdf(current) && reasons[current.status] && (
         <p>{reasons[current.status]}</p>
       )}
-      {isPdf(current) &&
-        !["Protected", "Input too large"].includes(current.status) && (
-          <button
-            disabled={retrying}
-            onClick={() => void action("retry", current)}
-          >
-            {retrying ? "Indexing PDF…" : "Reindex PDF"}
-          </button>
-        )}
       {[
         ["open", "open", "Open file"],
         [
@@ -566,6 +570,15 @@ const Inspector = memo(function Inspector({
           {label}
         </button>
       ))}
+      {isPdf(current) &&
+        !["Protected", "Input too large"].includes(current.status) && (
+          <button
+            disabled={retrying}
+            onClick={() => void action("retry", current)}
+          >
+            {retrying ? "Indexing PDF…" : "Reindex PDF"}
+          </button>
+        )}
     </aside>
   );
 });
