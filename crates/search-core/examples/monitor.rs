@@ -72,6 +72,8 @@ fn main() {
         assert_eq!(e.live_metrics().batches, before, "Unexpected idle work");
     };
     println!("fixtureDirectories {}", dirs + 1);
+    // Open the reader's WAL snapshot before comparing descriptor counts.
+    assert!(search("baseline"));
     idle("off");
     action(Watch);
     watching();
