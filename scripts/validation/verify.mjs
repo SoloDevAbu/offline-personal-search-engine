@@ -104,6 +104,17 @@ if (full) {
         }
       : null,
   );
+  check(
+    "production PDF worker",
+    production
+      ? () =>
+          execFileSync(
+            process.execPath,
+            ["scripts/packaging/pdf.mjs", binary],
+            { stdio: "inherit" },
+          )
+      : null,
+  );
   if (process.env.GITHUB_ACTIONS === "true" && process.platform !== "linux")
     check(
       "production window and exit",

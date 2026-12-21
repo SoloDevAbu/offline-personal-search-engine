@@ -1,6 +1,9 @@
 adler2 v2.0.1 0BSD OR MIT OR Apache-2.0
+aes v0.9.4 MIT OR Apache-2.0
 aho-corasick v1.1.5 Unlicense OR MIT
+alloc-no-stdlib v2.0.4 BSD-3-Clause
 alloc-no-stdlib v3.0.0 BSD-3-Clause
+alloc-stdlib v0.2.4 BSD-3-Clause
 alloc-stdlib v0.3.0 BSD-3-Clause
 android_system_properties v0.1.7 MIT OR Apache-2.0
 anyhow v1.0.105 MIT OR Apache-2.0
@@ -14,8 +17,10 @@ bit-set v0.11.1 Apache-2.0 OR MIT
 bit-vec v0.10.2 Apache-2.0 OR MIT
 bitflags v2.13.2 MIT OR Apache-2.0
 block-buffer v0.12.3 MIT OR Apache-2.0
+block-padding v0.4.2 MIT OR Apache-2.0
 block2 v0.6.2 MIT
 brotli v9.1.6 BSD-3-Clause AND MIT
+brotli-decompressor v5.0.3 BSD-3-Clause/MIT
 brotli-decompressor v6.4.2 BSD-3-Clause/MIT
 bumpalo v3.20.4 MIT OR Apache-2.0
 byteorder v1.5.1 Unlicense OR MIT
@@ -23,12 +28,15 @@ bytes v1.12.2 MIT
 cairo-rs v0.22.11 MIT
 cairo-sys-rs v0.22.9 MIT
 camino v1.2.6 MIT OR Apache-2.0
+cap v0.1.2 MIT OR Apache-2.0
 cargo-platform v0.3.3 MIT OR Apache-2.0
 cargo_metadata v0.23.1 MIT
+cbc v0.2.1 MIT OR Apache-2.0
 cesu8 v1.1.0 Apache-2.0/MIT
 cfb v0.14.0 MIT
 cfg-if v1.0.5 MIT OR Apache-2.0
 chrono v0.4.46 MIT OR Apache-2.0
+cipher v0.5.2 MIT OR Apache-2.0
 combine v4.6.10 MIT
 concurrent-queue v2.5.0 Apache-2.0 OR MIT
 const-oid v0.10.3 Apache-2.0 OR MIT
@@ -38,6 +46,7 @@ core-foundation-sys v0.8.7 MIT OR Apache-2.0
 core-graphics v0.25.0 MIT OR Apache-2.0
 core-graphics-types v0.2.0 MIT OR Apache-2.0
 core_detect v1.0.0 MIT/Apache-2.0
+cpubits v0.1.1 MIT OR Apache-2.0
 cpufeatures v0.3.2 MIT OR Apache-2.0
 crc32fast v1.5.6 MIT OR Apache-2.0
 crossbeam-channel v0.5.17 MIT OR Apache-2.0
@@ -66,6 +75,7 @@ dtoa v1.0.11 MIT OR Apache-2.0
 dtoa-short v0.3.5 MPL-2.0
 dunce v1.0.5 CC0-1.0 OR MIT-0 OR Apache-2.0
 dyn-clone v1.0.20 MIT OR Apache-2.0
+ecb v0.2.1 MIT OR Apache-2.0
 embed_plist v1.2.2 MIT OR Apache-2.0
 encoding_rs v0.8.44 (Apache-2.0 OR MIT) AND BSD-3-Clause
 equivalent v1.0.3 Apache-2.0 OR MIT
@@ -141,6 +151,7 @@ indexmap v2.15.0 Apache-2.0 OR MIT
 infer v0.22.0 MIT
 inotify v0.11.5 ISC
 inotify-sys v0.1.8 ISC
+inout v0.2.6 MIT OR Apache-2.0
 ipnet v2.12.3 MIT OR Apache-2.0
 itoa v1.0.19 MIT OR Apache-2.0
 javascriptcore-rs v2.1.0 MIT
@@ -163,7 +174,9 @@ link-section v0.19.5 Apache-2.0 OR MIT
 litemap v0.8.3 Unicode-3.0
 lock_api v0.4.14 MIT OR Apache-2.0
 log v0.4.35 MIT OR Apache-2.0
+lopdf v0.48.0 MIT
 markup5ever v0.40.0 MIT OR Apache-2.0
+md-5 v0.11.0 MIT OR Apache-2.0
 memchr v2.8.4 Unlicense OR MIT
 memoffset v0.9.1 MIT
 mime v0.3.18 MIT OR Apache-2.0
@@ -176,6 +189,7 @@ ndk v0.9.0 MIT OR Apache-2.0
 ndk-context v0.1.1 MIT OR Apache-2.0
 ndk-sys v0.6.0+11769913 MIT OR Apache-2.0
 new_debug_unreachable v1.0.6 MIT
+nom v8.0.0 MIT
 notify v9.0.1 CC0-1.0
 notify-types v2.3.1 MIT OR Apache-2.0
 num-conv v0.2.2 MIT OR Apache-2.0
@@ -223,6 +237,7 @@ quick-xml v0.42.0 MIT
 quote v1.0.47 MIT OR Apache-2.0
 r-efi v5.3.0 MIT OR Apache-2.0 OR LGPL-2.1-or-later
 r-efi v7.2.0 MIT OR Apache-2.0 OR LGPL-2.1-or-later
+rangemap v1.10.0 MIT/Apache-2.0
 raw-window-handle v0.6.2 MIT OR Apache-2.0 OR Zlib
 redox_syscall v0.5.18 MIT
 redox_users v0.5.3 MIT
@@ -264,6 +279,7 @@ soup3 v0.9.0 MIT
 soup3-sys v0.9.0 MIT
 stable_deref_trait v1.2.1 MIT OR Apache-2.0
 string_cache v0.11.0 MIT OR Apache-2.0
+stringprep v0.1.5 MIT/Apache-2.0
 strsim v0.11.1 MIT
 swift-rs v1.0.9 MIT OR Apache-2.0
 syn v2.0.119 MIT OR Apache-2.0
@@ -287,6 +303,7 @@ time v0.3.55 MIT OR Apache-2.0
 time-core v0.1.9 MIT OR Apache-2.0
 time-macros v0.2.32 MIT OR Apache-2.0
 tinystr v0.8.5 Unicode-3.0
+tinyvec v1.13.3 Zlib OR Apache-2.0 OR MIT
 tokio v1.54.2 MIT
 tokio-util v0.7.20 MIT
 toml v1.2.3+spec-1.1.0 MIT OR Apache-2.0
@@ -303,7 +320,10 @@ tracing-core v0.1.37 MIT
 try-lock v0.2.5 MIT
 typeid v1.0.3 MIT OR Apache-2.0
 typenum v1.20.1 MIT OR Apache-2.0
+unicode-bidi v0.3.18 MIT OR Apache-2.0
 unicode-ident v1.0.27 (MIT OR Apache-2.0) AND Unicode-3.0
+unicode-normalization v0.1.26 (MIT OR Apache-2.0) AND Unicode-3.0
+unicode-properties v0.1.5 (MIT OR Apache-2.0) AND Unicode-3.0
 unicode-segmentation v1.14.0 MIT OR Apache-2.0
 url v2.5.9 MIT OR Apache-2.0
 urlpattern v0.6.0 MIT
@@ -328,6 +348,7 @@ webkit2gtk-sys v3.1.0 MIT
 webview2-com v0.39.1 MIT
 webview2-com-macros v0.8.1 MIT
 webview2-com-sys v0.39.1 MIT
+weezl v0.2.1 MIT OR Apache-2.0
 winapi v0.3.9 MIT/Apache-2.0
 winapi-i686-pc-windows-gnu v0.4.0 MIT/Apache-2.0
 winapi-util v0.1.11 Unlicense OR MIT

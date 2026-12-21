@@ -53,7 +53,7 @@ def run(first):
                 Path("reports/interaction.json").write_text(json.dumps({"inputToPaintMs":elapsed,"frameMs":frame}))
             elif line.startswith("SHOT ") and sys.platform=="linux":
                 name = line.split()[1]
-                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction"}:
+                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan"}:
                     capture(name)
             elif line.startswith("READY "):
                 events.put((time.monotonic(), *map(float, line.split()[1:])))
@@ -116,6 +116,8 @@ with tempfile.TemporaryDirectory(dir=Path("reports").resolve() if os.name == "nt
         os.environ["PROBE_DB"] = str(Path(data)/"feature")
         fixture = Path(data)/"Field notes"
         populate(fixture)
+        for source, name in [("research","Local indexing handbook"), ("scan","Scanned worksheet")]:
+            (fixture/(name+".pdf")).write_bytes(Path(f"fixtures/pdf/{source}.pdf").read_bytes())
         os.environ["OFFLINE_SEARCH_FIXTURE"]=str(fixture)
         Path("reports/interaction.json").unlink(missing_ok=True)
         usage=run(False)
@@ -124,4 +126,6 @@ with tempfile.TemporaryDirectory(dir=Path("reports").resolve() if os.name == "nt
         report=Path("reports/interaction.json")
         report.write_text(json.dumps({**json.loads(report.read_text()),"functionalRun":usage}))
         if len(runs) == 4:
+            for name in ("Local indexing handbook","Scanned worksheet"):
+                (fixture/(name+".pdf")).unlink()
             profile(sys.argv[1], data, fixture)

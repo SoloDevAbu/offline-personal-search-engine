@@ -46,6 +46,10 @@ try {
     $installed = $true
     $Binary = Join-Path $destination 'offline-search.exe'
   }
+  if ($Installer) {
+    & node scripts/packaging/pdf.mjs $Binary $destination
+    if ($LASTEXITCODE -ne 0) { throw "Installed PDF extraction failed" }
+  }
   $image = [IO.File]::ReadAllBytes($Binary)
   if ([BitConverter]::ToUInt16($image, [BitConverter]::ToInt32($image,60)+4) -ne 0x8664) { throw 'Expected x64 executable' }
   $process = Start-Process -FilePath $Binary -PassThru
