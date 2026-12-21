@@ -9,9 +9,16 @@ run(
   "search-core",
   "--example",
   "workload",
+  "--example",
+  "monitor",
 );
 run(
   process.platform === "win32" ? "python" : "python3",
   "scripts/benchmarks/search.py",
+  process.argv[2],
+);
+run(
+  process.platform === "win32" ? "python" : "python3",
+  "scripts/benchmarks/monitor.py",
   process.argv[2],
 );

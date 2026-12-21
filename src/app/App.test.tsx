@@ -9,7 +9,7 @@ const info = {
   version: "1",
   platform: "linux",
   arch: "arm",
-  sqlite: 2,
+  sqlite: 3,
   fts5: true,
 };
 const state: Snapshot = {
@@ -237,4 +237,30 @@ it("applies every navigation key before opening during a burst", async () => {
   });
   expect(screen.getByRole("heading").textContent).toBe("report2");
   expect(invoke).toHaveBeenCalledWith("file_action", { action: "open", id: 2 });
+});
+it("opts in per folder and exposes pause, resume and recovery", async () => {
+  const u = userEvent.setup();
+  render(<App />);
+  await u.click(screen.getByText("Documents", { selector: ".suggest button" }));
+  const toggle = (await screen.findByLabelText(
+    "Live updates",
+  )) as HTMLInputElement;
+  expect(toggle.checked).toBe(false);
+  await u.click(toggle);
+  expect(invoke).toHaveBeenCalledWith("manage", { id: 1, action: "Watch" });
+  const status = (live: Snapshot["locations"][number], sequence: number) =>
+    act(() => send({ ...indexed, sequence, locations: [live] }));
+  status({ ...folder, live: "Watching" }, 1);
+  await u.click(screen.getByText("Pause updates"));
+  expect(invoke).toHaveBeenCalledWith("manage", {
+    id: 1,
+    action: "PauseWatch",
+  });
+  status({ ...folder, live: "Paused" }, 2);
+  await u.click(screen.getByText("Resume updates"));
+  expect(invoke).toHaveBeenLastCalledWith("manage", { id: 1, action: "Watch" });
+  status({ ...folder, live: "Unavailable" }, 3);
+  expect(screen.getByText(/Reconnect the original/)).toBeTruthy();
+  await u.click(toggle);
+  expect(invoke).toHaveBeenCalledWith("manage", { id: 1, action: "Unwatch" });
 });

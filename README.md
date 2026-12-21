@@ -1,6 +1,6 @@
 # Offline Personal Search Engine
 
-Proprietary offline desktop search. Use **Add Folder** to select local files. The index persists across launches. Use Indexed Locations to pause, resume, disable, remove, rescan or rebuild. Changes require manual rescans. The [local index](docs/PRIVACY.md) may include sensitive text.
+Proprietary offline desktop search. Use **Add Folder** to select local files. The index persists across launches. Use Indexed Locations to pause, resume, disable, remove, rescan or rebuild. Live updates are off by default. Turn them on for individual folders under **Indexed Locations** to keep results current while the app is open. Pause updates independently of scans. Resume or use **Sync now** to recover missed changes. If a drive is unavailable, reconnect the original before retrying. The [local index](docs/PRIVACY.md) may include sensitive text.
 
 ![Native desktop search](docs/phase1/results.png)
 

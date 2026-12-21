@@ -126,6 +126,15 @@ def trace(binary, env, mode, usage):
                 else:
                     phase = value
                     print(mode, phase, file=sys.stderr, flush=True)
+                    if mode == "soak" and phase in ("liveOn","liveResults") and sys.platform == "linux":
+                        subprocess.run(["import", "-window", "Offline Personal Search Engine",
+                                        "reports/"+phase+".png"], check=True, timeout=3)
+                    if mode == "soak" and phase in ("liveAdd","liveEdit","liveDelete"):
+                        file = Path(env["OFFLINE_SEARCH_FIXTURE"])/"Field notebook.txt"
+                        if phase == "liveDelete":
+                            file.unlink()
+                        else:
+                            file.write_text("Observations from the " + ("orchard" if phase == "liveAdd" else "marshland") + " survey")
                     if mode == "soak" and phase.startswith("change"):
                         fixture = Path(env["OFFLINE_SEARCH_FIXTURE"])
                         i = int(phase[6:])

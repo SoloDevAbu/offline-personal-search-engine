@@ -139,6 +139,8 @@ idna v1.1.0 MIT OR Apache-2.0
 idna_adapter v1.2.2 Apache-2.0 OR MIT
 indexmap v2.15.0 Apache-2.0 OR MIT
 infer v0.22.0 MIT
+inotify v0.11.5 ISC
+inotify-sys v0.1.8 ISC
 ipnet v2.12.3 MIT OR Apache-2.0
 itoa v1.0.19 MIT OR Apache-2.0
 javascriptcore-rs v2.1.0 MIT
@@ -151,6 +153,8 @@ js-sys v0.3.107 MIT OR Apache-2.0
 json-patch v5.0.0 MIT/Apache-2.0
 jsonptr v0.8.2 MIT OR Apache-2.0
 keyboard-types v0.8.3 MIT OR Apache-2.0
+kqueue v1.2.1 MIT
+kqueue-sys v1.1.2 MIT
 libc v0.2.192 MIT OR Apache-2.0
 libdbus-sys v0.2.7 Apache-2.0/MIT
 libredox v0.1.25 MIT
@@ -172,6 +176,8 @@ ndk v0.9.0 MIT OR Apache-2.0
 ndk-context v0.1.1 MIT OR Apache-2.0
 ndk-sys v0.6.0+11769913 MIT OR Apache-2.0
 new_debug_unreachable v1.0.6 MIT
+notify v9.0.1 CC0-1.0
+notify-types v2.3.1 MIT OR Apache-2.0
 num-conv v0.2.2 MIT OR Apache-2.0
 num-traits v0.2.19 MIT OR Apache-2.0
 num_enum v0.7.6 BSD-3-Clause OR MIT OR Apache-2.0
@@ -184,6 +190,7 @@ objc2-core-foundation v0.3.2 Zlib OR Apache-2.0 OR MIT
 objc2-core-graphics v0.3.2 Zlib OR Apache-2.0 OR MIT
 objc2-core-image v0.3.2 Zlib OR Apache-2.0 OR MIT
 objc2-core-location v0.3.2 Zlib OR Apache-2.0 OR MIT
+objc2-core-services v0.3.2 Zlib OR Apache-2.0 OR MIT
 objc2-core-text v0.3.2 Zlib OR Apache-2.0 OR MIT
 objc2-encode v4.1.0 MIT
 objc2-exception-helper v0.1.1 Zlib OR Apache-2.0 OR MIT
@@ -366,6 +373,7 @@ writeable v0.6.4 Unicode-3.0
 wry v0.58.2 Apache-2.0 OR MIT
 x11 v2.21.0 MIT
 x11-dl v2.21.0 MIT
+xxhash-rust v0.8.21 BSL-1.0
 yoke v0.8.4 Unicode-3.0
 yoke-derive v0.8.4 Unicode-3.0
 zerofrom v0.1.8 Unicode-3.0

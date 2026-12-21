@@ -60,6 +60,14 @@ export default function App() {
   const job =
     state?.locations.find((l) => l.state === "Indexing") ??
     state?.locations.find(active);
+  const live =
+    state?.locations.find(
+      (l) => l.live === "Error" || l.live === "Unavailable",
+    ) ??
+    state?.locations.find(
+      (l) => l.live === "Updating" || l.live === "Reconciling",
+    ) ??
+    state?.locations.find((l) => l.live === "Watching");
   const welcome = !state?.locations.length && !text && group === 0;
   async function diagnose() {
     setChecking(true);
@@ -68,7 +76,7 @@ export default function App() {
     try {
       const { data, ipc } = await check();
       setInfo(data);
-      if (data.fts5 && data.sqlite === 2) capture(ipc);
+      if (data.fts5 && data.sqlite === 3) capture(ipc);
     } catch (e) {
       fail(
         ["Directory", "SQLite", "Fts5", "Shutdown"].includes(String(e))
@@ -236,8 +244,8 @@ export default function App() {
           <section className="pane">
             <h1>Indexed Locations</h1>
             <p>
-              Rescan to include changes. Removing a folder leaves the originals
-              in place.
+              Rescan manually or turn on live updates while the app is open.
+              Removing a folder leaves the originals in place.
             </p>
             {!state?.locations.length && <p>No folders added yet.</p>}
             {state?.locations.map((l) => (
@@ -257,6 +265,72 @@ export default function App() {
                     </button>
                   ))}
                 </div>
+                {l.enabled && (
+                  <div className="monitor">
+                    <div className="buttons">
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={!!l.live && l.live !== "Off"}
+                          disabled={waiting}
+                          onChange={(e) =>
+                            control(
+                              l.id,
+                              e.target.checked ? "Watch" : "Unwatch",
+                            )
+                          }
+                        />
+                        Live updates
+                      </label>
+                      <span data-live={l.live ?? "Off"} role="status">
+                        {l.live ?? "Off"}
+                        {l.pending ? " · " + l.pending + " pending" : ""}
+                      </span>
+                      {l.live &&
+                        l.live !== "Off" &&
+                        (l.live === "Paused" ? (
+                          <button onClick={() => control(l.id, "Watch")}>
+                            Resume updates
+                          </button>
+                        ) : (
+                          <>
+                            <button onClick={() => control(l.id, "PauseWatch")}>
+                              Pause updates
+                            </button>
+                            <button
+                              disabled={
+                                waiting ||
+                                l.live === "Starting" ||
+                                l.live === "Reconciling"
+                              }
+                              onClick={() => control(l.id, "Watch")}
+                            >
+                              Sync now
+                            </button>
+                          </>
+                        ))}
+                    </div>
+                    {l.last_sync && (
+                      <small>
+                        Last synced{" "}
+                        {new Date(l.last_sync * 1000).toLocaleString()}
+                      </small>
+                    )}
+                    {l.live === "Error" && (
+                      <p>
+                        Live updates stopped. Check permissions and system watch
+                        limits, then try Sync now. Manual rescan is available.
+                      </p>
+                    )}
+                    {l.live === "Unavailable" && (
+                      <p>
+                        Reconnect the original folder and choose Sync now. To
+                        authorize a replacement, remove this location and add it
+                        again.
+                      </p>
+                    )}
+                  </div>
+                )}
               </article>
             ))}
           </section>
@@ -345,7 +419,7 @@ export default function App() {
               <div className="health" key={label}>
                 {label}
                 <b>
-                  {[true, !!info, info?.sqlite === 2, info?.fts5][i]
+                  {[true, !!info, info?.sqlite === 3, info?.fts5][i]
                     ? "✓ Ready"
                     : checking
                       ? "Checking…"
@@ -361,9 +435,11 @@ export default function App() {
           <Results
             text={group > 0 ? "type:" + categories[group] + " " + text : text}
             revision={
-              state?.locations
+              (state?.updates?.[group] ?? 0) +
+              "|" +
+              (state?.locations
                 .map((l) => l.id + l.state + Math.floor(l.changed / 512))
-                .join() ?? ""
+                .join() ?? "")
             }
             platform={info?.platform}
           />
@@ -376,6 +452,7 @@ export default function App() {
             ? state.total.toLocaleString() + " files indexed"
             : "Index unavailable"}
         </span>
+        {!job && live && <span>Live updates · {live.live}</span>}
         {job && (
           <>
             <span title={job.root}>

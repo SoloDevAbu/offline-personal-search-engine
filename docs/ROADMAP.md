@@ -1,7 +1,7 @@
 - Phase 0 - Environment and infrastructure
 - Phase 1 - Core indexing and basic search
 - Phase 1.1 - Desktop optimization and stability (target-platform acceptance pending)
-- Phase 2 - Real-time filesystem monitoring
+- Phase 2 - Opt-in real-time filesystem monitoring and incremental updates (default activation pending resource review)
 - Phase 3 - Advanced search and ranking
 - Phase 4 - PDF content extraction
 - Phase 5 - Office document indexing

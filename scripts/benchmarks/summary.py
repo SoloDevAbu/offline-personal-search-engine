@@ -14,6 +14,13 @@ def summarize(data):
     phases = {}
     for stamp, phase, groups in data["samples"]:
         phases.setdefault(phase, []).append((stamp, groups))
+    # Retain all raw phases. Also report identical interior intervals for live
+    # comparisons. Boundary ticks can straddle a screenshot or view transition.
+    for name in ("liveOff", "liveOn", "liveRecovery"):
+        if name in phases:
+            series = phases[name]
+            start = series[0][0]
+            phases[name+"Idle"] = [(t, g) for t, g in series if .5 <= t-start <= 7.25]
     usage = {}
     for name, series in phases.items():
         if len(series) < 2:
