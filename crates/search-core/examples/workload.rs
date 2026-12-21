@@ -215,6 +215,7 @@ fn extended(file: &Path, n: usize) {
                     text: text.into(),
                     sort: sort.into(),
                     offset: offset as u32,
+                    ..Default::default()
                 })
                 .unwrap();
             assert_eq!(page.rows.is_empty(), label == "absent");
