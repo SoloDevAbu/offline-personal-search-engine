@@ -1,0 +1,344 @@
+use super::live::{Batch, Registration, Spec};
+use super::*;
+use std::{collections::BTreeSet, io::ErrorKind};
+
+impl Spec {
+    // Check every component below the authorized anchor before opening anything.
+    // A missing descendant can be removed only while the root remains accessible.
+    fn inspect(&self, p: &Path) -> Result<Option<fs::Metadata>> {
+        if !self.accepts(p) {
+            return Err(Error::InvalidQuery);
+        }
+        let mut here = self.root.clone();
+        for name in p.strip_prefix(&self.root).unwrap() {
+            here.push(name);
+            match here.symlink_metadata() {
+                Ok(m) if unsafe_entry(&m) => return Ok(None),
+                Ok(m) if here == p => return Ok(Some(m)),
+                Ok(m) if !m.is_dir() => return Ok(None),
+                Ok(_) => {}
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+                Err(_) => return Err(Error::InvalidQuery),
+            }
+        }
+        self.root
+            .symlink_metadata()
+            .map(Some)
+            .map_err(|_| Error::InvalidQuery)
+    }
+    fn guard(&self, c: &rusqlite::Connection) -> Result<()> {
+        c.query_row("SELECT 1 FROM locations WHERE enabled AND live=1 AND id=? AND live_epoch=? AND anchor=?",(self.id,self.epoch,&self.anchor),|_|Ok(()))
+    }
+}
+
+struct Work<'a> {
+    engine: &'a Engine,
+    spec: &'a Spec,
+    active: &'a dyn Fn() -> bool,
+    progress: &'a mut dyn FnMut(),
+    batch: Vec<Item>,
+    bytes: usize,
+    changes: u64,
+    started: Instant,
+}
+impl Work<'_> {
+    fn validate(&self) -> Result<()> {
+        if !(self.active)() || !self.spec.available() {
+            return Err(Error::InvalidQuery);
+        }
+        Ok(())
+    }
+    fn stage(&mut self, p: &Path, m: &fs::Metadata, force: bool) -> Result<()> {
+        if !m.is_file() || unsafe_entry(m) {
+            return Ok(());
+        }
+        let known =
+            self.engine
+                .db
+                .lock()
+                .unwrap()
+                .unchanged(p, m.len() as i64, stamp(m), &identity(m))?;
+        if !force
+            && stamp(m) != 0
+            && let Some(id) = known
+        {
+            self.batch.push(Item::Known(id))
+        } else {
+            if p.canonicalize().ok().as_deref() != Some(p) {
+                return Err(Error::InvalidQuery);
+            }
+            let entry = extract(p, m, self.spec.cap, || !(self.active)());
+            if let Some(id)=known && self.engine.db.lock().unwrap().connection().prepare_cached(
+                "SELECT status=? AND (SELECT body FROM docs WHERE rowid=?) IS ? FROM files WHERE id=?")?.query_row(params![entry.status,id,&entry.text,id], |r|r.get::<_,bool>(0))? {
+                self.batch.push(Item::Known(id));
+            } else {
+                self.bytes += entry.text.as_ref().map_or(0, String::len);
+                self.batch.push(Item::New(entry));
+            }
+        }
+        if self.batch.len() >= 128
+            || self.bytes >= 2 * 1024 * 1024
+            || self.started.elapsed() >= Duration::from_millis(250)
+        {
+            self.flush()?
+        }
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<()> {
+        if self.batch.is_empty() {
+            return Ok(());
+        }
+        self.validate()?;
+        // Resolve rename candidates outside the transaction. Only an unambiguous
+        // absent Unix inode with one owner can transfer its stable search ID.
+        let mut moves = Vec::with_capacity(self.batch.len());
+        for item in &self.batch {
+            let mut moved = None;
+            if let Item::New(entry) = item {
+                let Some(m) = self.spec.inspect(&entry.path)? else {
+                    return Err(Error::InvalidQuery);
+                };
+                if !m.is_file()
+                    || identity(&m) != entry.identity
+                    || stamp(&m) != entry.stamp
+                    || m.len() != entry.size as u64
+                {
+                    return Err(Error::InvalidQuery);
+                }
+                if cfg!(unix) {
+                    let previous=self.engine.db.lock().unwrap().connection().prepare_cached(
+             "SELECT f.id,f.path FROM files f JOIN links l ON l.file=f.id WHERE f.identity=? AND f.size=? AND f.stamp=? AND l.location=?
+              AND NOT EXISTS(SELECT 1 FROM files WHERE path=?) AND NOT EXISTS(SELECT 1 FROM links WHERE file=f.id AND location!=?)
+              AND (SELECT count(*) FROM files WHERE identity=f.identity)=1")?
+             .query_row(params![entry.identity,entry.size,entry.stamp,self.spec.id,key(&entry.path),self.spec.id],|r|Ok((r.get::<_,i64>(0)?,path(r.get(1)?)))).optional()?;
+                    if let Some((id, old)) = previous
+                        && self.spec.accepts(&old)
+                        && self.spec.inspect(&old)?.is_none()
+                    {
+                        moved = Some(id)
+                    }
+                }
+            }
+            moves.push(moved)
+        }
+        self.validate()?;
+        let mut lock = self.engine.db.lock().unwrap();
+        let tx = lock.transaction()?;
+        self.spec.guard(&tx)?;
+        let mut changed = [false; 7];
+        {
+            let mut link = tx.prepare_cached("INSERT OR IGNORE INTO links VALUES(?,?)")?;
+            let mut seen = tx.prepare_cached("INSERT OR IGNORE INTO seen VALUES(?)")?;
+            for (item, rename) in self.batch.drain(..).zip(moves) {
+                let id = match item {
+                    Item::Known(id) => id,
+                    Item::New(entry) => {
+                        if let Some(id) = rename {
+                            storage::relocate(&tx, id, &entry)?;
+                            changed.fill(true);
+                        }
+                        let idx = match entry.category {
+                            "document" => 1,
+                            "image" => 2,
+                            "video" => 3,
+                            "audio" => 4,
+                            "archive" => 5,
+                            _ => 6,
+                        };
+                        changed[0] = true;
+                        changed[idx] = true;
+                        self.changes += 1;
+                        storage::save(&tx, &entry)?
+                    }
+                };
+                link.execute((self.spec.id, id))?;
+                seen.execute([id])?;
+            }
+        }
+        tx.commit()?;
+        self.engine.bump(changed);
+        drop(lock);
+        self.bytes = 0;
+        self.started = Instant::now();
+        (self.progress)();
+        Ok(())
+    }
+    // Group unrelated deletions in one commit. Look up candidates using the
+    // path index before probing ownership, including a former directory's children.
+    fn prune(&mut self, scopes: &[PathBuf]) -> Result<()> {
+        let mut offset = 0;
+        while offset < scopes.len() {
+            self.validate()?;
+            let mut lock = self.engine.db.lock().unwrap();
+            let tx = lock.transaction()?;
+            self.spec.guard(&tx)?;
+            let mut count = 0;
+            while offset < scopes.len() && count < 128 {
+                let p = &scopes[offset];
+                let (lower, upper) = storage::descendants(p);
+                let limit = 128 - count;
+                let n = tx
+                    .prepare_cached(
+                        "DELETE FROM links WHERE location=? AND file IN (
+                    SELECT f.id FROM files f CROSS JOIN links l ON f.id=l.file
+                    WHERE (f.path=? OR (f.path>=? AND f.path<?)) AND l.location=?
+                    AND NOT EXISTS(SELECT 1 FROM seen WHERE id=f.id) LIMIT ?)",
+                    )?
+                    .execute(params![
+                        self.spec.id,
+                        key(p),
+                        lower,
+                        upper,
+                        self.spec.id,
+                        limit
+                    ])?;
+                count += n;
+                if n < limit {
+                    offset += 1
+                }
+            }
+            tx.commit()?;
+            if count > 0 {
+                self.changes += count as u64;
+                self.engine.bump([true; 7]);
+            }
+            drop(lock);
+            (self.progress)();
+        }
+        Ok(())
+    }
+}
+impl Engine {
+    fn bump(&self, changed: [bool; 7]) {
+        let mut rev = self.updates.lock().unwrap();
+        for (n, affected) in rev.iter_mut().zip(changed) {
+            *n += u64::from(affected)
+        }
+    }
+    pub(super) fn apply_changes(
+        &self,
+        reg: &mut Registration,
+        batch: &Batch,
+        active: &dyn Fn() -> bool,
+        progress: &mut dyn FnMut(),
+    ) -> Result<u64> {
+        let spec = reg.spec.clone();
+        let mut work = Work {
+            engine: self,
+            spec: &spec,
+            active,
+            progress,
+            batch: Vec::new(),
+            bytes: 0,
+            changes: 0,
+            started: Instant::now(),
+        };
+        work.validate()?;
+        self.db
+            .lock()
+            .unwrap()
+            .connection()
+            .execute_batch("DELETE FROM seen")?;
+        let mut scopes = Vec::<PathBuf>::new();
+        let mut missing = Vec::new();
+        let mut visited = BTreeSet::new();
+        let paths = if batch.reconcile {
+            BTreeSet::from([spec.root.clone()])
+        } else {
+            batch.paths.clone()
+        };
+        // Remove stale watch descriptors before adding new paths for a moved inode.
+        if cfg!(target_os = "linux") {
+            for p in &paths {
+                let stale: Vec<_> = reg
+                    .dirs
+                    .range(p.clone()..)
+                    .take_while(|(d, _)| d.starts_with(p))
+                    .filter(|(d, _)| **d != spec.root)
+                    .map(|(d, id)| (d.clone(), id.clone()))
+                    .collect();
+                for (dir, id) in stale {
+                    if !active() {
+                        return Err(Error::InvalidQuery);
+                    }
+                    if !spec
+                        .inspect(&dir)?
+                        .is_some_and(|m| m.is_dir() && identity(&m) == id)
+                    {
+                        reg.forget(&dir);
+                    }
+                }
+            }
+        }
+        for p in &paths {
+            if !active() {
+                return Err(Error::InvalidQuery);
+            }
+            if scopes.last().is_some_and(|parent| p.starts_with(parent)) {
+                continue;
+            }
+            match spec.inspect(p)? {
+                Some(m) if m.is_dir() => {
+                    scopes.push(p.clone());
+                    // Register each directory before listing children. Never enter
+                    // excluded, reparse, placeholder or inaccessible subtrees.
+                    reg.register(p)?;
+                    let list = |dir: &Path| fs::read_dir(dir).map_err(|_| Error::InvalidQuery);
+                    let mut stack = vec![list(p)?];
+                    while let Some(dir) = stack.last_mut() {
+                        if !active() {
+                            return Err(Error::InvalidQuery);
+                        }
+                        let Some(item) = dir.next() else {
+                            stack.pop();
+                            continue;
+                        };
+                        let file = item.map_err(|_| Error::InvalidQuery)?.path();
+                        if !spec.accepts(&file) {
+                            continue;
+                        }
+                        let Some(m) = spec.inspect(&file)? else {
+                            continue;
+                        };
+                        if m.is_dir() {
+                            if file.canonicalize().ok().as_deref() != Some(&file) {
+                                return Err(Error::InvalidQuery);
+                            }
+                            reg.register(&file)?;
+                            stack.push(list(&file)?);
+                        } else {
+                            work.stage(&file, &m, batch.reconcile || batch.paths.contains(&file))?;
+                        }
+                    }
+                }
+                Some(m) if m.is_file() => {
+                    work.stage(p, &m, true)?;
+                    if !batch.reconcile {
+                        visited.insert(p.clone());
+                    }
+                }
+                _ => {
+                    missing.push(p.clone());
+                    scopes.push(p.clone())
+                }
+            }
+        }
+        work.flush()?;
+        for p in missing {
+            if spec.inspect(&p)?.is_some() {
+                return Err(Error::InvalidQuery);
+            }
+        }
+        // If a regular file replaced a directory, remove the old descendants.
+        scopes.extend(visited);
+        for chunk in scopes.chunks(128) {
+            work.prune(chunk)?
+        }
+        work.validate()?;
+        if batch.fault {
+            return Err(Error::InvalidQuery);
+        }
+        self.db.lock().unwrap().connection().execute("UPDATE locations SET last_sync=unixepoch() WHERE id=? AND live_epoch=? AND enabled AND live=1",(spec.id,spec.epoch))?;
+        Ok(work.changes)
+    }
+}

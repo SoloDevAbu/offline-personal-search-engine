@@ -1,4 +1,7 @@
+mod changes;
+mod live;
 use crate::extract::*;
+pub use live::{LiveConfig, LiveMetrics};
 use rusqlite::{Error, OptionalExtension, Result, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -25,10 +28,14 @@ pub struct Location {
     pub processed: i64,
     pub changed: i64,
     pub errors: i64,
+    pub live: &'static str,
+    pub pending: Option<usize>,
+    pub last_sync: Option<i64>,
 }
 #[derive(Debug, Serialize)]
 pub struct Snapshot {
     pub sequence: u64,
+    pub updates: [u64; 7],
     pub locations: Vec<Location>,
     pub total: i64,
     pub bytes: u64,
@@ -47,6 +54,9 @@ pub enum Action {
     Rescan,
     Rebuild,
     Clear,
+    Watch,
+    Unwatch,
+    PauseWatch,
 }
 pub struct Engine {
     db: Mutex<Database>,
@@ -56,6 +66,9 @@ pub struct Engine {
     sequence: AtomicU64,
     revision: AtomicU64,
     worker: Mutex<()>,
+    indexing: Mutex<()>,
+    updates: Mutex<[u64; 7]>,
+    live: std::sync::OnceLock<live::Live>,
 }
 struct Job {
     id: i64,
@@ -69,7 +82,10 @@ struct Job {
 impl Engine {
     pub fn open(dir: &Path) -> Result<Self> {
         fs::create_dir_all(dir).map_err(|_| Error::InvalidPath(dir.into()))?;
-        let file = dir.join("foundation.sqlite");
+        let file = dir
+            .canonicalize()
+            .map_err(|_| Error::InvalidQuery)?
+            .join("foundation.sqlite");
         let db = Database::open(&file)?;
         db.connection().execute_batch("UPDATE locations SET state='Interrupted' WHERE state IN ('Queued','Indexing','Cancelling'); CREATE TEMP TABLE seen(id INTEGER PRIMARY KEY)")?;
         Ok(Self {
@@ -80,6 +96,9 @@ impl Engine {
             sequence: AtomicU64::new(0),
             revision: AtomicU64::new(0),
             worker: Mutex::new(()),
+            indexing: Mutex::new(()),
+            updates: Mutex::default(),
+            live: Default::default(),
         })
     }
     pub fn snapshot(&self) -> Result<Snapshot> {
@@ -87,10 +106,12 @@ impl Engine {
         let c = lock.connection();
         let locations = c
             .prepare_cached(
-                "SELECT id,root,enabled,state,processed,changed,errors FROM locations ORDER BY id",
+                "SELECT id,root,enabled,state,processed,changed,errors,live,live_epoch,last_sync FROM locations ORDER BY id",
             )?
             .query_map([], |r| {
+                let (live,pending)=self.watch_status(r.get(0)?, r.get(7)?, r.get(8)?);
                 Ok(Location {
+                    live,pending,last_sync:r.get(9)?,
                     id: r.get(0)?,
                     root: path(r.get(1)?).to_string_lossy().into_owned(),
                     enabled: r.get(2)?,
@@ -108,6 +129,7 @@ impl Engine {
             .sum();
         c.query_row("SELECT total,theme,cap,exclusions FROM settings", [], |r| {
             Ok(Snapshot {
+                updates: *self.updates.lock().unwrap(),
                 sequence: self.sequence.fetch_add(1, Ordering::Relaxed),
                 locations,
                 bytes,
@@ -178,13 +200,15 @@ impl Engine {
             (cap, &rules),
             |r| r.get::<_, bool>(0),
         )? {
-            tx.execute_batch("DELETE FROM links; UPDATE locations SET generation=generation+1,state='Queued',processed=0,changed=0,errors=0 WHERE enabled")?;
+            tx.execute_batch("DELETE FROM links; UPDATE locations SET live_epoch=live_epoch+1,generation=generation+1,state='Queued',processed=0,changed=0,errors=0 WHERE enabled")?;
         }
         tx.execute(
             "UPDATE settings SET theme=?,cap=?,exclusions=?",
             (theme, cap, rules),
         )?;
         tx.commit()?;
+        drop(lock);
+        self.refresh_live()?;
         self.signal();
         Ok(())
     }
@@ -195,10 +219,17 @@ impl Engine {
         let mut lock = self.db.lock().unwrap();
         let tx = lock.transaction()?;
         let sql = match op {
+            Action::Watch => {
+                "UPDATE locations SET live=1,live_epoch=live_epoch+1 WHERE enabled AND id=?"
+            }
+            Action::PauseWatch => {
+                "UPDATE locations SET live=2,live_epoch=live_epoch+1 WHERE enabled AND live=1 AND id=?"
+            }
+            Action::Unwatch => "UPDATE locations SET live=0,live_epoch=live_epoch+1 WHERE id=?",
             Action::Remove => "DELETE FROM locations WHERE id=?",
             Action::Disable => {
                 tx.execute("DELETE FROM links WHERE location=?", [id])?;
-                "UPDATE locations SET enabled=0,state='Cancelled',generation=generation+1 WHERE id=?"
+                "UPDATE locations SET enabled=0,live=0,live_epoch=live_epoch+1,state='Cancelled',generation=generation+1 WHERE id=?"
             }
             Action::Pause => {
                 "UPDATE locations SET state='Paused',generation=generation+1 WHERE id=? AND state IN ('Queued','Indexing')"
@@ -219,6 +250,8 @@ impl Engine {
         };
         tx.execute(sql, [id])?;
         tx.commit()?;
+        drop(lock);
+        self.refresh_live()?;
         self.signal();
         Ok(())
     }
@@ -299,6 +332,7 @@ impl Engine {
         Ok(expected.0)
     }
     pub fn interrupt(&self) -> Result<()> {
+        self.stop_live();
         self.db.lock().unwrap().connection().execute("UPDATE locations SET generation=generation+1,state='Interrupted' WHERE state IN ('Queued','Indexing','Cancelling')",[])?;
         self.signal();
         self.cancel_search();
@@ -345,12 +379,21 @@ impl Engine {
                     }
                     return Ok(());
                 };
-                c.execute_batch("DELETE FROM seen")?;
+
                 c.execute("UPDATE locations SET state='Indexing',processed=0,errors=0,changed=0 WHERE id=?",[job.id])?;
                 job
             };
             notify(self.snapshot()?);
-            if let Err(e) = self.scan(&job, &notify) {
+            let result = {
+                let _guard = self.indexing.lock().unwrap();
+                self.db
+                    .lock()
+                    .unwrap()
+                    .connection()
+                    .execute_batch("DELETE FROM seen")?;
+                self.scan(&job, &notify)
+            };
+            if let Err(e) = result {
                 self.db.lock().unwrap().connection().execute(
                     "UPDATE locations SET state='Interrupted' WHERE id=? AND generation=?",
                     (job.id, job.generation),
