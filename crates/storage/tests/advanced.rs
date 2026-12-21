@@ -205,3 +205,48 @@ fn ranked_buckets_and_paging() {
     }
     assert_eq!(all, expected);
 }
+
+#[test]
+fn typo_hints_use_only_matching_filenames() {
+    let mut d = db();
+    for name in [
+        "invoice.pdf",
+        "presentation.md",
+        "dashboard.png",
+        "receipt.pdf",
+    ] {
+        add(&mut d, name, "", 10, 0, None);
+    }
+    let hint = |s: &str| {
+        let p = d
+            .search(&Query {
+                text: s.into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(p.rows.is_empty());
+        p.corrections
+    };
+    assert_eq!(hint("inovice"), ["invoice"]);
+    assert_eq!(hint("name:presntation ext:md"), ["presentation"]);
+    assert_eq!(hint("dashbord"), ["dashboard"]);
+    for s in [
+        "\"inovice\"",
+        "inovice ext:png",
+        "content:inovice",
+        "inovice location:2",
+        "name:inovice -invoice",
+    ] {
+        assert!(hint(s).is_empty())
+    }
+    assert_eq!(d.extensions().unwrap(), ["md", "pdf", "png"]);
+    assert!(
+        d.search(&Query {
+            text: "invoice".into(),
+            ..Default::default()
+        })
+        .unwrap()
+        .corrections
+        .is_empty()
+    );
+}

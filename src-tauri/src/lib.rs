@@ -160,6 +160,16 @@ async fn search(app: tauri::AppHandle, query: Request) -> CommandResult<Page> {
     answer
 }
 #[tauri::command]
+async fn extensions(app: tauri::AppHandle) -> CommandResult<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Index>()
+            .extensions()
+            .map_err(|_| "Extensions unavailable")
+    })
+    .await
+    .map_err(|_| "Extensions unavailable")?
+}
+#[tauri::command]
 fn cancel_search(index: tauri::State<'_, Index>, request: u64) {
     index.cancel_request(request)
 }
@@ -403,6 +413,7 @@ pub fn run() {
         add_folder,
         search,
         cancel_search,
+        extensions,
         file_action,
         measured,
         frame,
@@ -420,6 +431,7 @@ pub fn run() {
         add_folder,
         search,
         cancel_search,
+        extensions,
         file_action
     ]);
     builder

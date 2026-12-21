@@ -1,5 +1,6 @@
 mod parser;
 mod plan;
+mod suggest;
 use super::{Database, path};
 pub use parser::Scope;
 use rusqlite::{params_from_iter, types::Value};
@@ -33,6 +34,7 @@ pub struct Page {
     pub more: bool,
     pub ms: f64,
     pub terms: Vec<String>,
+    pub corrections: Vec<String>,
 }
 pub const PAGE: usize = 60;
 
@@ -142,6 +144,9 @@ fn ordered_page(
 }
 
 impl Database {
+    pub fn extensions(&self) -> rusqlite::Result<Vec<String>> {
+        suggest::extensions(&self.0)
+    }
     pub fn search(&self, q: &Query) -> Result<Page, String> {
         let now = Instant::now();
         let expr = parser::parse(&q.text, q.scope)?;
@@ -149,13 +154,13 @@ impl Database {
         let mut positive = vec![];
         expr.terms(&mut positive);
         let terms = positive.iter().map(|t| t.text.clone()).collect::<Vec<_>>();
-        let get = || -> rusqlite::Result<Vec<Hit>> {
+        let get = || -> rusqlite::Result<(Vec<Hit>, Vec<String>)> {
             let tx = self.0.unchecked_transaction()?;
             let (sql, args) = if let Some(plain) = expr.plain()
                 && let Some(ids) = ordered_page(&tx, q, &plain)?
             {
                 if ids.is_empty() {
-                    return Ok(Vec::new());
+                    return Ok((vec![], vec![]));
                 }
                 let rows = (0..ids.len())
                     .map(|i| format!("({i},?)"))
@@ -233,14 +238,20 @@ impl Database {
                     hits[i].snippet = Some(row.get::<_, String>(1)?.chars().take(300).collect());
                 }
             }
-            Ok(hits)
+            let corrections = if hits.is_empty() && q.offset == 0 {
+                suggest::corrections(&tx, &expr)?
+            } else {
+                vec![]
+            };
+            Ok((hits, corrections))
         };
-        let mut rows = get().map_err(|_| "Search stopped or unavailable")?;
+        let (mut rows, corrections) = get().map_err(|_| "Search stopped or unavailable")?;
         let more = rows.len() > PAGE;
         rows.truncate(PAGE);
         Ok(Page {
             rows,
             more,
+            corrections,
             terms,
             ms: now.elapsed().as_secs_f64() * 1000.,
         })

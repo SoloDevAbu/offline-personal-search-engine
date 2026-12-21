@@ -7,7 +7,7 @@ pub(super) struct Plan {
     pub args: Vec<Value>,
 }
 impl Plan {
-    fn bind(&mut self, v: impl Into<Value>) -> String {
+    pub(super) fn bind(&mut self, v: impl Into<Value>) -> String {
         self.args.push(v.into());
         format!("?{}", self.args.len())
     }
@@ -61,7 +61,7 @@ impl Plan {
             self.bind(quote(&t.text))
         )
     }
-    fn predicate(&mut self, e: &Expr) -> String {
+    pub(super) fn predicate(&mut self, e: &Expr) -> String {
         match e {
             Expr::And(v) | Expr::Or(v) => {
                 if v.is_empty() {
@@ -317,7 +317,7 @@ impl Expr {
             _ => {}
         }
     }
-    fn conjuncts<'a>(&'a self, out: &mut Vec<&'a Expr>) {
+    pub(super) fn conjuncts<'a>(&'a self, out: &mut Vec<&'a Expr>) {
         if let Expr::And(v) = self {
             for e in v {
                 e.conjuncts(out)
