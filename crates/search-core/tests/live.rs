@@ -279,7 +279,7 @@ fn permission_loss_prevents_pruning() {
     fs::create_dir(&dir).unwrap();
     fs::write(dir.join("memo.txt"), "restrictedtoken").unwrap();
     until(&e, || hits(&e, "restrictedtoken").len() == 1);
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
     if fs::read_dir(&dir).is_err() {
         e.control(id, Watch).unwrap();
         until(&e, || e.snapshot().unwrap().locations[0].live == "Error");

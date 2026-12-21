@@ -546,3 +546,23 @@ mark {
     scroll-behavior: auto;
   }
 }
+.monitor {
+  border-top: var(--line);
+  margin-top: 16px;
+  font-size: 14px;
+}
+.monitor label {
+  font-weight: 600;
+}
+.monitor input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--green);
+}
+.monitor [data-live] {
+  margin-right: auto;
+}
+.monitor [data-live="Watching"] {
+  color: var(--green);
+}

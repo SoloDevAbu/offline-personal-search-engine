@@ -7,9 +7,21 @@ export interface Location {
   processed: number;
   changed: number;
   errors: number;
+  live?:
+    | "Off"
+    | "Starting"
+    | "Watching"
+    | "Updating"
+    | "Paused"
+    | "Reconciling"
+    | "Unavailable"
+    | "Error";
+  pending?: number | null;
+  last_sync?: number | null;
 }
 export interface Snapshot {
   sequence: number;
+  updates?: number[];
   locations: Location[];
   total: number;
   bytes: number;

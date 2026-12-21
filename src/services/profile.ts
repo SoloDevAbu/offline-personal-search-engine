@@ -303,7 +303,57 @@ async function soak() {
   }
   await signal("cooldown");
   await wait(15000);
+  await liveCycles();
   await signal("minimized");
   await invoke("background", { minimize: true });
   await signal("done");
+}
+
+// Exercise the actual controls and observe commits through the normal channel.
+// Only the external fixture harness writes files.
+async function liveCycles() {
+  const locations = async () => {
+    find('nav [aria-label="Indexed Locations"]')!.click();
+    await until(() => find(".monitor input:not(:disabled)"));
+  };
+  await locations();
+  await wait(1500);
+  await signal("liveOff");
+  await wait(8000);
+  await signal("liveStart");
+  find(".monitor input")!.click();
+  await until(() => find('[data-live="Watching"]'));
+  await wait(1500);
+  await signal("liveOn");
+  await wait(8000);
+  find('nav [aria-label="All Files"]')!.click();
+  await until(() => find(".inspector"));
+  input("survey");
+  const empty = () => document.body.textContent?.includes("No matching files");
+  await until(empty);
+  for (let i = 0; i < 10; i++) {
+    await signal("liveAdd");
+    await until(
+      () => find(".inspector h3")?.textContent === "Field notebook.txt",
+    );
+    if (i === 0) {
+      await frame();
+      await signal("liveResults");
+      await wait(500);
+    }
+    await signal("liveEdit");
+    await until(() => find(".list")?.textContent?.includes("marshland"));
+    await signal("liveDelete");
+    await until(empty);
+  }
+  input("");
+  await until(() => find(".inspector"));
+  await locations();
+  find(".monitor input")!.click();
+  await until(() => find('[data-live="Off"]'));
+  await wait(1500);
+  await signal("liveRecovery");
+  await wait(8000);
+  find('nav [aria-label="All Files"]')!.click();
+  await until(() => find(".inspector"));
 }

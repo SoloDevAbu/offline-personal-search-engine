@@ -376,9 +376,17 @@ pub fn run() {
             let dir = std::env::var_os("PROBE_DB")
                 .map(PathBuf::from)
                 .unwrap_or(dir);
-            app.manage(Arc::new(Engine::open(&dir)?));
+            let engine = Arc::new(Engine::open(&dir)?);
+            let updates = Updates::default();
+            let sink = updates.clone();
+            engine.listen(Default::default(), move |s| {
+                if let Some(channel) = sink.lock().unwrap().as_ref() {
+                    let _ = channel.send(s);
+                }
+            })?;
+            app.manage(engine);
             app.manage(dir);
-            app.manage(Updates::default());
+            app.manage(updates);
             Ok(())
         })
         .on_window_event(|window, event| {
