@@ -255,6 +255,11 @@ impl Live {
             && handle.thread().id() != thread::current().id()
         {
             let _ = handle.join();
+            let mut q = self.shared.queue.lock().unwrap();
+            q.metrics.registrations = 0;
+            q.metrics.directories = 0;
+            q.running = false;
+            q.depth = 0;
         }
     }
 }

@@ -13,6 +13,14 @@ impl Spec {
         for name in p.strip_prefix(&self.root).unwrap() {
             here.push(name);
             match here.symlink_metadata() {
+                #[cfg(unix)]
+                Ok(ref m)
+                    if !self
+                        .anchor
+                        .starts_with(&format!("{}:", std::os::unix::fs::MetadataExt::dev(m))) =>
+                {
+                    return Err(Error::InvalidQuery);
+                }
                 Ok(m) if unsafe_entry(&m) => return Ok(None),
                 Ok(m) if here == p => return Ok(Some(m)),
                 Ok(m) if !m.is_dir() => return Ok(None),
@@ -31,6 +39,18 @@ impl Spec {
     }
 }
 
+fn invalidate(changed: &mut [bool; 7], category: &str) {
+    changed[0] = true;
+    changed[match category {
+        "document" => 1,
+        "image" => 2,
+        "video" => 3,
+        "audio" => 4,
+        "archive" => 5,
+        _ => 6,
+    }] = true;
+}
+
 struct Work<'a> {
     engine: &'a Engine,
     spec: &'a Spec,
@@ -39,6 +59,7 @@ struct Work<'a> {
     batch: Vec<Item>,
     bytes: usize,
     changes: u64,
+    unreadable: bool,
     started: Instant,
 }
 impl Work<'_> {
@@ -67,7 +88,9 @@ impl Work<'_> {
             if p.canonicalize().ok().as_deref() != Some(p) {
                 return Err(Error::InvalidQuery);
             }
+            self.validate()?;
             let entry = extract(p, m, self.spec.cap, || !(self.active)());
+            self.unreadable |= entry.status == "Unreadable";
             if let Some(id)=known && self.engine.db.lock().unwrap().connection().prepare_cached(
                 "SELECT status=? AND (SELECT body FROM docs WHERE rowid=?) IS ? FROM files WHERE id=?")?.query_row(params![entry.status,id,&entry.text,id], |r|r.get::<_,bool>(0))? {
                 self.batch.push(Item::Known(id));
@@ -93,7 +116,10 @@ impl Work<'_> {
         // absent Unix inode with one owner can transfer its stable search ID.
         let mut moves = Vec::with_capacity(self.batch.len());
         for item in &self.batch {
+            #[cfg(unix)]
             let mut moved = None;
+            #[cfg(not(unix))]
+            let moved: Option<(i64, String)> = None;
             if let Item::New(entry) = item {
                 let Some(m) = self.spec.inspect(&entry.path)? else {
                     return Err(Error::InvalidQuery);
@@ -105,17 +131,18 @@ impl Work<'_> {
                 {
                     return Err(Error::InvalidQuery);
                 }
-                if cfg!(unix) {
+                #[cfg(unix)]
+                if std::os::unix::fs::MetadataExt::nlink(&m) == 1 {
                     let previous=self.engine.db.lock().unwrap().connection().prepare_cached(
-             "SELECT f.id,f.path FROM files f JOIN links l ON l.file=f.id WHERE f.identity=? AND f.size=? AND f.stamp=? AND l.location=?
+             "SELECT f.id,f.path,f.category FROM files f JOIN links l ON l.file=f.id WHERE f.identity=? AND f.size=? AND f.stamp=? AND l.location=?
               AND NOT EXISTS(SELECT 1 FROM files WHERE path=?) AND NOT EXISTS(SELECT 1 FROM links WHERE file=f.id AND location!=?)
               AND (SELECT count(*) FROM files WHERE identity=f.identity)=1")?
-             .query_row(params![entry.identity,entry.size,entry.stamp,self.spec.id,key(&entry.path),self.spec.id],|r|Ok((r.get::<_,i64>(0)?,path(r.get(1)?)))).optional()?;
-                    if let Some((id, old)) = previous
+             .query_row(params![entry.identity,entry.size,entry.stamp,self.spec.id,key(&entry.path),self.spec.id],|r|Ok((r.get::<_,i64>(0)?,path(r.get(1)?),r.get::<_,String>(2)?))).optional()?;
+                    if let Some((id, old, category)) = previous
                         && self.spec.accepts(&old)
                         && self.spec.inspect(&old)?.is_none()
                     {
-                        moved = Some(id)
+                        moved = Some((id, category))
                     }
                 }
             }
@@ -133,20 +160,11 @@ impl Work<'_> {
                 let id = match item {
                     Item::Known(id) => id,
                     Item::New(entry) => {
-                        if let Some(id) = rename {
+                        if let Some((id, category)) = rename {
                             storage::relocate(&tx, id, &entry)?;
-                            changed.fill(true);
+                            invalidate(&mut changed, &category);
                         }
-                        let idx = match entry.category {
-                            "document" => 1,
-                            "image" => 2,
-                            "video" => 3,
-                            "audio" => 4,
-                            "archive" => 5,
-                            _ => 6,
-                        };
-                        changed[0] = true;
-                        changed[idx] = true;
+                        invalidate(&mut changed, entry.category);
                         self.changes += 1;
                         storage::save(&tx, &entry)?
                     }
@@ -173,25 +191,28 @@ impl Work<'_> {
             let tx = lock.transaction()?;
             self.spec.guard(&tx)?;
             let mut count = 0;
+            let mut changed = [false; 7];
             while offset < scopes.len() && count < 128 {
                 let p = &scopes[offset];
                 let (lower, upper) = storage::descendants(p);
                 let limit = 128 - count;
-                let n = tx
-                    .prepare_cached(
-                        "DELETE FROM links WHERE location=? AND file IN (
-                    SELECT f.id FROM files f CROSS JOIN links l ON f.id=l.file
-                    WHERE (f.path=? OR (f.path>=? AND f.path<?)) AND l.location=?
-                    AND NOT EXISTS(SELECT 1 FROM seen WHERE id=f.id) LIMIT ?)",
-                    )?
-                    .execute(params![
-                        self.spec.id,
-                        key(p),
-                        lower,
-                        upper,
-                        self.spec.id,
-                        limit
-                    ])?;
+                let rows=tx.prepare_cached(
+                    "SELECT f.id, f.category, NOT EXISTS(SELECT 1 FROM links WHERE file=f.id AND location!=l.location)
+                     FROM files f CROSS JOIN links l ON f.id=l.file
+                     WHERE (f.path=? OR (f.path>=? AND f.path<?)) AND l.location=?
+                     AND NOT EXISTS(SELECT 1 FROM seen WHERE id=f.id) LIMIT ?")?
+                     .query_map(params![key(p),lower,upper,self.spec.id,limit],
+                      |row|Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,bool>(2)?)))?
+                      .collect::<Result<Vec<_>>>()?;
+                let n = rows.len();
+                let mut remove =
+                    tx.prepare_cached("DELETE FROM links WHERE location=? AND file=?")?;
+                for (id, category, final_owner) in rows {
+                    remove.execute((self.spec.id, id))?;
+                    if final_owner {
+                        invalidate(&mut changed, &category)
+                    }
+                }
                 count += n;
                 if n < limit {
                     offset += 1
@@ -200,7 +221,7 @@ impl Work<'_> {
             tx.commit()?;
             if count > 0 {
                 self.changes += count as u64;
-                self.engine.bump([true; 7]);
+                self.engine.bump(changed);
             }
             drop(lock);
             (self.progress)();
@@ -231,6 +252,7 @@ impl Engine {
             batch: Vec::new(),
             bytes: 0,
             changes: 0,
+            unreadable: false,
             started: Instant::now(),
         };
         work.validate()?;
@@ -335,7 +357,7 @@ impl Engine {
             work.prune(chunk)?
         }
         work.validate()?;
-        if batch.fault {
+        if batch.fault || work.unreadable {
             return Err(Error::InvalidQuery);
         }
         self.db.lock().unwrap().connection().execute("UPDATE locations SET last_sync=unixepoch() WHERE id=? AND live_epoch=? AND enabled AND live=1",(spec.id,spec.epoch))?;

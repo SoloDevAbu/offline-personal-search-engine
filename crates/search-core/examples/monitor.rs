@@ -71,6 +71,7 @@ fn main() {
         println!("phase active");
         assert_eq!(e.live_metrics().batches, before, "Unexpected idle work");
     };
+    println!("fixtureDirectories {}", dirs + 1);
     idle("off");
     action(Watch);
     watching();
@@ -98,7 +99,9 @@ fn main() {
         }
         let from = root.join(format!("incoming{n}"));
         let dest = root.join(format!("archived{n}"));
+        let before = e.live_metrics().batches;
         fs::create_dir(&from).unwrap();
+        wait(|| e.live_metrics().batches > before);
         watching();
         let start = Instant::now();
         for i in 0..n {
@@ -114,8 +117,14 @@ fn main() {
             let begin = Instant::now();
             loop {
                 queries.push(measured());
-                if e.snapshot().unwrap().total == count
-                    && e.snapshot().unwrap().locations[0].live == "Watching"
+                let s = e.snapshot().unwrap();
+                assert!(
+                    !matches!(s.locations[0].live, "Error" | "Unavailable"),
+                    "Watcher failed during burst"
+                );
+                if s.total == count
+                    && s.locations[0].live == "Watching"
+                    && s.locations[0].pending.is_none()
                 {
                     break;
                 }
@@ -162,4 +171,6 @@ fn main() {
     let end = Instant::now();
     e.stop_live();
     println!("shutdownMs {}", ms(end));
+    assert_eq!(e.live_metrics().registrations, 0);
+    idle("stopped");
 }

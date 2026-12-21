@@ -288,3 +288,32 @@ fn permission_loss_prevents_pruning() {
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
     e.stop_live();
 }
+
+#[test]
+fn move_across_roots_then_retire_one_watcher() {
+    let t = fixture();
+    let (e, r, first) = start(t.path(), 4096);
+    let other = t.path().join("sibling");
+    fs::create_dir(&other).unwrap();
+    let second = e.add(&other).unwrap();
+    e.control(second, Watch).unwrap();
+    e.drain(|_| {}).unwrap();
+    watching(&e);
+    fs::write(r.join("original.txt"), "traveller").unwrap();
+    until(&e, || hits(&e, "traveller").len() == 1);
+    let dest = other.join("destination.md");
+    fs::rename(r.join("original.txt"), &dest).unwrap();
+    until(&e, || {
+        hits(&e, "destination").len() == 1 && hits(&e, "original").is_empty()
+    });
+    e.control(first, Remove).unwrap();
+    let found = hits(&e, "traveller");
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        e.authorized(found[0].id).unwrap(),
+        dest.canonicalize().unwrap()
+    );
+    fs::write(&dest, "arrived").unwrap();
+    until(&e, || hits(&e, "arrived").len() == 1);
+    e.stop_live();
+}

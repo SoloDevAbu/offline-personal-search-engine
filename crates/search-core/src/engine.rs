@@ -439,8 +439,20 @@ impl Engine {
                     {
                         return false;
                     }
-                    #[cfg(any(windows, target_os = "macos"))]
+                    if !e.file_type().is_dir() && cfg!(target_os = "linux") {
+                        return true;
+                    }
                     match e.metadata() {
+                        #[cfg(unix)]
+                        Ok(ref m)
+                            if !j.anchor.starts_with(&format!(
+                                "{}:",
+                                std::os::unix::fs::MetadataExt::dev(m)
+                            )) =>
+                        {
+                            uncertain.set(true);
+                            return false;
+                        }
                         Ok(m) if unsafe_entry(&m) => return false,
                         Err(_) => {
                             uncertain.set(true);

@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory(dir=out.parent.resolve()) as tmp:
             child.kill()
             child.wait()
 
-for name in ("off", "on", "settled"):
+for name in ("off", "on", "settled", "stopped"):
     rows = samples[name]
     a, b = rows[0], rows[-1]
     results[name+"Cpu"] = 100*(b["cpu"]-a["cpu"])/(b["time"]-a["time"])
