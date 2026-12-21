@@ -67,12 +67,12 @@ def run(*args):
 report = dict(mode="release", platform=platform.system(), arch=platform.machine(),
               cpu=platform.processor() or platform.machine(),ram=psutil.virtual_memory().total, cores=os.cpu_count(), hardware=os.getenv("BENCH_CLASS","local"),
               date=time.time(), commit=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(), tiers=[])
-# Seed 7919, deterministic v2. Only generated synthetic records are reused.
+# Seed 7919, deterministic v3. Only generated synthetic records are reused.
 previous = None
 start = 0
 total_ms = 0
 for size in sizes:
-    key = f"v2-generator2-7919-{sys.platform}-{platform.machine()}-{size}"
+    key = f"v3-generator3-7919-{sys.platform}-{platform.machine()}-{size}"
     immutable = cache / (key+".sqlite")
     metadata = cache / (key+".json")
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
