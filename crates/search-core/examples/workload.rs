@@ -70,7 +70,8 @@ fn generate(file: &Path, start: usize, end: usize) {
                     "Indexed"
                 } else {
                     "Metadata only"
-                },
+                }
+                .into(),
                 text,
             };
             let id = storage::save(&tx, &entry).unwrap();

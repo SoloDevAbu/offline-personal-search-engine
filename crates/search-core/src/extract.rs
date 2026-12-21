@@ -139,33 +139,31 @@ pub fn extract(p: &Path, m: &Metadata, cap: usize, stop: impl Fn() -> bool) -> E
         stamp: stamp(m),
         identity: identity(m),
         category,
-        status: "Metadata only",
+        status: "Metadata only".into(),
         text: None,
     };
-    if !supported || cap == 0 {
+    let pdf = is_pdf(p);
+    if pdf && cap > 0 && m.len() > crate::pdf::INPUT {
+        entry.status = "Input too large".into();
         return entry;
     }
-    entry.status = "Unreadable";
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    if (!supported && !pdf) || cap == 0 {
+        return entry;
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        // FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL
-        options.custom_flags(0x00200000 | 0x00100000);
-    }
-    let Ok(mut f) = options.open(p) else {
+    entry.status = "Unreadable".into();
+    let Some(mut f) = open(p, &entry.identity) else {
         return entry;
     };
-    if !f
-        .metadata()
-        .is_ok_and(|now| now.is_file() && !unsafe_entry(&now) && identity(&now) == entry.identity)
-    {
+    if pdf {
+        let result = crate::pdf::extract(f, cap, &stop);
+        if !stop() && stable(p, m) {
+            if let Some((status, text)) = result {
+                entry.status = status.into();
+                entry.text = text;
+            } else {
+                entry.status = "Parser stopped".into();
+            }
+        }
         return entry;
     }
     let mut buf = Vec::new();
@@ -201,14 +199,78 @@ pub fn extract(p: &Path, m: &Metadata, cap: usize, stop: impl Fn() -> bool) -> E
     }
     let (text, _, errors) = encoding_rs::UTF_8.decode(&buf);
     if errors {
-        entry.status = "Invalid encoding"
+        entry.status = "Invalid encoding".into()
     } else if text.chars().any(|c| c.is_control() && !c.is_whitespace()) {
-        entry.status = "Binary"
+        entry.status = "Binary".into()
     } else {
-        entry.status = if truncated { "Truncated" } else { "Indexed" };
+        entry.status = if truncated { "Truncated" } else { "Indexed" }.into();
         entry.text = Some(text.into_owned())
     }
     entry
+}
+
+pub fn is_pdf(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+}
+pub fn stable(p: &Path, m: &Metadata) -> bool {
+    p.symlink_metadata().is_ok_and(|now| {
+        now.is_file()
+            && !unsafe_entry(&now)
+            && identity(&now) == identity(m)
+            && stamp(&now) == stamp(m)
+            && now.len() == m.len()
+    }) && p.canonicalize().ok().as_deref() == Some(p)
+}
+fn open(p: &Path, expected: &str) -> Option<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL
+        options.custom_flags(0x00200000 | 0x00100000);
+    }
+    let f = options.open(p).ok()?;
+    f.metadata()
+        .is_ok_and(|now| now.is_file() && !unsafe_entry(&now) && identity(&now) == expected)
+        .then_some(f)
+}
+
+// Live reconciliation must catch replacements with identical size and time.
+// Only a previously indexed PDF needs a byte comparison.
+pub fn matches_pdf(p: &Path, m: &Metadata, status: &str, active: &dyn Fn() -> bool) -> bool {
+    use sha2::{Digest, Sha256};
+    if m.len() > crate::pdf::INPUT {
+        return status == "Input too large";
+    }
+    let Some(hash) = status
+        .strip_prefix("PDF1|")
+        .and_then(|s| s.split('|').nth(1))
+    else {
+        return false;
+    };
+    if status.ends_with("|Failed") {
+        return false;
+    }
+    let Some(f) = open(p, &identity(m)) else {
+        return false;
+    };
+    let mut f = f.take(m.len());
+    let mut buf = [0u8; 32768];
+    let mut digest = Sha256::new();
+    while active() {
+        match f.read(&mut buf) {
+            Ok(0) => return stable(p, m) && crate::pdf::fingerprint(digest.finalize()) == hash,
+            Ok(n) => digest.update(&buf[..n]),
+            Err(_) => return false,
+        }
+    }
+    false
 }
 
 #[cfg(test)]

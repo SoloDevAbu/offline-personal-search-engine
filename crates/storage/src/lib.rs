@@ -109,7 +109,7 @@ pub struct Entry {
     pub stamp: i64,
     pub identity: String,
     pub category: &'static str,
-    pub status: &'static str,
+    pub status: std::borrow::Cow<'static, str>,
     pub text: Option<String>,
 }
 impl Database {

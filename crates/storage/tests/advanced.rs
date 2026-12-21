@@ -25,7 +25,7 @@ fn add(d: &mut Database, name: &str, body: &str, size: i64, day: i64, created: O
             created,
             stamp: day * 1_000_000_000,
             identity: name.into(),
-            status: "Indexed",
+            status: "Indexed".into(),
             text: (!body.is_empty()).then(|| body.to_owned()),
         },
     )
