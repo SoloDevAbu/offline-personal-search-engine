@@ -60,6 +60,8 @@ pub fn excluded(p: &Path, rules: &str) -> bool {
             | "var"
             | "com.solodevabu.offlinesearch"
     ) || name.starts_with(".env")
+        || name.starts_with("~$")
+        || name.starts_with(".~lock.")
         || name.starts_with("foundation.sqlite")
         || name.starts_with(".trash-")
         || [".key", ".pem", ".p12", ".pfx", ".kdbx", ".icloud", ".tmp"]
@@ -142,20 +144,20 @@ pub fn extract(p: &Path, m: &Metadata, cap: usize, stop: impl Fn() -> bool) -> E
         status: "Metadata only".into(),
         text: None,
     };
-    let pdf = is_pdf(p);
-    if pdf && cap > 0 && m.len() > crate::pdf::INPUT {
+    let format = document_format(p);
+    if format.is_some() && cap > 0 && m.len() > crate::pdf::INPUT {
         entry.status = "Input too large".into();
         return entry;
     }
-    if (!supported && !pdf) || cap == 0 {
+    if (!supported && format.is_none()) || cap == 0 {
         return entry;
     }
     entry.status = "Unreadable".into();
     let Some(mut f) = open(p, &entry.identity) else {
         return entry;
     };
-    if pdf {
-        let result = crate::pdf::extract(f, cap, &stop);
+    if let Some(kind) = format {
+        let result = crate::pdf::extract(f, cap, &stop, kind);
         if !stop() && stable(p, m) {
             if let Some((status, text)) = result {
                 entry.status = status.into();
@@ -209,8 +211,14 @@ pub fn extract(p: &Path, m: &Metadata, cap: usize, stop: impl Fn() -> bool) -> E
     entry
 }
 
-pub fn is_pdf(p: &Path) -> bool {
-    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+pub fn is_document(p: &Path) -> bool {
+    document_format(p).is_some()
+}
+fn document_format(p: &Path) -> Option<&'static str> {
+    let ext = p.extension()?;
+    ["pdf", "docx", "xlsx", "pptx"]
+        .into_iter()
+        .find(|kind| ext.eq_ignore_ascii_case(kind))
 }
 pub fn stable(p: &Path, m: &Metadata) -> bool {
     p.symlink_metadata().is_ok_and(|now| {
@@ -242,14 +250,15 @@ fn open(p: &Path, expected: &str) -> Option<fs::File> {
 }
 
 // Live reconciliation must catch replacements with identical size and time.
-// Only a previously indexed PDF needs a byte comparison.
-pub fn matches_pdf(p: &Path, m: &Metadata, status: &str, active: &dyn Fn() -> bool) -> bool {
+// Only a previously indexed document needs a byte comparison.
+pub fn matches_document(p: &Path, m: &Metadata, status: &str, active: &dyn Fn() -> bool) -> bool {
     use sha2::{Digest, Sha256};
     if m.len() > crate::pdf::INPUT {
         return status == "Input too large";
     }
     let Some(hash) = status
         .strip_prefix("PDF1|")
+        .or_else(|| status.strip_prefix("OFF1|"))
         .and_then(|s| s.split('|').nth(1))
     else {
         return false;

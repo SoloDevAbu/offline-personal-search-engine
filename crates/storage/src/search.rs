@@ -20,6 +20,10 @@ pub struct Hit {
     pub status: String,
     pub snippet: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub units: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub pages: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<u32>,
@@ -217,7 +221,7 @@ impl Database {
                 let p = path(row.get(1)?);
                 let id = row.get(0)?;
                 let raw: String = row.get(6)?;
-                let (pages, status) = pdf_status(&raw);
+                let (pages, units, status) = document_status(&raw);
                 hits.push(Hit {
                     id,
                     path: p.to_string_lossy().into_owned(),
@@ -237,6 +241,8 @@ impl Database {
                     modified: row.get(5)?,
                     status: status.to_owned(),
                     pages,
+                    units,
+                    location: None,
                     page: None,
                     through: None,
                     matched: None,
@@ -266,20 +272,20 @@ impl Database {
                 // Prove an exact first-page token in a small prefix when possible.
                 // Otherwise trust the FTS tokenizer for punctuation and Unicode.
                 let mut index = std::collections::HashMap::new();
-                let mut pdf_ids = Vec::new();
+                let mut document_ids = Vec::new();
                 let mut ids = Vec::new();
                 for (i, h) in hits.iter().take(PAGE).enumerate() {
                     args.push(h.id.into());
                     let param = format!("?{}", args.len());
-                    if h.pages.is_some() {
-                        pdf_ids.push(param.clone())
+                    if h.pages.is_some() || h.units.is_some() {
+                        document_ids.push(param.clone())
                     }
                     ids.push(param);
                     index.insert(h.id, i);
                 }
                 let ids = ids.join(",");
                 let mut literal = None;
-                let excerpt = if pdf_ids.is_empty() {
+                let excerpt = if document_ids.is_empty() {
                     excerpt
                 } else {
                     let mut marked = "highlight(docs,0,char(1),char(2))".to_owned();
@@ -299,7 +305,7 @@ impl Database {
                     }
                     format!(
                         "CASE WHEN rowid IN ({}) THEN {marked} ELSE {excerpt} END",
-                        pdf_ids.join(",")
+                        document_ids.join(",")
                     )
                 };
                 let mut stmt = tx.prepare_cached(&format!(
@@ -308,8 +314,8 @@ impl Database {
                 let mut docs = stmt.query(params_from_iter(args))?;
                 while let Some(row) = docs.next()? {
                     let i = index[&row.get::<_, i64>(0)?];
-                    if hits[i].pages.is_some() {
-                        pdf_excerpt(
+                    if hits[i].pages.is_some() || hits[i].units.is_some() {
+                        document_excerpt(
                             &mut hits[i],
                             literal,
                             row.get_ref(1)?
@@ -342,17 +348,30 @@ impl Database {
     }
 }
 
-// Versioned PDF status fits schema 3. The local fingerprint never enters IPC.
-fn pdf_status(raw: &str) -> (Option<u32>, &str) {
+// Versioned document status fits schema 3. The local fingerprint never enters IPC.
+fn document_status(raw: &str) -> (Option<u32>, Option<u32>, &str) {
+    if let Some(rest) = raw.strip_prefix("OFF1|") {
+        let mut parts = rest.split('|');
+        return (
+            None,
+            Some(
+                parts
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or_default(),
+            ),
+            parts.nth(1).unwrap_or("Failed"),
+        );
+    }
     let Some(rest) = raw.strip_prefix("PDF1|") else {
-        return (None, raw);
+        return (None, None, raw);
     };
     let mut parts = rest.split('|');
     let pages = parts.next().and_then(|s| s.parse().ok()).filter(|&n| n > 0);
-    (pages, parts.nth(1).unwrap_or("Failed"))
+    (pages, None, parts.nth(1).unwrap_or("Failed"))
 }
 
-fn pdf_excerpt(hit: &mut Hit, literal: Option<&str>, marked: &str) {
+fn document_excerpt(hit: &mut Hit, literal: Option<&str>, marked: &str) {
     if let Some(prefix) = marked.strip_prefix('\x03')
         && let Some(word) = literal
         && let Some(at) = format!(" {} ", prefix.to_ascii_lowercase()).find(&format!(" {word} "))
@@ -371,6 +390,22 @@ fn pdf_excerpt(hit: &mut Hit, literal: Option<&str>, marked: &str) {
     set_excerpt(hit, before, matched, rest);
 }
 fn set_excerpt(hit: &mut Hit, before: &str, matched: &str, rest: &str) {
+    if hit.units.is_some() {
+        if !matched.contains('\x0c') {
+            hit.location = crate::office::locate(before, matched, rest);
+        }
+        let left = before.rsplit_once('\x04').map_or("", |(_, s)| s);
+        let right = rest.split('\x0c').next().unwrap_or_default();
+        let mut pieces = matched.split('\x0c');
+        let mut visible = pieces.next().unwrap_or_default().to_string();
+        for part in pieces {
+            if let Some((_, text)) = part.split_once('\x04') {
+                visible.push(' ');
+                visible.push_str(text);
+            }
+        }
+        return passage(hit, left, &visible, right);
+    }
     let start = 1 + before.matches('\x0c').count() as u32;
     let end = start + matched.matches('\x0c').count() as u32;
     if hit.pages.is_some_and(|pages| end <= pages) {
@@ -379,6 +414,9 @@ fn set_excerpt(hit: &mut Hit, before: &str, matched: &str, rest: &str) {
     }
     let left = before.rsplit('\x0c').next().unwrap_or_default();
     let right = rest.split('\x0c').next().unwrap_or_default();
+    passage(hit, left, matched, right)
+}
+fn passage(hit: &mut Hit, left: &str, matched: &str, right: &str) {
     let from = left.char_indices().rev().nth(79).map_or(0, |(i, _)| i);
     let text = left[from..]
         .chars()

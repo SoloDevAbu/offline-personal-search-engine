@@ -62,7 +62,7 @@ pub fn register(exe: PathBuf) {
     let _ = WORKER.set(exe);
 }
 
-const STATES: [&str; 7] = [
+const STATES: [&str; 8] = [
     "Indexed",
     "Partial",
     "Truncated",
@@ -70,6 +70,7 @@ const STATES: [&str; 7] = [
     "No extractable text",
     "Unsupported",
     "Failed",
+    "Resource limit",
 ];
 fn parse(bytes: &[u8], cap: usize) -> (usize, usize, String) {
     let empty = |code| (code, 0, String::new());
@@ -183,7 +184,15 @@ fn worker() -> io::Result<()> {
     if input.len() as u64 > INPUT {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let (state, count, text) = parse(&input, cap);
+    let (state, count, text) = match std::env::args_os()
+        .nth(3)
+        .as_deref()
+        .and_then(|s| s.to_str())
+    {
+        None | Some("pdf") => parse(&input, cap),
+        Some(kind @ ("docx" | "xlsx" | "pptx")) => crate::office::parse(&input, cap, kind),
+        _ => return Err(io::ErrorKind::InvalidInput.into()),
+    };
     let mut out = io::stdout().lock();
     writeln!(
         out,
@@ -198,6 +207,7 @@ pub(crate) fn extract(
     file: File,
     cap: usize,
     stop: &impl Fn() -> bool,
+    kind: &str,
 ) -> Option<(String, Option<String>)> {
     if stop() {
         return None;
@@ -211,6 +221,7 @@ pub(crate) fn extract(
     let mut child = cmd
         .arg(FLAG)
         .arg(cap.to_string())
+        .arg(kind)
         .stdin(file)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -225,20 +236,11 @@ pub(crate) fn extract(
             .ok()?;
         Some(data)
     });
-    let start = Instant::now();
-    let ok = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
-            Ok(None) if read.is_ok() && !stop() && start.elapsed() < Duration::from_secs(4) => {
-                thread::sleep(Duration::from_millis(5))
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break false;
-            }
-        }
-    };
+    let ok = wait(
+        &mut child,
+        &|| read.is_err() || stop(),
+        Duration::from_secs(4),
+    );
     let data = read.ok()?.join().ok()??;
     if !ok || stop() {
         return None;
@@ -256,7 +258,10 @@ pub(crate) fn extract(
         return None;
     }
     Some((
-        format!("PDF1|{pages}|{hash}|{state}"),
+        format!(
+            "{}|{pages}|{hash}|{state}",
+            if kind == "pdf" { "PDF1" } else { "OFF1" }
+        ),
         (!body.is_empty()).then(|| body.to_owned()),
     ))
 }
@@ -268,4 +273,47 @@ pub(crate) fn fingerprint(hash: sha2::digest::Output<Sha256>) -> String {
         let _ = write!(s, "{byte:02x}");
     }
     s
+}
+
+fn wait(child: &mut std::process::Child, stop: &impl Fn() -> bool, timeout: Duration) -> bool {
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if !stop() && start.elapsed() < timeout => {
+                thread::sleep(Duration::from_millis(5))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod timeout {
+    use super::*;
+    #[test]
+    fn blocked_input_is_terminated_and_reaped() {
+        if std::env::var_os("TEST_BLOCKED_CHILD").is_some() {
+            thread::sleep(Duration::from_secs(5));
+            return;
+        }
+        // A stalled child with an open pipe must not hold the reader thread.
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "pdf::timeout::blocked_input_is_terminated_and_reaped",
+            ])
+            .env("TEST_BLOCKED_CHILD", "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        assert!(!wait(&mut child, &|| false, Duration::from_millis(25)));
+        assert!(child.try_wait().unwrap().is_some());
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
 }
