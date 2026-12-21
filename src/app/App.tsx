@@ -71,6 +71,7 @@ export default function App() {
       (l) => l.live === "Updating" || l.live === "Reconciling",
     ) ??
     state?.locations.find((l) => l.live === "Watching");
+  const pdf = state?.pdf;
   const welcome = !state?.locations.length && !text && group === 0;
   async function diagnose() {
     setChecking(true);
@@ -250,6 +251,49 @@ export default function App() {
               Rescan manually or turn on live updates while the app is open.
               Removing a folder leaves the originals in place.
             </p>
+            {pdf &&
+              (pdf.processed > 0 ||
+                !["Ready", "Complete"].includes(pdf.state)) && (
+                <article>
+                  <strong>PDF content upgrade</strong>
+                  <p role="status">
+                    {pdf.state} · {pdf.processed} checked · {pdf.skipped}{" "}
+                    skipped
+                  </p>
+                  {pdf.skipped > 0 && (
+                    <p>
+                      Reconnect unavailable locations and rescan to retry
+                      skipped files.
+                    </p>
+                  )}
+                  {pdf.state !== "Complete" && (
+                    <>
+                      <button
+                        disabled={waiting}
+                        onClick={() =>
+                          void command("pdf_control", {
+                            action:
+                              pdf.state === "Running" ? "Pause" : "Resume",
+                          })
+                        }
+                      >
+                        {pdf.state === "Running" ? "Pause" : "Resume"} PDF
+                        upgrade
+                      </button>
+                      {pdf.state !== "Cancelled" && (
+                        <button
+                          disabled={waiting}
+                          onClick={() =>
+                            void command("pdf_control", { action: "Cancel" })
+                          }
+                        >
+                          Cancel for this session
+                        </button>
+                      )}
+                    </>
+                  )}
+                </article>
+              )}
             {!state?.locations.length && <p>No folders added yet.</p>}
             {state?.locations.map((l) => (
               <article key={l.id}>
@@ -459,6 +503,11 @@ export default function App() {
             ? state.total.toLocaleString() + " files indexed"
             : "Index unavailable"}
         </span>
+        {!job && pdf?.state === "Running" && (
+          <button onClick={() => show("Indexed Locations")}>
+            PDF upgrade · {pdf.processed} checked
+          </button>
+        )}
         {!job && live && <span>Live updates · {live.live}</span>}
         {job && (
           <>

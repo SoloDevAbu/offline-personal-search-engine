@@ -20,10 +20,53 @@ async fn diagnostics(app: tauri::AppHandle) -> Result<Diagnostics, Failure> {
 #[tauri::command]
 async fn connect(app: tauri::AppHandle, updates: Channel<Snapshot>) -> CommandResult<Snapshot> {
     *app.state::<Updates>().lock().unwrap() = Some(updates);
+    upgrade(&app);
     app.state::<Index>()
         .snapshot()
         .map_err(|_| "Cannot read local index".into())
 }
+fn upgrade(app: &tauri::AppHandle) {
+    let engine = app.state::<Index>().inner().clone();
+    let sink = app.state::<Updates>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if engine
+            .backfill(|s| {
+                if let Some(channel) = sink.lock().unwrap().as_ref() {
+                    let _ = channel.send(s);
+                }
+            })
+            .is_err()
+        {
+            eprintln!("PDF upgrade interrupted")
+        }
+    });
+}
+#[tauri::command]
+async fn pdf_control(
+    app: tauri::AppHandle,
+    action: search_core::PdfAction,
+) -> CommandResult<Snapshot> {
+    let index = app.state::<Index>();
+    index
+        .pdf_control(action)
+        .map_err(|_| "PDF upgrade is no longer active")?;
+    if matches!(action, search_core::PdfAction::Resume) {
+        upgrade(&app)
+    }
+    index.snapshot().map_err(|_| "Cannot read index".into())
+}
+
+#[tauri::command]
+async fn retry_pdf(app: tauri::AppHandle, id: i64) -> CommandResult<()> {
+    tauri::async_runtime::spawn_blocking(move ||{
+        let engine=app.state::<Index>();
+        engine.retry_pdf(id).map_err(|_|"Check that the PDF is available, text indexing is enabled and the indexer is idle.")?;
+        let snapshot=engine.snapshot().map_err(|_|"Cannot read index")?;
+        if let Some(channel)=app.state::<Updates>().lock().unwrap().as_ref(){let _=channel.send(snapshot);}
+        Ok(())
+    }).await.map_err(|_|"PDF task failed")?
+}
+
 fn launch(app: &tauri::AppHandle) -> CommandResult<Snapshot> {
     let engine = app.state::<Index>().inner().clone();
     let sink = app.state::<Updates>().inner().clone();
@@ -408,6 +451,8 @@ pub fn run() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         diagnostics,
         connect,
+        pdf_control,
+        retry_pdf,
         manage,
         preferences,
         add_folder,
@@ -426,6 +471,8 @@ pub fn run() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         diagnostics,
         connect,
+        pdf_control,
+        retry_pdf,
         manage,
         preferences,
         add_folder,

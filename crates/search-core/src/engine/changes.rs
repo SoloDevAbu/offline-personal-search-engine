@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, io::ErrorKind};
 impl Spec {
     // Check every component below the authorized anchor before opening anything.
     // A missing descendant can be removed only while the root remains accessible.
-    fn inspect(&self, p: &Path) -> Result<Option<fs::Metadata>> {
+    pub(super) fn inspect(&self, p: &Path) -> Result<Option<fs::Metadata>> {
         if !self.accepts(p) {
             return Err(Error::InvalidQuery);
         }
@@ -79,9 +79,20 @@ impl Work<'_> {
                 .lock()
                 .unwrap()
                 .unchanged(p, m.len() as i64, stamp(m), &identity(m))?;
-        if !force
+        if let Some(id) = known
             && stamp(m) != 0
-            && let Some(id) = known
+            && (!force
+                || (is_pdf(p)
+                    && self.spec.cap > 0
+                    && p.canonicalize().ok().as_deref() == Some(p)
+                    && {
+                        let status = self.engine.db.lock().unwrap().connection().query_row(
+                            "SELECT status FROM files WHERE id=?",
+                            [id],
+                            |r| r.get::<_, String>(0),
+                        )?;
+                        matches_pdf(p, m, &status, self.active)
+                    }))
         {
             self.batch.push(Item::Known(id))
         } else {
@@ -89,7 +100,15 @@ impl Work<'_> {
                 return Err(Error::InvalidQuery);
             }
             self.validate()?;
-            let entry = extract(p, m, self.spec.cap, || !(self.active)());
+            let mut entry = extract(p, m, self.spec.cap, || !(self.active)());
+            // A direct write may arrive before the PDF trailer has landed.
+            if is_pdf(p) && (entry.status.ends_with("|Failed") || entry.status == "Unreadable") {
+                std::thread::sleep(Duration::from_millis(120));
+                self.validate()?;
+                if stable(p, m) {
+                    entry = extract(p, m, self.spec.cap, || !(self.active)());
+                }
+            }
             self.unreadable |= entry.status == "Unreadable";
             if let Some(id)=known && self.engine.db.lock().unwrap().connection().prepare_cached(
                 "SELECT status=? AND (SELECT body FROM docs WHERE rowid=?) IS ? FROM files WHERE id=?")?.query_row(params![entry.status,id,&entry.text,id], |r|r.get::<_,bool>(0))? {
@@ -235,7 +254,7 @@ impl Work<'_> {
     }
 }
 impl Engine {
-    fn bump(&self, changed: [bool; 7]) {
+    pub(super) fn bump(&self, changed: [bool; 7]) {
         let mut rev = self.updates.lock().unwrap();
         for (n, affected) in rev.iter_mut().zip(changed) {
             *n += u64::from(affected)

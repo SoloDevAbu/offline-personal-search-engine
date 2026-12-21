@@ -109,7 +109,7 @@ pub struct Entry {
     pub stamp: i64,
     pub identity: String,
     pub category: &'static str,
-    pub status: &'static str,
+    pub status: std::borrow::Cow<'static, str>,
     pub text: Option<String>,
 }
 impl Database {
@@ -132,7 +132,7 @@ impl Database {
         identity: &str,
     ) -> Result<Option<i64>> {
         use rusqlite::OptionalExtension;
-        self.0.prepare_cached("SELECT id FROM files WHERE path=? AND size=? AND stamp=? AND identity=? AND status!='Unreadable'")?.query_row(rusqlite::params![key(p),size,stamp,identity],|r|r.get(0)).optional()
+        self.0.prepare_cached("SELECT id FROM files WHERE path=? AND size=? AND stamp=? AND identity=? AND status!='Unreadable' AND NOT (ext='pdf' AND status='Metadata only' AND (SELECT cap FROM settings)>0)")?.query_row(rusqlite::params![key(p),size,stamp,identity],|r|r.get(0)).optional()
     }
 }
 pub fn save(tx: &rusqlite::Transaction<'_>, entry: &Entry) -> Result<i64> {

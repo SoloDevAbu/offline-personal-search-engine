@@ -58,3 +58,4 @@ mod tests {
 mod engine;
 mod extract;
 pub use engine::*;
+pub mod pdf;

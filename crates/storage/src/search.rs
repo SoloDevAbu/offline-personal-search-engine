@@ -19,6 +19,14 @@ pub struct Hit {
     pub modified: i64,
     pub status: String,
     pub snippet: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pages: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub through: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched: Option<String>,
 }
 #[derive(Deserialize, Default, Clone, Debug)]
 pub struct Query {
@@ -208,6 +216,8 @@ impl Database {
             while let Some(row) = rows.next()? {
                 let p = path(row.get(1)?);
                 let id = row.get(0)?;
+                let raw: String = row.get(6)?;
+                let (pages, status) = pdf_status(&raw);
                 hits.push(Hit {
                     id,
                     path: p.to_string_lossy().into_owned(),
@@ -225,7 +235,11 @@ impl Database {
                     size: row.get(3)?,
                     created: row.get(4)?,
                     modified: row.get(5)?,
-                    status: row.get(6)?,
+                    status: status.to_owned(),
+                    pages,
+                    page: None,
+                    through: None,
+                    matched: None,
                     snippet: None,
                 })
             }
@@ -248,19 +262,64 @@ impl Database {
                 } else {
                     snippet.to_string()
                 };
+                // For common words highlight() can walk thousands of matches.
+                // Prove an exact first-page token in a small prefix when possible.
+                // Otherwise trust the FTS tokenizer for punctuation and Unicode.
                 let mut index = std::collections::HashMap::new();
+                let mut pdf_ids = Vec::new();
+                let mut ids = Vec::new();
                 for (i, h) in hits.iter().take(PAGE).enumerate() {
                     args.push(h.id.into());
+                    let param = format!("?{}", args.len());
+                    if h.pages.is_some() {
+                        pdf_ids.push(param.clone())
+                    }
+                    ids.push(param);
                     index.insert(h.id, i);
                 }
-                let ids = vec!["?"; index.len()].join(",");
+                let ids = ids.join(",");
+                let mut literal = None;
+                let excerpt = if pdf_ids.is_empty() {
+                    excerpt
+                } else {
+                    let mut marked = "highlight(docs,0,char(1),char(2))".to_owned();
+                    if let Some(t) = positive.iter().find(|t| {
+                        t.contents()
+                            && t.text.len() <= 100
+                            && t.text
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b' ')
+                    }) {
+                        literal = Some(t.text.as_str());
+                        args.push(format!(" {} ", t.text).into());
+                        marked = format!(
+                            "CASE WHEN instr(' '||lower(substr(body,1,256)),?{})>0 THEN char(3)||substr(body,1,512) ELSE {marked} END",
+                            args.len()
+                        );
+                    }
+                    format!(
+                        "CASE WHEN rowid IN ({}) THEN {marked} ELSE {excerpt} END",
+                        pdf_ids.join(",")
+                    )
+                };
                 let mut stmt = tx.prepare_cached(&format!(
                     "SELECT rowid,{excerpt} FROM docs WHERE docs MATCH ?1 AND rowid IN ({ids})"
                 ))?;
                 let mut docs = stmt.query(params_from_iter(args))?;
                 while let Some(row) = docs.next()? {
                     let i = index[&row.get::<_, i64>(0)?];
-                    hits[i].snippet = Some(row.get::<_, String>(1)?.chars().take(300).collect());
+                    if hits[i].pages.is_some() {
+                        pdf_excerpt(
+                            &mut hits[i],
+                            literal,
+                            row.get_ref(1)?
+                                .as_str()
+                                .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                        );
+                    } else {
+                        hits[i].snippet =
+                            Some(row.get::<_, String>(1)?.chars().take(300).collect());
+                    }
                 }
             }
             let corrections = if hits.is_empty() && q.offset == 0 {
@@ -281,4 +340,60 @@ impl Database {
             ms: now.elapsed().as_secs_f64() * 1000.,
         })
     }
+}
+
+// Versioned PDF status fits schema 3. The local fingerprint never enters IPC.
+fn pdf_status(raw: &str) -> (Option<u32>, &str) {
+    let Some(rest) = raw.strip_prefix("PDF1|") else {
+        return (None, raw);
+    };
+    let mut parts = rest.split('|');
+    let pages = parts.next().and_then(|s| s.parse().ok()).filter(|&n| n > 0);
+    (pages, parts.nth(1).unwrap_or("Failed"))
+}
+
+fn pdf_excerpt(hit: &mut Hit, literal: Option<&str>, marked: &str) {
+    if let Some(prefix) = marked.strip_prefix('\x03')
+        && let Some(word) = literal
+        && let Some(at) = format!(" {} ", prefix.to_ascii_lowercase()).find(&format!(" {word} "))
+    {
+        let (before, after) = prefix.split_at(at);
+        let (matched, rest) = after.split_at(word.len());
+        return set_excerpt(hit, before, matched, rest);
+    }
+
+    let Some((before, after)) = marked.split_once('\x01') else {
+        return;
+    };
+    let Some((matched, rest)) = after.split_once('\x02') else {
+        return;
+    };
+    set_excerpt(hit, before, matched, rest);
+}
+fn set_excerpt(hit: &mut Hit, before: &str, matched: &str, rest: &str) {
+    let start = 1 + before.matches('\x0c').count() as u32;
+    let end = start + matched.matches('\x0c').count() as u32;
+    if hit.pages.is_some_and(|pages| end <= pages) {
+        hit.page = Some(start);
+        hit.through = (start != end).then_some(end);
+    }
+    let left = before.rsplit('\x0c').next().unwrap_or_default();
+    let right = rest.split('\x0c').next().unwrap_or_default();
+    let from = left.char_indices().rev().nth(79).map_or(0, |(i, _)| i);
+    let text = left[from..]
+        .chars()
+        .chain(matched.chars())
+        .chain(right.chars())
+        .filter(|c| !matches!(c, '\x01' | '\x02'))
+        .take(300)
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .collect::<String>();
+    hit.matched = Some(
+        matched
+            .chars()
+            .take(220)
+            .map(|c| if c.is_whitespace() { ' ' } else { c })
+            .collect(),
+    );
+    hit.snippet = Some(text.trim().to_owned());
 }

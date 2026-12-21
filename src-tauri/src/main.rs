@@ -3,5 +3,6 @@
     windows_subsystem = "windows"
 )]
 fn main() {
+    search_core::pdf::init();
     offline_search::run()
 }

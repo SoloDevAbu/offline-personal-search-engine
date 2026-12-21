@@ -42,6 +42,12 @@ export function smoke(installer) {
     run("hdiutil", "detach", mount);
     mounted = false;
     run("plutil", "-lint", path.join(app, "Contents/Info.plist"));
+    run(
+      process.execPath,
+      "scripts/packaging/pdf.mjs",
+      path.join(app, "Contents/MacOS/offline-search"),
+      path.join(app, "Contents/Resources"),
+    );
     launch(path.join(app, "Contents/MacOS/offline-search"));
   } finally {
     if (mounted) run("hdiutil", "detach", mount);
