@@ -18,6 +18,11 @@ const PAGES: usize = 256;
 const STREAM: usize = 8 * MIB;
 const FLAG: &str = "--offline-pdf-worker";
 static WORKER: OnceLock<PathBuf> = OnceLock::new();
+static STARTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Aggregate worker count for rescan and cancellation regression tests.
+pub fn started() -> usize {
+    STARTED.load(std::sync::atomic::Ordering::Relaxed)
+}
 #[global_allocator]
 static HEAP: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::System, usize::MAX);
 
@@ -198,6 +203,7 @@ pub(crate) fn extract(
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let pipe = child.stdout.take()?;
     let read = thread::Builder::new().spawn(move || {
         let mut data = String::new();

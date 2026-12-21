@@ -105,6 +105,8 @@ for (const tier of search?.tiers ?? []) {
   }
 }
 row("Monitoring", read("monitor"));
+for (const [group, metrics] of Object.entries(read("pdf") ?? {}))
+  if (typeof metrics === "object") row("PDF " + group, metrics);
 row("Physical", search?.physical);
 row("Concurrent search", search?.physical?.during);
 row("Advanced during scan", search?.physical?.advancedDuring);
