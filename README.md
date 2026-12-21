@@ -6,11 +6,10 @@ Proprietary offline desktop search. Use **Add Folder** to select local files. Th
 
 ## Search
 
-Ctrl/Cmd + K or F focuses search. Arrow keys select results, Enter opens allowed files and Escape clears the query. Empty input browses recent files. Settings includes diagnostics, appearance and indexing controls.
+Ctrl/Cmd + K or F focuses search. Use the arrow keys and Enter to apply a suggestion or select and open a result. Escape dismisses active controls before clearing the search. Empty input browses recent files.
 
-- Try `report`, `project proposal`, `"distributed systems"` or `ext:txt "distributed systems"`. Terms combine with AND. Quote literal colons and phrases. Unknown filters and unmatched quotes produce errors. Limit queries to eight terms and 512 UTF-8 bytes.
-- Combine `ext:pdf`, `type:image`, `type:document`, `modified:today`, `modified:yesterday`, `size:>10MB` or `size:<1GB`. Categories also include video, audio, archive and other. Dates use local midnight. Week and month cover the last 7 and 30 calendar days. Size suffixes use powers of 1024.
-- Case-insensitive filenames rank exact, prefix, token boundary then substring, followed by text then parent path. One- and two-character terms use filename prefixes and full text tokens. FTS punctuation is literal in names and tokenized in contents. No general regular expressions or raw FTS syntax. Counts show a page range and + when more exist.
+- Try `report`, `project proposal`, `"distributed systems"`, `(invoice OR receipt) ext:pdf`, `name:"annual report" -draft` or `content:review modified:week`.
+- Use **Advanced** to choose a search scope, indexed location, file categories, extensions, size and date ranges. Chips show visual filters. **?** displays examples. See the [search guide](docs/SEARCH.md) for operators, limits, ranking and optional typo suggestions.
 - Plain text includes TXT, Markdown, CSV, JSON, XML and common code. UTF-8 and BOM-marked UTF-16 are supported. The default prefix is 256 KiB, configurable from 0 to 2048 KiB. Binary, malformed and unsupported content retains metadata. No PDF, Office or media parsing.
 
 Start with [environment setup](docs/ENVIRONMENT_SETUP.md). Run `pnpm run setup`, `pnpm verify` and `pnpm desktop:dev` at the repository root. The browser alone cannot access Rust.

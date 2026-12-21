@@ -46,6 +46,7 @@ export interface Page {
   ms: number;
   more: boolean;
   terms: string[];
+  corrections?: string[];
 }
 export async function connect(onchange: (state: Snapshot) => void) {
   const updates = new Channel<Snapshot>();

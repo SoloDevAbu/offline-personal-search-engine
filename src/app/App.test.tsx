@@ -264,3 +264,82 @@ it("opts in per folder and exposes pause, resume and recovery", async () => {
   await u.click(toggle);
   expect(invoke).toHaveBeenCalledWith("manage", { id: 1, action: "Unwatch" });
 });
+
+it("narrows a whole Boolean expression with removable visual filters", async () => {
+  const u = userEvent.setup();
+  render(<App />);
+  const field = screen.getByLabelText("Search files") as HTMLInputElement;
+  await u.type(field, "invoice OR receipt");
+  act(() => send({ ...indexed, sequence: 10 }));
+  await u.click(screen.getByText("Advanced"));
+  await u.selectOptions(screen.getByLabelText("Search in"), "name");
+  await u.selectOptions(screen.getByLabelText("Indexed location"), "1");
+  await u.type(screen.getByLabelText("Extensions"), "pdf, txt");
+  await u.type(screen.getByLabelText("Minimum size"), "1KB");
+  await u.type(screen.getByLabelText("Maximum size"), "50MB");
+  await u.click(screen.getByLabelText("document"));
+  await u.click(screen.getByLabelText("image"));
+  await u.click(screen.getByText("Apply filters"));
+  const query = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([n]) => n === "search")
+      .at(-1)?.[1] as { query: { text: string; scope: string } };
+  await waitFor(() => expect(query().query.scope).toBe("name"));
+  expect(query().query.text.replace(/ +/g, " ")).toBe(
+    "(invoice OR receipt) ext:pdf,txt type:document,image location:1 size:1KB..50MB",
+  );
+  await u.click(screen.getByRole("button", { name: "Remove .pdf" }));
+  await waitFor(() => expect(query().query.text).toContain("ext:txt"));
+  await u.click(screen.getByText("Clear filters"));
+  await waitFor(() =>
+    expect(query().query).toMatchObject({
+      text: "invoice OR receipt",
+      scope: "all",
+    }),
+  );
+  expect(field.value).toBe("invoice OR receipt");
+  await u.click(screen.getByLabelText("Search syntax help"));
+  await u.keyboard("{Escape}");
+  expect(screen.queryByText("Search syntax")).toBeNull();
+  expect(field.value).toBe("invoice OR receipt");
+});
+it("routes suggestion keys before file actions and dismisses controls first", async () => {
+  const u = userEvent.setup();
+  render(<App />);
+  const field = screen.getByLabelText("Search files") as HTMLInputElement;
+  await u.type(field, "type:");
+  await screen.findByText("report0", { selector: "h3" });
+  await u.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+  expect(field.value).toBe("type:image");
+  expect(invoke).not.toHaveBeenCalledWith("file_action", expect.anything());
+  await u.clear(field);
+  await u.type(field, "mod");
+  await screen.findByRole("listbox", { name: "Search suggestions" });
+  await u.keyboard("{Escape}");
+  expect(field.value).toBe("mod");
+  await u.click(screen.getByText("Advanced"));
+  await u.keyboard("{Escape}");
+  expect(screen.queryByLabelText("Minimum size")).toBeNull();
+  expect(field.value).toBe("mod");
+});
+it("offers explicit typo corrections and locally indexed extensions", async () => {
+  const u = userEvent.setup();
+  render(<App />);
+  vi.mocked(invoke).mockImplementation(async (n) =>
+    n === "extensions"
+      ? ["md", "txt"]
+      : { ...page, rows: [], terms: ["inovice"], corrections: ["invoice"] },
+  );
+  const field = screen.getByLabelText("Search files") as HTMLInputElement;
+  await u.type(field, "inovice");
+  await screen.findByText("Did you mean invoice?");
+  expect(field.value).toBe("inovice");
+  await u.keyboard("{ArrowDown}{Enter}");
+  expect(field.value).toBe("invoice");
+  await u.clear(field);
+  await u.type(field, "ext:");
+  await screen.findByText("ext:md");
+  await u.keyboard("{ArrowDown}{Enter}");
+  expect(field.value).toBe("ext:md");
+});

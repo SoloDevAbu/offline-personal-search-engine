@@ -344,6 +344,7 @@ fn ordered_pages_match_general_query_after_commits() {
                     text,
                     sort: sort.into(),
                     offset,
+                    ..Default::default()
                 })
                 .unwrap();
             (

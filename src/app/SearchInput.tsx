@@ -1,0 +1,163 @@
+import { useEffect, useState, type RefObject } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { types } from "./Advanced";
+export type Hint = { text: string; term: string; words: string[] };
+const fields = [
+  "name:",
+  "ext:",
+  "type:",
+  "path:",
+  "content:",
+  "modified:",
+  "created:",
+  "size:",
+  "AND",
+  "OR",
+  "NOT",
+];
+const dates = ["today", "yesterday", "week", "month"];
+export function SearchInput({
+  input,
+  text,
+  change,
+  hint,
+}: {
+  input: RefObject<HTMLInputElement | null>;
+  text: string;
+  change: (v: string) => void;
+  hint?: Hint;
+}) {
+  const [focused, focus] = useState(false);
+  const [open, show] = useState(false);
+  const [pos, select] = useState(-1);
+  const [ext, set] = useState<string[]>([]);
+  const token = text.match(/[^\s()]+$/)?.[0] ?? "";
+  const [field, prefix] = token.toLowerCase().split(":");
+  const need = focused && open && field === "ext" && prefix !== undefined;
+  useEffect(() => {
+    if (!need) return;
+    let stale = false;
+    invoke<string[]>("extensions")
+      .then((values) => {
+        if (!stale && Array.isArray(values)) set(values);
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [need]);
+  const typo = hint?.text === text ? hint : undefined;
+  function completions() {
+    if (!focused || !open || text.split('"').length % 2 === 0) return [];
+    if (typo) return typo.words;
+    if (prefix === undefined)
+      return token.length >= 2
+        ? fields.filter((s) => s.toLowerCase().startsWith(field) && s !== token)
+        : [];
+    const options =
+      field === "ext"
+        ? ext
+        : field === "type"
+          ? types
+          : field === "modified" || field === "created"
+            ? dates
+            : field === "size"
+              ? [">1MB", "<500KB", "1MB..50MB"]
+              : [];
+    const head = prefix.slice(0, prefix.lastIndexOf(",") + 1);
+    return options
+      .map((x) => field + ":" + head + x)
+      .filter(
+        (x) => x.startsWith(token.toLowerCase()) && x !== token.toLowerCase(),
+      );
+  }
+  const items = completions().slice(0, 7);
+  function apply(word: string) {
+    const value = typo
+      ? text
+          .split(/([\s()]+)/)
+          .map((part) => {
+            const lower = part.toLowerCase();
+            return lower === typo.term
+              ? word
+              : lower === "name:" + typo.term
+                ? "name:" + word
+                : part;
+          })
+          .join("")
+      : text.slice(0, -token.length) + word;
+    show(false);
+    select(-1);
+    change(value);
+  }
+  return (
+    <>
+      <input
+        ref={input}
+        aria-label="Search files"
+        placeholder="Search filenames and contents…"
+        value={text}
+        autoComplete="off"
+        spellCheck={false}
+        aria-autocomplete="list"
+        aria-controls={items.length ? "completions" : undefined}
+        aria-activedescendant={items[pos] ? "completion" + pos : undefined}
+        onFocus={() => focus(true)}
+        onBlur={() => {
+          focus(false);
+          show(false);
+          select(-1);
+        }}
+        onChange={(e) => {
+          select(-1);
+          show(true);
+          change(e.target.value);
+        }}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) {
+            e.stopPropagation();
+            return;
+          }
+          if (!items.length) return;
+          if (!["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key))
+            return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.key === "Escape") {
+            show(false);
+            select(-1);
+          } else if (e.key === "Enter") apply(items[pos] ?? items[0]);
+          else
+            select(
+              e.key === "ArrowDown"
+                ? (pos + 1) % items.length
+                : pos <= 0
+                  ? items.length - 1
+                  : pos - 1,
+            );
+        }}
+      />
+      {!!items.length && (
+        <div
+          className="completions"
+          id="completions"
+          role="listbox"
+          aria-label="Search suggestions"
+        >
+          {items.map((word, i) => (
+            <div
+              role="option"
+              id={"completion" + i}
+              key={word}
+              aria-selected={pos === i}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => apply(word)}
+            >
+              {typo ? "Did you mean " + word + "?" : word}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}

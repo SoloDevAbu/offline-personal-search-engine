@@ -52,6 +52,9 @@ def run(*args):
                   "cpuPct": cpu*100/(time.monotonic()-start)}
         for line in log:
             name, *values = line.decode().split()
+            if name == "plan":
+                result.setdefault("plans", {}).setdefault(values[0], []).append(" ".join(values[1:]))
+                continue
             nums = sorted(map(float, values))
             if name.endswith(("Ms","Bytes")):
                 result[name] = nums[0]
@@ -94,6 +97,7 @@ for size in sizes:
         if sys.argv[1] != "prepare":
             shutil.copyfile(immutable,working)
             tier["searchMs"] = run("search",working,size)
+            tier["advancedMs"] = run("advanced", working, size, 3 if sys.argv[1] == "smoke" else 15)
             if size in (100000, 1000000):
                 tier["extendedMs"] = run("extended",working,size)
                 tier["repeatMs"] = run("repeat",working,size)
@@ -114,6 +118,9 @@ for size in sizes:
             target={100000:50,1000000:150}.get(size)
             if target:
                 tier["targetMisses"]=[k for k,v in tier["searchMs"].items() if isinstance(v,dict) and v["p95"]>=target]
+                tier["advancedMisses"] = [k for k,v in tier["advancedMs"].items() if isinstance(v,dict) and v.get("p95",0)>=target]
+                if tier["advancedMisses"]:
+                    print("Advanced p95 target missed",size,tier["advancedMisses"])
                 if tier["targetMisses"]:
                     print("Search p95 target missed",size,tier["targetMisses"])
         report["tiers"].append(tier)

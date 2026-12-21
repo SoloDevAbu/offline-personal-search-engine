@@ -1,0 +1,309 @@
+use chrono::{Local, TimeZone};
+use storage::{
+    Database, Entry, save,
+    search::{Query, Scope},
+};
+fn db() -> Database {
+    let d = Database::open(std::path::Path::new(":memory:")).unwrap();
+    d.connection()
+        .execute_batch("INSERT INTO locations(root,anchor) VALUES(x'31','test'),(x'32','test')")
+        .unwrap();
+    d
+}
+fn add(d: &mut Database, name: &str, body: &str, size: i64, day: i64, created: Option<i64>) -> i64 {
+    let tx = d.transaction().unwrap();
+    let id = save(
+        &tx,
+        &Entry {
+            path: format!("/LibraryNotes/{name}").into(),
+            category: if name.ends_with(".png") {
+                "image"
+            } else {
+                "document"
+            },
+            size,
+            created,
+            stamp: day * 1_000_000_000,
+            identity: name.into(),
+            status: "Indexed",
+            text: (!body.is_empty()).then(|| body.to_owned()),
+        },
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO links VALUES(?,?)",
+        (if name.contains("Client/") { 2 } else { 1 }, id),
+    )
+    .unwrap();
+    tx.commit().unwrap();
+    id
+}
+fn ids(d: &Database, q: &str) -> Vec<i64> {
+    d.search(&Query {
+        text: q.into(),
+        ..Default::default()
+    })
+    .unwrap()
+    .rows
+    .into_iter()
+    .map(|h| h.id)
+    .collect()
+}
+fn set(d: &Database, q: &str) -> Vec<i64> {
+    let mut v = ids(d, q);
+    v.sort();
+    v
+}
+#[test]
+fn fields_grouping_and_literal_operators() {
+    let mut d = db();
+    for (n, b) in [
+        ("Projects/Client/Annual Report.pdf", ""),
+        ("invoice.txt", "payment distributed systems"),
+        ("invoice draft.txt", "distributed and systems"),
+        ("receipt.png", ""),
+        ("Résumé OR.md", "invoice OR"),
+        ("plan (final).txt", ""),
+        ("other.txt", "receipt draft"),
+    ] {
+        add(&mut d, n, b, 42, 0, None);
+    }
+    for (q, expected) in [
+        ("invoice AND payment", vec![2]),
+        ("invoice OR receipt -draft", vec![2, 3, 4, 5]),
+        ("(invoice OR receipt) NOT draft", vec![2, 4, 5]),
+        ("(invoice OR receipt) ext:pdf", vec![]),
+        ("(ext:jpg OR ext:png) -screenshot", vec![4]),
+        ("NOT (invoice OR receipt)", vec![1, 6]),
+        ("NOT NOT invoice", vec![2, 3, 5]),
+        ("name:\"annual report\"", vec![1]),
+        ("name:invoice ext:txt,md type:document,image", vec![2, 3]),
+        ("type:document,image -type:document", vec![4]),
+        ("(path:Projects/Client OR location:2) ext:pdf", vec![1]),
+        (r#"path:"projects\client""#, vec![1]),
+        ("content:\"distributed systems\"", vec![2]),
+        ("content:invoice", vec![5]),
+        ("name:résumé", vec![5]),
+        ("\"OR\"", vec![5]),
+        (r"plan \(final\)", vec![6]),
+        (r#""' OR 1=1 --""#, vec![]),
+        ("content:\"*\"", vec![]),
+        ("name:re OR (ext:pdf AND NOT location:1)", vec![1, 4]),
+        ("name:invoice -content:draft", vec![2, 3]),
+    ] {
+        assert_eq!(set(&d, q), expected, "{q}")
+    }
+    for (scope, n) in [
+        (Scope::Name, 2),
+        (Scope::Content, 1),
+        (Scope::Path, 0),
+        (Scope::All, 3),
+    ] {
+        let page = d
+            .search(&Query {
+                text: "invoice".into(),
+                scope,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(page.rows.len(), n)
+    }
+}
+#[test]
+fn civil_days_and_byte_boundaries() {
+    let mut d = db();
+    let time = |day| {
+        Local
+            .with_ymd_and_hms(2026, 3, day, 0, 0, 0)
+            .earliest()
+            .unwrap()
+            .timestamp()
+    };
+    for (i, (s, t)) in [
+        (0, time(8) - 1),
+        (1024, time(8)),
+        (1 << 20, time(9) - 1),
+        (50 << 20, time(9)),
+        ((50 << 20) + 1, time(10)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        add(&mut d, &format!("{i}.txt"), "", s, t, (i != 2).then_some(t));
+    }
+    for (q, expected) in [
+        ("modified:2026-03-08", vec![2, 3]),
+        ("created:2026-03-08", vec![2]),
+        ("created:>=2026-03-08", vec![2, 4, 5]),
+        ("modified:<2026-03-08", vec![1]),
+        ("modified:<=2026-03-08", vec![1, 2, 3]),
+        ("modified:>2026-03-08", vec![4, 5]),
+        ("modified:2026-03-08..2026-03-09", vec![2, 3, 4]),
+        ("size:0B", vec![1]),
+        ("size:>=1MB", vec![3, 4, 5]),
+        ("size:<=1KB", vec![1, 2]),
+        ("size:1MB..50MB", vec![3, 4]),
+        ("created:2026-03-07..2026-03-10", vec![1, 2, 4, 5]),
+    ] {
+        assert_eq!(set(&d, q), expected, "{q}")
+    }
+}
+#[test]
+fn ranked_buckets_and_paging() {
+    let mut d = db();
+    for name in [
+        "report",
+        "report.md",
+        "report-2026.md",
+        "daily_report.md",
+        "myreport.txt",
+        "notes.txt",
+        "report/readme.txt",
+    ] {
+        add(
+            &mut d,
+            name,
+            if name == "notes.txt" { "report" } else { "" },
+            10,
+            0,
+            None,
+        );
+    }
+    assert_eq!(ids(&d, "report"), vec![1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(ids(&d, "name:report"), vec![1, 2, 3, 4, 5]);
+    assert_eq!(ids(&d, "report OR daily")[0], 1);
+    assert_eq!(ids(&d, "report OR daily")[2], 4);
+    assert_eq!(ids(&d, "name:report -daily"), vec![1, 2, 3, 5]);
+    let mut expected = vec![];
+    for i in 0..201 {
+        let name = format!("{}-{i}.txt", if i % 2 == 0 { "alpha" } else { "beta" });
+        let id = add(
+            &mut d,
+            &name,
+            if i % 3 == 0 { "green" } else { "red" },
+            i,
+            0,
+            None,
+        );
+        if (i % 2 == 0 || i % 3 == 0) && !(20..=49).contains(&i) {
+            expected.push(id)
+        }
+    }
+    expected.reverse();
+    let mut all = vec![];
+    for offset in [0, 60, 120] {
+        let page = d
+            .search(&Query {
+                text: "(name:alpha OR content:green) -size:20..49".into(),
+                sort: "size".into(),
+                offset,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(page.more, expected.len() > offset as usize + 60);
+        all.extend(page.rows.iter().map(|r| r.id));
+    }
+    assert_eq!(all, expected);
+}
+
+#[test]
+fn typo_hints_use_only_matching_filenames() {
+    let mut d = db();
+    for name in [
+        "invoice.pdf",
+        "presentation.md",
+        "dashboard.png",
+        "receipt.pdf",
+    ] {
+        add(&mut d, name, "", 10, 0, None);
+    }
+    let hint = |s: &str| {
+        let p = d
+            .search(&Query {
+                text: s.into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(p.rows.is_empty());
+        p.corrections
+    };
+    assert_eq!(hint("inovice"), ["invoice"]);
+    assert_eq!(hint("name:presntation ext:md"), ["presentation"]);
+    assert_eq!(hint("dashbord"), ["dashboard"]);
+    for s in [
+        "\"inovice\"",
+        "inovice ext:png",
+        "content:inovice",
+        "inovice location:2",
+        "name:inovice -invoice",
+    ] {
+        assert!(hint(s).is_empty())
+    }
+    assert_eq!(d.extensions().unwrap(), ["md", "pdf", "png"]);
+    assert!(
+        d.search(&Query {
+            text: "invoice".into(),
+            ..Default::default()
+        })
+        .unwrap()
+        .corrections
+        .is_empty()
+    );
+}
+
+#[test]
+fn disjoint_stream_matches_reference_including_cross_field_duplicates() {
+    let mut d = db();
+    let mut expected = vec![];
+    for i in 0..224 {
+        let name = match i % 4 {
+            0 => "report",
+            1 => "proposal",
+            2 => "minutes",
+            _ => "archive",
+        };
+        let body = if i % 5 == 0 { "budget" } else { "other" };
+        let id = add(&mut d, &format!("{name}{i}.md"), body, i, 0, None);
+        if i >= 10 && (i % 4 < 2 || i % 5 == 0) {
+            expected.push(id)
+        }
+    }
+    let mut seen = vec![];
+    for offset in (0..expected.len()).step_by(60) {
+        let p = d
+            .search(&Query {
+                text: "(name:report OR name:proposal OR content:budget) size:>=10".into(),
+                offset: offset as u32,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(p.more, expected.len() > offset + 60);
+        seen.extend(p.rows.iter().map(|r| r.id));
+    }
+    seen.sort();
+    assert_eq!(seen, expected);
+    assert_eq!(
+        ids(&d, "name:proposal OR name:report"),
+        ids(&d, "name:report OR name:proposal")
+    );
+    assert_eq!(ids(&d, "NOT NOT report"), ids(&d, "report"));
+}
+#[test]
+fn content_rank_and_explicit_sort_obey_different_priorities() {
+    let mut d = db();
+    add(&mut d, "first.md", "orchard orchard orchard", 1, 1, None);
+    add(&mut d, "second.md", "orchard trees bloom", 2, 2, None);
+    assert_eq!(ids(&d, "content:orchard"), vec![1, 2]);
+    let page = d
+        .search(&Query {
+            text: "content:orchard".into(),
+            sort: "recent".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(page.rows[0].id, 2);
+    assert_eq!(
+        page.rows[1].snippet.as_deref(),
+        Some("orchard orchard orchard")
+    );
+}

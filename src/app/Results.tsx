@@ -9,6 +9,15 @@ import {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { bytes, date, message, type Page, type Hit } from "../services";
+import {
+  Advanced,
+  Chips,
+  Help,
+  initial,
+  combine,
+  type Filters,
+} from "./Advanced";
+import type { Hint } from "./SearchInput";
 import { Icon } from "./icons";
 
 // Keep the installed listener stable and publish only committed state.
@@ -38,10 +47,14 @@ function highlight(text: string, match: RegExp | null) {
 }
 export const Results = memo(function Results({
   text,
+  category,
+  suggest,
   revision,
   platform,
 }: {
   text: string;
+  category: string;
+  suggest: (h?: Hint) => void;
   revision: string;
   platform?: string;
 }) {
@@ -62,7 +75,30 @@ export const Results = memo(function Results({
   const [start, setStart] = useState(0);
   const [copied, setCopied] = useState(false);
   const list = useRef<HTMLDivElement>(null);
-  const query = [text, ...filter].join(" ").trim();
+  const [advanced, update] = useState<Filters>(initial);
+  const [panel, expand] = useState("");
+  const query = useMemo(
+    () => combine(text, category, filter, advanced),
+    [text, category, filter, advanced],
+  );
+  const scope = advanced.scope;
+  function change(next: Filters, quick: string[]) {
+    update(next);
+    setFilter(quick);
+    setOffset(0);
+    expand("");
+  }
+  useEffect(() => {
+    if (!panel) return;
+    const close = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        expand("");
+      }
+    };
+    document.addEventListener("keydown", close);
+    return () => document.removeEventListener("keydown", close);
+  }, [panel]);
   const current = page?.rows[selected];
   const match = useMemo(() => pattern(page?.terms ?? []), [page?.terms]);
   const displayed = useRef("");
@@ -84,12 +120,17 @@ export const Results = memo(function Results({
         if (list.current) list.current.scrollTop = 0;
       }
       displayed.current = key;
+      suggest(
+        result.corrections?.length
+          ? { text, term: result.terms[0], words: result.corrections }
+          : undefined,
+      );
       setPage(result);
       setBusy(false);
     },
   );
   useEffect(() => {
-    const key = JSON.stringify([query, sort, offset]);
+    const key = JSON.stringify([query, scope, sort, offset]);
     const refresh = displayed.current === key;
     const now = performance.now();
     // Coalesce a typing burst. Navigation and a first input need less delay.
@@ -111,7 +152,9 @@ export const Results = memo(function Results({
     const timer = setTimeout(() => {
       active = true;
       if (import.meta.env.MODE === "probe") performance.mark("dispatch");
-      invoke<Page>("search", { query: { text: query, sort, offset, request } })
+      invoke<Page>("search", {
+        query: { text: query, scope, sort, offset, request },
+      })
         .then((result) => {
           active = false;
           if (stale) return;
@@ -122,6 +165,7 @@ export const Results = memo(function Results({
           active = false;
           if (!stale) {
             displayed.current = "";
+            suggest(undefined);
             setPage(undefined);
             setBusy(false);
             setError(message(e));
@@ -133,10 +177,10 @@ export const Results = memo(function Results({
       clearTimeout(timer);
       if (active) void invoke("cancel_search", { request }).catch(() => {});
     };
-  }, [query, sort, offset, revision]);
+  }, [query, scope, sort, offset, revision, suggest]);
   useEffect(() => {
     setOffset(0);
-  }, [text]);
+  }, [text, category]);
   const action = useLatestCallback(async (action: string, hit?: Hit) => {
     if (!hit || busy) return;
     try {
@@ -162,6 +206,9 @@ export const Results = memo(function Results({
   }, []);
   const key = useLatestCallback((e: KeyboardEvent) => {
     if (
+      panel ||
+      e.defaultPrevented ||
+      e.isComposing ||
       !page?.rows.length ||
       busy ||
       e.target instanceof HTMLSelectElement ||
@@ -219,8 +266,16 @@ export const Results = memo(function Results({
             aria-label={title}
             value={filter[i]}
             onChange={(e) => {
-              setFilter(filter.map((v, k) => (i === k ? e.target.value : v)));
-              setOffset(0);
+              const reset =
+                i === 0
+                  ? { types: [] }
+                  : i === 1
+                    ? { from: "", to: "" }
+                    : { min: "", max: "" };
+              change(
+                { ...advanced, ...reset },
+                filter.map((v, k) => (i === k ? e.target.value : v)),
+              );
             }}
           >
             <option value="">{title}</option>
@@ -234,6 +289,20 @@ export const Results = memo(function Results({
             ))}
           </select>
         ))}
+        <button
+          aria-expanded={panel === "advanced"}
+          onClick={() => expand(panel === "advanced" ? "" : "advanced")}
+        >
+          Advanced
+        </button>
+        <button
+          aria-label="Search syntax help"
+          title="Search syntax help"
+          aria-expanded={panel === "help"}
+          onClick={() => expand(panel === "help" ? "" : "help")}
+        >
+          ?
+        </button>
         <select
           aria-label="Sort"
           value={sort}
@@ -249,6 +318,26 @@ export const Results = memo(function Results({
           ))}
         </select>
       </div>
+      <Chips
+        filters={advanced}
+        quick={filter}
+        change={change}
+        reset={() => change(initial, ["", "", ""])}
+      />
+      {panel === "advanced" && (
+        <Advanced
+          value={advanced}
+          cancel={() => expand("")}
+          apply={(f) =>
+            change(f, [
+              f.types.length ? "" : filter[0],
+              f.date === "modified" && (f.from || f.to) ? "" : filter[1],
+              f.min || f.max ? "" : filter[2],
+            ])
+          }
+        />
+      )}
+      {panel === "help" && <Help />}
       {error && <p role="alert">{error}</p>}
       <section className="workspace">
         <div className="matches">

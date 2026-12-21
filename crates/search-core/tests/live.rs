@@ -317,3 +317,38 @@ fn move_across_roots_then_retire_one_watcher() {
     until(&e, || hits(&e, "arrived").len() == 1);
     e.stop_live();
 }
+
+#[test]
+fn boolean_path_and_location_results_track_commits() {
+    let t = fixture();
+    let (e, r, id) = start(t.path(), 4096);
+    let folder = r.join("Briefs");
+    fs::create_dir(&folder).unwrap();
+    let file = folder.join("notes.txt");
+    let q = format!(
+        "(name:invoice OR content:\"client proposal\") NOT draft location:{id} path:briefs ext:txt,md"
+    );
+    fs::write(&file, "client proposal").unwrap();
+    until(&e, || hits(&e, &q).len() == 1);
+    let other = folder.join("invoice.md");
+    fs::write(&other, "client proposal").unwrap();
+    until(&e, || {
+        hits(&e, &q).len() == 2 && hits(&e, &q)[0].name == "invoice.md"
+    });
+    let revision = e.snapshot().unwrap().updates[1];
+    let renamed = folder.join("invoice draft.md");
+    fs::rename(&other, &renamed).unwrap();
+    until(&e, || {
+        hits(&e, &q).len() == 1 && hits(&e, "NOT draft").len() == 1
+    });
+    assert!(e.snapshot().unwrap().updates[1] > revision);
+    fs::write(&file, "revised").unwrap();
+    until(&e, || {
+        hits(&e, &q).is_empty() && hits(&e, "NOT revised").len() == 1
+    });
+    fs::rename(&renamed, &other).unwrap();
+    until(&e, || hits(&e, &q).len() == 1);
+    fs::remove_file(other).unwrap();
+    until(&e, || hits(&e, &q).is_empty());
+    e.stop_live();
+}

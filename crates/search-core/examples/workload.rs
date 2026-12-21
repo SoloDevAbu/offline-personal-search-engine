@@ -151,10 +151,19 @@ fn physical() {
     let worker = e.clone();
     let handle = std::thread::spawn(move || worker.drain(|_| {}).unwrap());
     let mut during = vec![];
+    let mut advanced_during = vec![];
     while !handle.is_finished() {
         during.push(
             e.search(&Query {
                 text: "notes".into(),
+                ..Default::default()
+            })
+            .unwrap()
+            .ms,
+        );
+        advanced_during.push(
+            e.search(&Query {
+                text: "(name:journal OR name:summary) type:document -draft".into(),
                 ..Default::default()
             })
             .unwrap()
@@ -173,6 +182,39 @@ fn physical() {
             .collect::<Vec<_>>()
             .join(" ")
     );
+    if !advanced_during.is_empty() {
+        series("advancedDuring", &advanced_during)
+    }
+    let mut rapid = vec![];
+    for i in 0..12 {
+        let serial = 1_000_000 + i * 2;
+        let engine = e.clone();
+        let obsolete = std::thread::spawn(move || {
+            engine.search_request(
+                serial,
+                &Query {
+                    text: "(notes OR sample) NOT obsolete".into(),
+                    ..Default::default()
+                },
+            )
+        });
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        let started = Instant::now();
+        e.cancel_request(serial);
+        let latest = e
+            .search_request(
+                serial + 1,
+                &Query {
+                    text: "name:journal ext:md".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(latest.rows.len(), 60);
+        rapid.push(started.elapsed().as_secs_f64() * 1000.);
+        let _ = obsolete.join().unwrap();
+    }
+    series("cancelToLatest", &rapid);
     for modified in [0, 10] {
         for i in 0..modified {
             fs::write(root.join(format!("journal{i}.md")), "new data").unwrap()
@@ -215,6 +257,7 @@ fn extended(file: &Path, n: usize) {
                     text: text.into(),
                     sort: sort.into(),
                     offset: offset as u32,
+                    ..Default::default()
                 })
                 .unwrap();
             assert_eq!(page.rows.is_empty(), label == "absent");
@@ -394,6 +437,65 @@ fn sustained() {
     println!("walBytes {wal_peak}");
 }
 
+fn advanced(file: &Path, n: usize, times: usize) {
+    let db = Database::reader(file).unwrap();
+    for (label, text, sort, offset) in [
+        ("and", "content:weekly AND name:report", "relevance", 0),
+        ("or", "name:report OR name:proposal", "relevance", 0),
+        ("exclude", "report -draft", "relevance", 0),
+        (
+            "nested",
+            "(name:report OR name:proposal) ext:txt,md -content:distributed",
+            "relevance",
+            0,
+        ),
+        ("filename", "name:report", "relevance", 0),
+        ("content", "content:\"distributed systems\"", "relevance", 0),
+        ("extensions", "ext:jpg,png,md", "relevance", 0),
+        (
+            "ranges",
+            "size:0B..20MB modified:2023-11-14..2024-02-01",
+            "relevance",
+            0,
+        ),
+        ("location", "location:1 path:group-1/", "relevance", 0),
+        ("broad", "weekly AND project", "relevance", 0),
+        ("typo", "name:proposl", "relevance", 0),
+        ("sparse", "name:neverexists1234 ext:pdf", "relevance", 0),
+        ("deep", "content:weekly", "relevance", n / 5),
+        ("sorted", "name:report", "size", 0),
+    ] {
+        let q = Query {
+            text: text.into(),
+            sort: sort.into(),
+            offset: offset as u32,
+            ..Default::default()
+        };
+        let mut samples = vec![];
+        let mut ids = None;
+        for _ in 0..times {
+            let p = db.search(&q).unwrap();
+            if label == "typo" {
+                assert!(p.corrections.iter().any(|v| v == "proposal"))
+            }
+            if label == "sparse" || label == "typo" {
+                assert!(p.rows.is_empty())
+            } else {
+                assert!(!p.rows.is_empty(), "{label}")
+            }
+            let rows = p.rows.into_iter().map(|r| r.id).collect::<Vec<_>>();
+            if let Some(prev) = ids.replace(rows) {
+                assert_eq!(ids.as_ref().unwrap(), &prev)
+            }
+            samples.push(p.ms)
+        }
+        series(label, &samples);
+        for line in db.explain(&q).unwrap() {
+            println!("plan {label} {line}")
+        }
+    }
+}
+
 fn main() {
     let args: Vec<_> = env::args().collect();
     match args[1].as_str() {
@@ -406,6 +508,11 @@ fn main() {
             Path::new(&args[2]),
             args[3].parse().unwrap(),
             args[1] == "repeat",
+        ),
+        "advanced" => advanced(
+            Path::new(&args[2]),
+            args[3].parse().unwrap(),
+            args[4].parse().unwrap(),
         ),
         "physical" => physical(),
         "extended" => extended(Path::new(&args[2]), args[3].parse().unwrap()),

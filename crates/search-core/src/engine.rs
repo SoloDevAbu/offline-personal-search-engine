@@ -255,6 +255,13 @@ impl Engine {
         self.signal();
         Ok(())
     }
+    pub fn extensions(&self) -> Result<Vec<String>> {
+        let reader = self.reader.lock().unwrap();
+        reader
+            .connection()
+            .progress_handler(0, None::<fn() -> bool>);
+        reader.extensions()
+    }
     pub fn cancel_search(&self) {
         self.latest.fetch_add(1, Ordering::SeqCst);
     }

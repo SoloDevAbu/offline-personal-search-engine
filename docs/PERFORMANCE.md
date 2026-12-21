@@ -231,3 +231,9 @@ Six recovery windows measured 414.74, 419.14, 423.01, 422.82, 420.27 and 423.36 
 Live updates remain disabled by default. Review added settled CPU below 0.1 percentage points, memory below 15 MB for typical locations, no idle database churn, normally subsecond visibility, burst query responsiveness and resource recovery after repeated toggles. These are measurement objectives. All existing absolute gates and comparisons still apply. Compare the same host with monitoring disabled and enabled using the [physical workload](BENCHMARKS.md).
 
 Phase 1.2 measured Windows search RSS around 441 MB and macOS around 272 MB. Initial idle CPU was about 2.46% and 1.22% respectively. Apple first launch was about 2.62 seconds. WebView memory retention needs longer investigation. The approved frontend reference remains 197,652 bytes, the comparison allowance 5% and the absolute ceiling 300,000 bytes. Phase 1.2 produced 216,486 bytes. The proposal remains unapproved.
+
+## Advanced search review
+
+Phase 3 keeps schema 3 and reuses the existing filename, category, extension, size, date, ownership and FTS5 indexes. On the same synthetic million-record Linux fixture, the first broad two-name OR plan took 6.67 s. EXPLAIN showed a candidate list followed by a temporary ranking sort. A disjoint posting-list check and ordered filename buckets reduced the next three observations to 42–49 ms. A nested OR with extension and negative content constraints went from 1.21 s to 44–53 ms. These diagnostic observations include different cache warmth and do not establish new baselines. Overlapping Boolean arms can still need the more expensive general ranking plan.
+
+The local production frontend measured 227,916 bytes, 9,690 above Phase 2. It remains below 300,000 bytes and above the 5% comparison against 197,652 bytes. No threshold or baseline changed. Keep live monitoring disabled by default pending the existing desktop resource review.

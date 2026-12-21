@@ -157,6 +157,7 @@ impl Work<'_> {
             let mut link = tx.prepare_cached("INSERT OR IGNORE INTO links VALUES(?,?)")?;
             let mut seen = tx.prepare_cached("INSERT OR IGNORE INTO seen VALUES(?)")?;
             for (item, rename) in self.batch.drain(..).zip(moves) {
+                let known = matches!(item, Item::Known(_));
                 let id = match item {
                     Item::Known(id) => id,
                     Item::New(entry) => {
@@ -169,7 +170,10 @@ impl Work<'_> {
                         storage::save(&tx, &entry)?
                     }
                 };
-                link.execute((self.spec.id, id))?;
+                // Membership alone can change a location-filtered result.
+                if link.execute((self.spec.id, id))? != 0 && known {
+                    changed.fill(true)
+                }
                 seen.execute([id])?;
             }
         }
@@ -196,22 +200,23 @@ impl Work<'_> {
                 let p = &scopes[offset];
                 let (lower, upper) = storage::descendants(p);
                 let limit = 128 - count;
-                let rows=tx.prepare_cached(
-                    "SELECT f.id, f.category, NOT EXISTS(SELECT 1 FROM links WHERE file=f.id AND location!=l.location)
+                let rows = tx
+                    .prepare_cached(
+                        "SELECT f.id, f.category
                      FROM files f CROSS JOIN links l ON f.id=l.file
                      WHERE (f.path=? OR (f.path>=? AND f.path<?)) AND l.location=?
-                     AND NOT EXISTS(SELECT 1 FROM seen WHERE id=f.id) LIMIT ?")?
-                     .query_map(params![key(p),lower,upper,self.spec.id,limit],
-                      |row|Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,bool>(2)?)))?
-                      .collect::<Result<Vec<_>>>()?;
+                     AND NOT EXISTS(SELECT 1 FROM seen WHERE id=f.id) LIMIT ?",
+                    )?
+                    .query_map(params![key(p), lower, upper, self.spec.id, limit], |row| {
+                        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                    })?
+                    .collect::<Result<Vec<_>>>()?;
                 let n = rows.len();
                 let mut remove =
                     tx.prepare_cached("DELETE FROM links WHERE location=? AND file=?")?;
-                for (id, category, final_owner) in rows {
+                for (id, category) in rows {
                     remove.execute((self.spec.id, id))?;
-                    if final_owner {
-                        invalidate(&mut changed, &category)
-                    }
+                    invalidate(&mut changed, &category);
                 }
                 count += n;
                 if n < limit {

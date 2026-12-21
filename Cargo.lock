@@ -2870,6 +2870,7 @@ dependencies = [
  "chrono",
  "rusqlite",
  "serde",
+ "strsim",
  "tempfile",
 ]
 
