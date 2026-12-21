@@ -9,6 +9,8 @@ import {
 } from "../services";
 import { capture, check, type Report } from "../services/diagnostics";
 import { FolderArt, Icon } from "./icons";
+import { Locations } from "./Advanced";
+import { SearchInput, type Hint } from "./SearchInput";
 import { Results } from "./Results";
 
 const groups = [
@@ -52,6 +54,7 @@ export default function App() {
   const [checking, setChecking] = useState(false);
   const [error, fail] = useState("");
   const [view, show] = useState("All Files");
+  const [hint, setHint] = useState<Hint>();
   const [text, setText] = useState("");
   const [theme, appearance] = useState("System");
   const [waiting, wait] = useState(false);
@@ -191,14 +194,14 @@ export default function App() {
         <header>
           <div className="search">
             <Icon name="search" />
-            <input
-              ref={input}
-              aria-label="Search files"
-              placeholder="Search filenames and contents…"
-              value={text}
-              onChange={(e) => {
+            <SearchInput
+              input={input}
+              text={text}
+              hint={hint}
+              change={(value) => {
                 if (group < 0) show("All Files");
-                setText(e.target.value);
+                setText(value);
+                setHint(undefined);
               }}
             />
             {text ? (
@@ -432,17 +435,21 @@ export default function App() {
             </button>
           </section>
         ) : (
-          <Results
-            text={group > 0 ? "type:" + categories[group] + " " + text : text}
-            revision={
-              (state?.updates?.[group] ?? 0) +
-              "|" +
-              (state?.locations
-                .map((l) => l.id + l.state + Math.floor(l.changed / 512))
-                .join() ?? "")
-            }
-            platform={info?.platform}
-          />
+          <Locations.Provider value={state?.locations ?? []}>
+            <Results
+              text={text}
+              category={group > 0 ? "type:" + categories[group] : ""}
+              suggest={setHint}
+              revision={
+                (state?.updates?.[group] ?? 0) +
+                "|" +
+                (state?.locations
+                  .map((l) => l.id + l.state + Math.floor(l.changed / 512))
+                  .join() ?? "")
+              }
+              platform={info?.platform}
+            />
+          </Locations.Provider>
         )}
       </main>
       <footer>

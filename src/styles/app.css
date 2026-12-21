@@ -566,3 +566,134 @@ mark {
 .monitor [data-live="Watching"] {
   color: var(--green);
 }
+.search {
+  position: relative;
+}
+.completions {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  right: 0;
+  z-index: 3;
+  border: var(--line);
+  border-radius: 10px;
+  box-shadow: 0 6px 18px var(--shadow);
+  background: var(--bg);
+  color: var(--ink);
+  padding: 5px;
+  max-height: 45vh;
+  overflow: auto;
+}
+.completions [role="option"] {
+  position: static;
+  display: block;
+  height: auto;
+  cursor: pointer;
+  padding: 8px 12px;
+  border-radius: 6px;
+}
+.completions [aria-selected="true"],
+.completions [role="option"]:hover,
+.filters [aria-expanded="true"],
+.chips button:not(:last-child) {
+  background: var(--tint);
+  color: var(--green);
+}
+.filters button,
+.chips button,
+.advanced button {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.chips,
+.advanced,
+.syntax {
+  padding: 12px 24px;
+  border-bottom: var(--line);
+  font-size: 13px;
+}
+.chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-height: 18vh;
+  overflow: auto;
+  flex: none;
+}
+.chips span {
+  max-width: 235px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chips button:last-child {
+  margin-left: auto;
+}
+.advanced,
+.syntax {
+  background: var(--panel);
+  margin: 0;
+  border-radius: 0;
+  overflow: auto;
+  max-height: 41vh;
+  flex: none;
+}
+.advanced {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 12px 16px;
+  border-width: 0 0 1px;
+}
+.advanced label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  margin: 0;
+  font-weight: 500;
+}
+.advanced input,
+.advanced select {
+  width: 100%;
+  min-width: 0;
+  background: var(--bg);
+  padding: 7px;
+  text-transform: none;
+}
+.advanced fieldset,
+.advanced .buttons {
+  grid-column: 1/-1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-width: 0;
+}
+.advanced fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.advanced legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+.advanced fieldset label {
+  display: flex;
+  text-transform: capitalize;
+  font-weight: 400;
+}
+.advanced input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--green);
+  margin: 0;
+}
+.advanced .buttons {
+  justify-content: flex-end;
+}
+.syntax p {
+  margin: 7px 0;
+}
+.syntax code {
+  color: var(--green);
+  overflow-wrap: anywhere;
+}
