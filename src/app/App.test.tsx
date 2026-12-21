@@ -386,6 +386,39 @@ it("exposes progress and pause for existing PDF upgrades", async () => {
   );
   await u.click(screen.getByRole("button", { name: "Indexed Locations" }));
   expect(screen.getByText(/12 checked · 1 skipped/)).toBeTruthy();
-  await u.click(screen.getByRole("button", { name: "Pause PDF upgrade" }));
+  await u.click(screen.getByRole("button", { name: "Pause document upgrade" }));
   expect(invoke).toHaveBeenCalledWith("pdf_control", { action: "Pause" });
+});
+it("shows Office references and reindexes only the selected record", async () => {
+  const u = userEvent.setup();
+  vi.mocked(invoke).mockImplementation(async (name) => {
+    if (name === "connect") return indexed;
+    if (name === "diagnostics") return info;
+    if (name === "search")
+      return {
+        ...page,
+        rows: [
+          {
+            ...page.rows[0],
+            id: 78,
+            name: "Book.xlsx",
+            location: "Sheet Q4 · B17",
+            units: 2,
+            status: "Truncated",
+            snippet: "Annual revenue forecast",
+            matched: "Annual revenue",
+          },
+        ],
+      };
+  });
+  render(<App />);
+  await screen.findByText("Visible worksheets");
+  expect(document.querySelector(".inspector")?.textContent).toContain(
+    "Sheet Q4 · B17",
+  );
+  expect(document.querySelector(".list mark")?.textContent).toBe(
+    "Annual revenue",
+  );
+  await u.click(screen.getByRole("button", { name: "Reindex XLSX" }));
+  expect(invoke).toHaveBeenCalledWith("retry_pdf", { id: 78 });
 });

@@ -37,7 +37,7 @@ fn upgrade(app: &tauri::AppHandle) {
             })
             .is_err()
         {
-            eprintln!("PDF upgrade interrupted")
+            eprintln!("Document upgrade interrupted")
         }
     });
 }
@@ -49,7 +49,7 @@ async fn pdf_control(
     let index = app.state::<Index>();
     index
         .pdf_control(action)
-        .map_err(|_| "PDF upgrade is no longer active")?;
+        .map_err(|_| "Document upgrade is no longer active")?;
     if matches!(action, search_core::PdfAction::Resume) {
         upgrade(&app)
     }
@@ -60,11 +60,11 @@ async fn pdf_control(
 async fn retry_pdf(app: tauri::AppHandle, id: i64) -> CommandResult<()> {
     tauri::async_runtime::spawn_blocking(move ||{
         let engine=app.state::<Index>();
-        engine.retry_pdf(id).map_err(|_|"Check that the PDF is available, text indexing is enabled and the indexer is idle.")?;
+        engine.retry_pdf(id).map_err(|_|"Check that the document is available, text indexing is enabled and the indexer is idle.")?;
         let snapshot=engine.snapshot().map_err(|_|"Cannot read index")?;
         if let Some(channel)=app.state::<Updates>().lock().unwrap().as_ref(){let _=channel.send(snapshot);}
         Ok(())
-    }).await.map_err(|_|"PDF task failed")?
+    }).await.map_err(|_|"Document task failed")?
 }
 
 fn launch(app: &tauri::AppHandle) -> CommandResult<Snapshot> {
@@ -246,6 +246,9 @@ fn operate(index: &Engine, id: i64, action: &str) -> CommandResult<String> {
                 "txt"
                     | "md"
                     | "pdf"
+                    | "docx"
+                    | "pptx"
+                    | "xlsx"
                     | "png"
                     | "jpg"
                     | "jpeg"

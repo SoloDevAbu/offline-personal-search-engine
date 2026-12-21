@@ -53,7 +53,7 @@ def run(first):
                 Path("reports/interaction.json").write_text(json.dumps({"inputToPaintMs":elapsed,"frameMs":frame}))
             elif line.startswith("SHOT ") and sys.platform=="linux":
                 name = line.split()[1]
-                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan"}:
+                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan","docx","xlsx","pptx"}:
                     capture(name)
             elif line.startswith("READY "):
                 events.put((time.monotonic(), *map(float, line.split()[1:])))
@@ -118,6 +118,15 @@ with tempfile.TemporaryDirectory(dir=Path("reports").resolve() if os.name == "nt
         populate(fixture)
         for source, name in [("research","Local indexing handbook"), ("scan","Scanned worksheet")]:
             (fixture/(name+".pdf")).write_bytes(Path(f"fixtures/pdf/{source}.pdf").read_bytes())
+        from office_fixture import archive, package
+        office = {"Employment terms.docx":"docx","Budget forecast.xlsx":"xlsx","Architecture overview.pptx":"pptx"}
+        for name,kind in office.items():
+            parts=package(kind)
+            if kind=="pptx":
+                # Keep the historical "distributed systems" ranking fixture unchanged.
+                path="ppt/slides/slide1.xml"
+                parts[path]=parts[path].replace("Distributed systems","Resilient storage")
+            (fixture/name).write_bytes(archive(parts))
         os.environ["OFFLINE_SEARCH_FIXTURE"]=str(fixture)
         Path("reports/interaction.json").unlink(missing_ok=True)
         usage=run(False)
@@ -128,4 +137,6 @@ with tempfile.TemporaryDirectory(dir=Path("reports").resolve() if os.name == "nt
         if len(runs) == 4:
             for name in ("Local indexing handbook","Scanned worksheet"):
                 (fixture/(name+".pdf")).unlink()
+            for name in office:
+                (fixture/name).unlink()
             profile(sys.argv[1], data, fixture)

@@ -42,6 +42,8 @@ export interface Hit {
   status: string;
   snippet: string | null;
   page?: number;
+  units?: number;
+  location?: string;
   pages?: number;
   through?: number;
   matched?: string;

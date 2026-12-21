@@ -720,3 +720,24 @@ i.pdf {
   width: 44px;
   height: 44px;
 }
+
+i.pdf.DOCX {
+  color: #1751a8;
+  background: #e3efff;
+}
+i.pdf.XLSX {
+  color: #116442;
+  background: #dcf6e9;
+}
+i.pdf.PPTX {
+  color: #a23b12;
+  background: #ffeadc;
+}
+i.pdf:is(.DOCX, .XLSX, .PPTX) {
+  font-size: 10px;
+  letter-spacing: 0;
+  font-style: normal;
+}
+.inspector i.pdf:is(.DOCX, .XLSX, .PPTX) {
+  font-size: 13px;
+}
