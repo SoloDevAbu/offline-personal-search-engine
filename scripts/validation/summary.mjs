@@ -73,7 +73,7 @@ for (const mode of ["session", "restart", "soak"]) {
   for (const key of ["total", "scroll"]) row(key, summary[key]);
   for (const [phase, data] of Object.entries(summary.usage)) {
     if (
-      !/^(fresh|postIndex|existing|background|search1|settled\d+|recover\d+|cooldown|minimized)$/.test(
+      !/^(fresh|postIndex|existing|background|search1|settled\d+|recover\d+|cooldown|liveOff|liveOn|liveRecovery|minimized)$/.test(
         phase,
       )
     )
@@ -100,6 +100,7 @@ for (const tier of search?.tiers ?? []) {
       );
   }
 }
+row("Monitoring", read("monitor"));
 row("Physical", search?.physical);
 row("Concurrent search", search?.physical?.during);
 row("Sustained", search?.sustained);
