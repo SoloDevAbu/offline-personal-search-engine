@@ -73,6 +73,7 @@ export const Results = memo(function Results({
     cursor.current = selected;
   }, [page, selected]);
   const [start, setStart] = useState(0);
+  const [retrying, retry] = useState<number>();
   const [copied, setCopied] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const [advanced, update] = useState<Filters>(initial);
@@ -184,6 +185,17 @@ export const Results = memo(function Results({
   const action = useLatestCallback(async (action: string, hit?: Hit) => {
     if (!hit || busy) return;
     try {
+      if (action === "retry") {
+        if (retrying !== undefined) return;
+        retry(hit.id);
+        setError("");
+        try {
+          await invoke("retry_pdf", { id: hit.id });
+        } finally {
+          retry(undefined);
+        }
+        return;
+      }
       const path = await invoke<string>("file_action", {
         action,
         id: hit.id,
@@ -405,6 +417,7 @@ export const Results = memo(function Results({
             current={current}
             platform={platform}
             copied={copied}
+            retrying={retrying === current.id}
             action={action}
           />
         )}
@@ -414,6 +427,33 @@ export const Results = memo(function Results({
 });
 
 type Action = (action: string, hit: Hit) => Promise<void>;
+const isPdf = (h: Hit) => /\.pdf$/i.test(h.name);
+function FileIcon({ hit }: { hit: Hit }) {
+  return isPdf(hit) ? (
+    <i className="pdf" aria-hidden="true">
+      PDF
+    </i>
+  ) : (
+    <i className={hit.category}>
+      <Icon name={hit.category} />
+    </i>
+  );
+}
+const pageLabel = (h: Hit) =>
+  h.through ? "Pages " + h.page + "–" + h.through : "Page " + h.page;
+const reasons: Record<string, string> = {
+  Protected: "Encrypted PDF. Only file details are searchable.",
+  "No extractable text":
+    "No embedded text found. Scanned images are not searched.",
+  Partial: "Some text could not be decoded.",
+  Truncated: "Only the beginning was indexed due to a text or page limit.",
+  Unsupported: "Unsupported PDF structure or font encoding.",
+  "Input too large": "PDF exceeds the 32 MiB input limit.",
+  Failed: "Could not read this PDF. It may be damaged or incomplete.",
+  "Parser stopped": "Extraction stopped or exceeded a resource limit.",
+  Unreadable: "The file changed or could not be read.",
+  "Metadata only": "Waiting for upgrade or text indexing is disabled.",
+};
 const Row = memo(function Row({
   h,
   i,
@@ -438,13 +478,19 @@ const Row = memo(function Row({
       onClick={() => choose(i)}
       onDoubleClick={() => void action("open", h)}
     >
-      <i className={h.category}>
-        <Icon name={h.category} />
-      </i>
+      <FileIcon hit={h} />
       <div>
         <strong>{highlight(h.name, match)}</strong>
         <small>{highlight(h.parent, match)}</small>
-        {h.snippet && <small>{highlight(h.snippet, match)}</small>}
+        {h.snippet && (
+          <small>
+            {h.page && <b>{pageLabel(h)} · </b>}
+            {highlight(h.snippet, match)}
+          </small>
+        )}
+        {isPdf(h) && !h.snippet && h.status !== "Indexed" && (
+          <small>{h.status}</small>
+        )}
       </div>
       <div>
         <small>{bytes(h.size)}</small>
@@ -457,21 +503,23 @@ const Inspector = memo(function Inspector({
   current,
   platform,
   copied,
+  retrying,
   action,
 }: {
   current: Hit;
   platform?: string;
   copied: boolean;
+  retrying: boolean;
   action: Action;
 }) {
   return (
     <aside className="inspector">
-      <i className={current.category}>
-        <Icon name={current.category} />
-      </i>
+      <FileIcon hit={current} />
       <h3>{current.name}</h3>
       {Object.entries({
-        "File type": current.category,
+        "File type": isPdf(current) ? "PDF document" : current.category,
+        ...(current.pages ? { Pages: String(current.pages) } : {}),
+        ...(current.page ? { "Content match": pageLabel(current) } : {}),
         "Full path": current.path,
         "File size": bytes(current.size),
         Created: date(current.created),
@@ -483,6 +531,18 @@ const Inspector = memo(function Inspector({
           {value}
         </div>
       ))}
+      {isPdf(current) && reasons[current.status] && (
+        <p>{reasons[current.status]}</p>
+      )}
+      {isPdf(current) &&
+        !["Protected", "Input too large"].includes(current.status) && (
+          <button
+            disabled={retrying}
+            onClick={() => void action("retry", current)}
+          >
+            {retrying ? "Indexing PDF…" : "Reindex PDF"}
+          </button>
+        )}
       {[
         ["open", "open", "Open file"],
         [

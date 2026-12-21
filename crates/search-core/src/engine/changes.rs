@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, io::ErrorKind};
 impl Spec {
     // Check every component below the authorized anchor before opening anything.
     // A missing descendant can be removed only while the root remains accessible.
-    fn inspect(&self, p: &Path) -> Result<Option<fs::Metadata>> {
+    pub(super) fn inspect(&self, p: &Path) -> Result<Option<fs::Metadata>> {
         if !self.accepts(p) {
             return Err(Error::InvalidQuery);
         }
@@ -254,7 +254,7 @@ impl Work<'_> {
     }
 }
 impl Engine {
-    fn bump(&self, changed: [bool; 7]) {
+    pub(super) fn bump(&self, changed: [bool; 7]) {
         let mut rev = self.updates.lock().unwrap();
         for (n, affected) in rev.iter_mut().zip(changed) {
             *n += u64::from(affected)

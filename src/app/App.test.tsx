@@ -343,3 +343,49 @@ it("offers explicit typo corrections and locally indexed extensions", async () =
   await u.keyboard("{ArrowDown}{Enter}");
   expect(field.value).toBe("ext:md");
 });
+
+it("displays PDF page spans and requests a targeted retry by ID", async () => {
+  const u = userEvent.setup();
+  vi.mocked(invoke).mockImplementation(async (name) => {
+    if (name === "connect") return indexed;
+    if (name === "diagnostics") return info;
+    if (name === "search")
+      return {
+        ...page,
+        rows: [
+          {
+            ...page.rows[0],
+            id: 77,
+            name: "test.pdf",
+            page: 2,
+            through: 3,
+            pages: 4,
+            status: "Partial",
+          },
+        ],
+      };
+  });
+  render(<App />);
+  await screen.findByText("Pages 2–3");
+  expect(screen.getByText(/Some text could not be decoded/)).toBeTruthy();
+  expect(document.querySelector(".list script")).toBeNull();
+  await u.click(screen.getByRole("button", { name: "Reindex PDF" }));
+  expect(invoke).toHaveBeenCalledWith("retry_pdf", { id: 77 });
+});
+
+it("exposes progress and pause for existing PDF upgrades", async () => {
+  const u = userEvent.setup();
+  render(<App />);
+  await screen.findByText("Find your files, faster.");
+  act(() =>
+    send({
+      ...indexed,
+      sequence: 1,
+      pdf: { state: "Running", processed: 12, skipped: 1 },
+    }),
+  );
+  await u.click(screen.getByRole("button", { name: "Indexed Locations" }));
+  expect(screen.getByText(/12 checked · 1 skipped/)).toBeTruthy();
+  await u.click(screen.getByRole("button", { name: "Pause PDF upgrade" }));
+  expect(invoke).toHaveBeenCalledWith("pdf_control", { action: "Pause" });
+});

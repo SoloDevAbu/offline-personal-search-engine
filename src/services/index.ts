@@ -21,6 +21,7 @@ export interface Location {
 }
 export interface Snapshot {
   sequence: number;
+  pdf?: { state: string; processed: number; skipped: number };
   updates?: number[];
   locations: Location[];
   total: number;
@@ -40,6 +41,9 @@ export interface Hit {
   created: number | null;
   status: string;
   snippet: string | null;
+  page?: number;
+  pages?: number;
+  through?: number;
 }
 export interface Page {
   rows: Hit[];

@@ -200,3 +200,82 @@ fn native_pdf_events() {
     until(|| hits(&e, "ext:pdf").is_empty());
     e.interrupt().unwrap();
 }
+
+#[test]
+fn upgrade_pause_cancel_restart_and_targeted_retry() {
+    use search_core::PdfAction;
+    let t = fixture();
+    let (e, r, id) = setup(t.path());
+    let sub = r.join("sub");
+    fs::create_dir(&sub).unwrap();
+    let second = e.add(&sub).unwrap();
+    let p = sub.join("guide.pdf");
+    fs::write(&p, RESEARCH).unwrap();
+    fs::write(r.join("old.pdf"), RECEIPT).unwrap();
+    fs::write(r.join("plain.txt"), "content").unwrap();
+    e.drain(|_| {}).unwrap();
+    let guide = hits(&e, "name:guide")[0].id;
+    let txt = hits(&e, "ext:txt")[0].id;
+    assert!(e.retry_pdf(txt).is_err());
+    drop(e);
+    let dir = t.path().join("data");
+    let db = rusqlite::Connection::open(dir.join("foundation.sqlite")).unwrap();
+    db.execute_batch(
+        "DELETE FROM docs WHERE rowid IN (SELECT id FROM files WHERE ext='pdf');
+      UPDATE files SET status='Metadata only' WHERE ext='pdf';",
+    )
+    .unwrap();
+    let e = Engine::open(&dir).unwrap();
+    e.backfill(|s| {
+        if s.pdf.processed == 0 {
+            e.pdf_control(PdfAction::Pause).unwrap()
+        }
+    })
+    .unwrap();
+    assert!(hits(&e, "content:invoice").is_empty());
+    e.pdf_control(PdfAction::Resume).unwrap();
+    e.backfill(|s| {
+        if s.pdf.processed == 0 {
+            e.pdf_control(PdfAction::Cancel).unwrap()
+        }
+    })
+    .unwrap();
+    assert!(hits(&e, "content:receipt").is_empty());
+    // Upgrade the unchanged file via an ordinary rescan of the overlapping root.
+    e.control(second, Rescan).unwrap();
+    e.drain(|_| {}).unwrap();
+    assert_eq!(hits(&e, "invoice")[0].id, guide);
+    drop(e);
+    let e = Engine::open(&dir).unwrap();
+    e.backfill(|_| {}).unwrap();
+    assert_eq!(e.snapshot().unwrap().pdf.processed, 1);
+    assert_eq!(hits(&e, "receipt").len(), 1);
+    e.control(id, Remove).unwrap();
+    assert_eq!(hits(&e, "invoice")[0].id, guide);
+    fs::write(&p, RECEIPT).unwrap();
+    e.retry_pdf(guide).unwrap();
+    assert!(hits(&e, "invoice").is_empty());
+    assert_eq!(hits(&e, "receipt")[0].pages, Some(1));
+    drop(e);
+    let e = Engine::open(&dir).unwrap();
+    e.backfill(|_| {}).unwrap();
+    assert_eq!(e.snapshot().unwrap().pdf.processed, 0);
+    e.control(second, Remove).unwrap();
+    assert!(e.retry_pdf(guide).is_err());
+    assert!(hits(&e, "receipt").is_empty());
+}
+
+#[test]
+fn invalidation_during_extraction_cannot_publish() {
+    let t = fixture();
+    let (e, r, id) = setup(t.path());
+    let p = r.join("edition.pdf");
+    fs::write(&p, RECEIPT).unwrap();
+    e.drain(|_| {}).unwrap();
+    let key = hits(&e, "receipt")[0].id;
+    e.configure("Dark", 262144, "edition.pdf").unwrap();
+    e.drain(|_| {}).unwrap();
+    assert!(e.retry_pdf(key).is_err());
+    assert!(hits(&e, "receipt").is_empty());
+    e.control(id, Remove).unwrap();
+}

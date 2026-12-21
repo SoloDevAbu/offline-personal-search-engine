@@ -1,3 +1,5 @@
+mod upgrade;
+pub use upgrade::{PdfAction, Upgrade};
 mod changes;
 mod live;
 use crate::extract::*;
@@ -34,6 +36,7 @@ pub struct Location {
 }
 #[derive(Debug, Serialize)]
 pub struct Snapshot {
+    pub pdf: Upgrade,
     pub sequence: u64,
     pub updates: [u64; 7],
     pub locations: Vec<Location>,
@@ -59,6 +62,7 @@ pub enum Action {
     PauseWatch,
 }
 pub struct Engine {
+    upgrade: Mutex<Upgrade>,
     db: Mutex<Database>,
     reader: Mutex<Database>,
     file: PathBuf,
@@ -90,6 +94,7 @@ impl Engine {
         db.connection().execute_batch("UPDATE locations SET state='Interrupted' WHERE state IN ('Queued','Indexing','Cancelling'); CREATE TEMP TABLE seen(id INTEGER PRIMARY KEY)")?;
         Ok(Self {
             reader: Mutex::new(Database::reader(&file)?),
+            upgrade: Default::default(),
             file,
             db: Mutex::new(db),
             latest: Arc::default(),
@@ -129,6 +134,7 @@ impl Engine {
             .sum();
         c.query_row("SELECT total,theme,cap,exclusions FROM settings", [], |r| {
             Ok(Snapshot {
+                pdf: *self.upgrade.lock().unwrap(),
                 updates: *self.updates.lock().unwrap(),
                 sequence: self.sequence.fetch_add(1, Ordering::Relaxed),
                 locations,
@@ -339,6 +345,7 @@ impl Engine {
         Ok(expected.0)
     }
     pub fn interrupt(&self) -> Result<()> {
+        self.pdf_control(PdfAction::Cancel)?;
         self.stop_live();
         self.db.lock().unwrap().connection().execute("UPDATE locations SET generation=generation+1,state='Interrupted' WHERE state IN ('Queued','Indexing','Cancelling')",[])?;
         self.signal();

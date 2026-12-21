@@ -137,4 +137,23 @@ async function advanced(field: HTMLInputElement) {
   for (const key of ["ArrowDown", "Enter"])
     field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
   await until(() => field.value === "research" && matches("Research"));
+  input(field, 'content:"database architecture" ext:pdf');
+  await until(
+    () =>
+      matches("Local indexing handbook") &&
+      document
+        .querySelector(".list mark")
+        ?.textContent?.includes("database architecture") &&
+      document.querySelector(".inspector")?.textContent?.includes("Page 2"),
+  );
+  await shot("pdf");
+  input(field, "name:scanned ext:pdf");
+  await until(
+    () =>
+      matches("Scanned worksheet") &&
+      document
+        .querySelector(".inspector")
+        ?.textContent?.includes("No extractable text"),
+  );
+  await shot("pdf-scan");
 }
