@@ -1,4 +1,4 @@
-// Real compressed PDF extraction, separate from the database-only workload.
+// Real compressed PDF and Office extraction, separate from the database-only workload.
 use search_core::{Action::*, Engine, pdf};
 use std::{
     env,
@@ -23,7 +23,27 @@ fn main() {
         })
         .unwrap()
     };
-    for (name, pages) in [("small", 1), ("medium", 16), ("large", 128)] {
+    let office = env::args_os().nth(2).is_some();
+    let groups: &[(&str, u32)] = if office {
+        &[
+            ("docxsmall", 0),
+            ("docxmedium", 0),
+            ("docxlarge", 0),
+            ("xlsxsmall", 0),
+            ("xlsxmedium", 0),
+            ("xlsxlarge", 0),
+            ("pptxsmall", 0),
+            ("pptxmedium", 0),
+            ("pptxlarge", 0),
+            ("mixed", 0),
+        ]
+    } else {
+        &[("small", 1), ("medium", 16), ("large", 128)]
+    };
+    let ext = if office { "pdf,docx,xlsx,pptx" } else { "pdf" };
+    let concurrent = format!("ext:{ext} (content:library OR name:guide) -draft");
+    for &(name, pages) in groups {
+        let base_bytes = e.snapshot().unwrap().bytes;
         let root = base.join(name);
         let count = root.read_dir().unwrap().count();
         let id = e.add(&root).unwrap();
@@ -33,7 +53,7 @@ fn main() {
             let scan = scope.spawn(|| e.drain(|_| {}).unwrap());
             loop {
                 let t = Instant::now();
-                let _ = query("ext:pdf (content:library OR name:guide) -draft");
+                let _ = query(&concurrent);
                 times.push(ms(t));
                 if scan.is_finished() {
                     break;
@@ -43,10 +63,14 @@ fn main() {
             scan.join().unwrap();
         });
         let latency = ms(start);
-        let found = query(&format!("path:{name} ext:pdf content:finalsection"));
+        let found = query(&format!("path:{name} ext:{ext} content:finalsection"));
         assert_eq!(found.rows.len(), count);
         for hit in found.rows {
-            assert_eq!(hit.page, Some(pages));
+            if office {
+                assert!(hit.location.is_some() || hit.page.is_some());
+            } else {
+                assert_eq!(hit.page, Some(pages));
+            }
             assert_eq!(hit.status, "Indexed");
         }
         let before = pdf::started();
@@ -61,11 +85,17 @@ fn main() {
         }
         println!("{name} samples {}", times.len());
         println!("{name} docs {count}");
-        println!("{name} pagesPerDoc {pages}");
+        println!(
+            "{name} storageGrowthBytes {}",
+            e.snapshot().unwrap().bytes.saturating_sub(base_bytes)
+        );
         println!("{name} msPerDoc {}", latency / count as f64);
-        println!("{name} msPerPage {}", latency / count as f64 / pages as f64);
+        if !office {
+            println!("{name} pagesPerDoc {pages}");
+            println!("{name} msPerPage {}", latency / count as f64 / pages as f64);
+        }
         println!("{name} docsPerSec {}", count as f64 * 1000. / latency);
-        if name == "large" {
+        if name == "large" || name == "mixed" {
             e.control(id, Rebuild).unwrap();
             thread::scope(|scope| {
                 let scan = scope.spawn(|| e.drain(|_| {}).unwrap());
