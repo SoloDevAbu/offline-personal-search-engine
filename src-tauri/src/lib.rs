@@ -164,7 +164,7 @@ async fn extensions(app: tauri::AppHandle) -> CommandResult<Vec<String>> {
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<Index>()
             .extensions()
-            .map_err(|_| "Extensions unavailable")
+            .map_err(|_| "Extensions unavailable".to_owned())
     })
     .await
     .map_err(|_| "Extensions unavailable")?

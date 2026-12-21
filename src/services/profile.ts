@@ -331,7 +331,17 @@ async function liveCycles() {
   input("survey");
   const empty = () => document.body.textContent?.includes("No matching files");
   await until(empty);
-  for (let i = 0; i < 10; i++) {
+  const id = await complete();
+  for (let i = 0; i < 15; i++) {
+    if (i === 10) {
+      input("(content:survey OR name:notebook) -name:draft location:" + id);
+      const type = document.querySelector<HTMLSelectElement>(
+        '[aria-label="All types"]',
+      )!;
+      type.value = "type:document";
+      type.dispatchEvent(new Event("change", { bubbles: true }));
+      await until(() => find(".chips") && empty());
+    }
     await signal("liveAdd");
     await until(
       () => find(".inspector h3")?.textContent === "Field notebook.txt",
@@ -346,6 +356,9 @@ async function liveCycles() {
     await signal("liveDelete");
     await until(empty);
   }
+  if (!find(".chips")?.textContent?.includes("document"))
+    throw Error("Filter lost during monitoring");
+  find(".chips button:last-child")!.click();
   input("");
   await until(() => find(".inspector"));
   await locations();
