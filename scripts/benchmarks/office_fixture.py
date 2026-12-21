@@ -33,7 +33,7 @@ def package(kind, rows=0, revision="Mercury"):
         parts[path]=body
     def line(i):
         end=" Finalsection" if i==rows-1 else ""
-        return f"Library guide {i} to offline storage and privacy.{end}"
+        return f"The library guide {i} to offline storage and privacy.{end}"
     if kind=="docx":
         def para(s):
             return f'<w:p><w:r><w:t>{s}</w:t></w:r></w:p>'
@@ -58,14 +58,14 @@ def package(kind, rows=0, revision="Mercury"):
 <sheet name="Concealed" sheetId="3" state="veryHidden" r:id="r3"/></sheets></workbook>'''
         parts["xl/_rels/workbook.xml.rels"]=rels(*[("worksheet",f"worksheets/sheet{i}.xml") for i in range(1,4)],("sharedStrings","sharedStrings.xml"),("styles","styles.xml"))
         add("xl/sharedStrings.xml","sharedStrings",f'<sst xmlns="{SHEET}"><si><r><t xml:space="preserve">Annual </t></r><r><t>revenue forecast</t></r></si><si><t>Undisclosed</t></si></sst>')
-        add("xl/styles.xml","styles",f'<styleSheet xmlns="{SHEET}"><numFmts count="1"><numFmt numFmtId="165" formatCode=";;;"/></numFmts><cellXfs count="3"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="165"/></cellXfs></styleSheet>')
+        add("xl/styles.xml","styles",f'<styleSheet xmlns="{SHEET}"><numFmts count="2"><numFmt numFmtId="166" formatCode="yyyy-mm-dd h:mm:ss"/><numFmt numFmtId="165" formatCode=";;;"/></numFmts><cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="165"/><xf numFmtId="166"/></cellXfs></styleSheet>')
         def cell(ref,s):
             return f'<c r="{ref}" t="inlineStr"><is><t>{s}</t></is></c>'
         for i,body in enumerate([
             f'<row r="1">{cell("A1","Invoice register")}</row>',
             f'''<row r="17"><c r="B17" t="s"><v>0</v></c><c r="C17" t="b"><v>1</v></c><c r="D17" s="1"><v>45292</v></c>
 <c r="E17"><f>12345+1</f><v>12346</v></c><c r="F17"><f>Uncached</f></c><c r="G17" t="s"><v>1</v></c>
-<c r="H17" s="2"><v>98765</v></c></row>
+<c r="H17" s="2"><v>98765</v></c><c r="I17" s="3"><v>46108.68055555555</v></c></row>
 <row r="18" hidden="1">{cell("A18","Invisible")}</row>'''+
             ''.join(f'<row r="{j+20}">{cell("A"+str(j+20),line(j))}</row>' for j in range(rows))+
             f'<row r="1048576">{cell("XFD1048576","Sparseedge")}</row>',

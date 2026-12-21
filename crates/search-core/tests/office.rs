@@ -65,6 +65,7 @@ fn searchable_passages_and_scopes() {
         ("ext:xlsx \"annual revenue\"", "Sheet Q4 · B17"),
         ("content:TRUE", "Sheet Q4 · C17"),
         ("\"2024-01-01\"", "Sheet Q4 · D17"),
+        ("\"2026-03-27 16:20:00\"", "Sheet Q4 · I17"),
         ("12346", "Sheet Q4 · E17"),
         ("sparseedge", "Sheet Q4 · XFD1048576"),
         ("content:summary", "Sheet Summary"),
@@ -228,5 +229,16 @@ fn real_native_saves() {
     });
     fs::remove_file(moved).unwrap();
     until(|| hits(&e, "ext:docx").is_empty());
+    for (file, data, term) in [
+        ("active.xlsx", BOOK, "content:revenue ext:xlsx"),
+        ("active.pptx", DECK, "content:replication ext:pptx"),
+    ] {
+        let p = r.join(file);
+        fs::write(&p, data).unwrap();
+        until(|| hits(&e, term).len() == 1);
+        fs::write(&p, b"damaged").unwrap();
+        until(|| hits(&e, term).is_empty());
+        fs::remove_file(p).unwrap();
+    }
     e.interrupt().unwrap();
 }

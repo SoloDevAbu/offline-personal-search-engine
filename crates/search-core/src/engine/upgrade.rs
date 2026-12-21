@@ -18,7 +18,7 @@ pub struct Upgrade {
     pub processed: usize,
     pub skipped: usize,
     #[serde(skip)]
-    cursor: (i64, i64),
+    cursor: Option<(i64, i64)>,
     #[serde(skip)]
     format: usize,
     #[serde(skip)]
@@ -81,7 +81,7 @@ impl Engine {
                 if progress.epoch != epoch {
                     return Ok(());
                 }
-                (progress.format, progress.cursor)
+                (progress.format, progress.cursor.unwrap_or((i64::MIN, 0)))
             };
             let Some(ext) = ["pdf", "docx", "xlsx", "pptx"].get(format) else {
                 return Ok(());
@@ -110,7 +110,7 @@ impl Engine {
                     return Ok(());
                 }
                 progress.format += 1;
-                progress.cursor = (i64::MIN, 0);
+                progress.cursor = None;
                 continue;
             }
             for (key, pending) in batch {
@@ -132,7 +132,7 @@ impl Engine {
                     if progress.epoch != epoch {
                         return Ok(());
                     }
-                    progress.cursor = key;
+                    progress.cursor = Some(key);
                     if pending {
                         progress.processed += 1;
                         progress.skipped += usize::from(!updated);

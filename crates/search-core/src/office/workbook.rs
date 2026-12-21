@@ -55,7 +55,10 @@ fn styles(pkg: &mut Package, path: &str) -> Result<Vec<Format>> {
                     "yyyy-mm-dd" | "mm/dd/yyyy" | "dd/mm/yyyy" | "m/d/yy" | "yyyy/mm/dd" => {
                         Format::Date
                     }
-                    "yyyy-mm-dd hh:mm:ss" | "yyyy-mm-dd hh:mm" => Format::DateTime,
+                    "yyyy-mm-dd hh:mm:ss"
+                    | "yyyy-mm-dd h:mm:ss"
+                    | "yyyy-mm-dd h:mm"
+                    | "yyyy-mm-dd hh:mm" => Format::DateTime,
                     _ => Format::Raw,
                 };
                 custom.insert(a.get("numFmtId").to_owned(), fmt);
@@ -96,7 +99,9 @@ fn number(raw: &str, fmt: Format, mac: bool) -> Option<String> {
             if fmt == Format::Date {
                 return Some(date.to_string());
             }
-            let s = (v.fract() * 86400.).round() as u32;
+            let seconds = (v.fract() * 86400.).round() as u32;
+            let date = date.checked_add_days(Days::new((seconds / 86400).into()))?;
+            let s = seconds % 86400;
             Some(format!(
                 "{date} {:02}:{:02}:{:02}",
                 s / 3600,
@@ -146,6 +151,8 @@ impl Book {
         let (mut row, mut col, mut cell_row) = (0u32, 0u32, 0u32);
         let (mut hide_row, mut capture, mut phonetic) = (false, false, false);
         let mut cell = false;
+        let mut data = false;
+        let mut spans = 0;
         let mut buf = String::new();
         let mut kind = String::new();
         let mut fmt = Format::Raw;
@@ -154,10 +161,17 @@ impl Book {
                 Xml::Start("col", a)
                     if yes(a.get("hidden")) || a.get("width").parse::<f32>() == Ok(0.) =>
                 {
+                    spans += 1;
+                    if spans > 16384 {
+                        return Err(Stop::Limit);
+                    }
                     let min = a.get("min").parse::<usize>().map_err(|_| Stop::Invalid)?;
                     let max = a.get("max").parse::<usize>().map_err(|_| Stop::Invalid)?;
                     hidden.get_mut(min..=max).ok_or(Stop::Limit)?.fill(true);
                 }
+                Xml::Start("sheetData", _) => data = true,
+                Xml::End("sheetData") => data = false,
+                _ if !data => (),
                 Xml::Start("row", a) => {
                     row = if a.get("r").is_empty() {
                         row + 1
