@@ -143,7 +143,15 @@ if (process.env.GITHUB_ACTIONS === "true") {
       .map((s) => s.slice(0, 240));
     notice(
       "Validation diagnostics",
-      [...new Set(diagnostics)].slice(-32).join("\n"),
+      [
+        ...new Set(
+          diagnostics
+            .filter((line) => !/^(session|soak|restart) /.test(line))
+            .concat(diagnostics.slice(-6)),
+        ),
+      ]
+        .slice(0, 32)
+        .join("\n"),
     );
   }
 }
