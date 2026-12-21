@@ -250,3 +250,60 @@ fn typo_hints_use_only_matching_filenames() {
         .is_empty()
     );
 }
+
+#[test]
+fn disjoint_stream_matches_reference_including_cross_field_duplicates() {
+    let mut d = db();
+    let mut expected = vec![];
+    for i in 0..224 {
+        let name = match i % 4 {
+            0 => "report",
+            1 => "proposal",
+            2 => "minutes",
+            _ => "archive",
+        };
+        let body = if i % 5 == 0 { "budget" } else { "other" };
+        let id = add(&mut d, &format!("{name}{i}.md"), body, i, 0, None);
+        if i >= 10 && (i % 4 < 2 || i % 5 == 0) {
+            expected.push(id)
+        }
+    }
+    let mut seen = vec![];
+    for offset in (0..expected.len()).step_by(60) {
+        let p = d
+            .search(&Query {
+                text: "(name:report OR name:proposal OR content:budget) size:>=10".into(),
+                offset: offset as u32,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(p.more, expected.len() > offset + 60);
+        seen.extend(p.rows.iter().map(|r| r.id));
+    }
+    seen.sort();
+    assert_eq!(seen, expected);
+    assert_eq!(
+        ids(&d, "name:proposal OR name:report"),
+        ids(&d, "name:report OR name:proposal")
+    );
+    assert_eq!(ids(&d, "NOT NOT report"), ids(&d, "report"));
+}
+#[test]
+fn content_rank_and_explicit_sort_obey_different_priorities() {
+    let mut d = db();
+    add(&mut d, "first.md", "orchard orchard orchard", 1, 1, None);
+    add(&mut d, "second.md", "orchard trees bloom", 2, 2, None);
+    assert_eq!(ids(&d, "content:orchard"), vec![1, 2]);
+    let page = d
+        .search(&Query {
+            text: "content:orchard".into(),
+            sort: "recent".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(page.rows[0].id, 2);
+    assert_eq!(
+        page.rows[1].snippet.as_deref(),
+        Some("orchard orchard orchard")
+    );
+}

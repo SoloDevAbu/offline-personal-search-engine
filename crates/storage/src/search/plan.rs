@@ -94,7 +94,12 @@ impl Plan {
                 }
                 if t.parent() {
                     let needle = self.bind(t.text.clone());
-                    parts.push(format!("instr(replace(files.parent,'\\','/'),{needle})>0"));
+                    let parent = if t.field == Scope::Path {
+                        "replace(files.parent,'\\','/')"
+                    } else {
+                        "files.parent"
+                    };
+                    parts.push(format!("instr({parent},{needle})>0"));
                 }
                 if t.contents() {
                     parts.push(self.body(t))
@@ -352,7 +357,7 @@ impl Expr {
             for e in v {
                 e.conjuncts(out)
             }
-        } else {
+        } else if !out.contains(&self) {
             out.push(self)
         }
     }
@@ -383,11 +388,14 @@ pub(super) fn ordering(q: &Query) -> Result<&'static str, String> {
 // allows streaming each rank across OR arms without deduplication or a sort.
 // With overlap, keep additive scoring and deduplicate through the general plan.
 fn disjoint(db: &Connection, terms: &[&Term]) -> rusqlite::Result<bool> {
-    if terms.len() < 2
-        || !terms.iter().all(|t| {
-            t.filename() && !t.short() && t.field == terms[0].field && t.quoted == terms[0].quoted
-        })
-    {
+    if terms.len() < 2 || terms.iter().any(|t| t.short() && t.field != Scope::Content) {
+        return Ok(false);
+    }
+    let terms = terms.iter().filter(|t| t.filename()).collect::<Vec<_>>();
+    if terms.len() <= 1 {
+        return Ok(true);
+    }
+    if terms.iter().any(|t| t.quoted != terms[0].quoted) {
         return Ok(false);
     }
     let mut check = db.prepare_cached("SELECT 1 FROM names WHERE names MATCH ? LIMIT 1")?;

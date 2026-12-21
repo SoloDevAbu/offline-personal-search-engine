@@ -58,6 +58,13 @@ fn size(s: &str) -> Result<i64, String> {
 }
 fn date(s: &str) -> Result<NaiveDate, String> {
     if s.len() == 10
+        && s.bytes().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
         && let Ok(day) = NaiveDate::parse_from_str(s, "%Y-%m-%d")
     {
         return Ok(day);
@@ -297,7 +304,10 @@ impl Parser {
         let mut branches = vec![self.conjunction(depth)?];
         while self.0.peek() == Some(&Token::Or) {
             self.0.next();
-            branches.push(self.conjunction(depth)?)
+            let next = self.conjunction(depth)?;
+            if !branches.contains(&next) {
+                branches.push(next)
+            }
         }
         if branches.len() == 1 {
             Ok(branches.pop().unwrap())
@@ -327,7 +337,10 @@ impl Parser {
             return Err("Limit grouping and NOT nesting to eight levels".into());
         }
         match self.0.next() {
-            Some(Token::Not) => Ok(Expr::Not(Box::new(self.unary(depth + 1)?))),
+            Some(Token::Not) => Ok(match self.unary(depth + 1)? {
+                Expr::Not(inner) => *inner,
+                value => Expr::Not(Box::new(value)),
+            }),
             Some(Token::Open) => {
                 let group = self.expression(depth + 1)?;
                 if self.0.next() != Some(Token::Close) {

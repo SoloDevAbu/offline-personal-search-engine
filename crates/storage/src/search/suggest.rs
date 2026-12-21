@@ -16,7 +16,7 @@ pub(super) fn corrections(db: &Connection, expr: &Expr) -> rusqlite::Result<Vec<
     for e in nodes {
         match e {
             Expr::Text(t) if target.is_none() && !t.quoted && t.filename() => target = Some(t),
-            Expr::Meta(_) | Expr::Not(_) => conditions.push(plan.predicate(e)),
+            Expr::Meta(_) => conditions.push(plan.predicate(e)),
             _ => return Ok(vec![]),
         }
     }

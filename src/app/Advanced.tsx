@@ -250,7 +250,7 @@ export function Help() {
       <strong>Search syntax</strong>
       <p>
         Use quotes for phrases. Spaces mean AND. Group with parentheses, then
-        NOT or −, AND, OR in that order.
+        NOT or a leading hyphen, AND, OR in that order.
       </p>
       <code>(invoice OR receipt) -draft ext:pdf,txt</code>
       <p>
