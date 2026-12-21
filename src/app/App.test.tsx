@@ -9,7 +9,7 @@ const info = {
   version: "1",
   platform: "linux",
   arch: "arm",
-  sqlite: 2,
+  sqlite: 3,
   fts5: true,
 };
 const state: Snapshot = {

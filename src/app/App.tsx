@@ -68,7 +68,7 @@ export default function App() {
     try {
       const { data, ipc } = await check();
       setInfo(data);
-      if (data.fts5 && data.sqlite === 2) capture(ipc);
+      if (data.fts5 && data.sqlite === 3) capture(ipc);
     } catch (e) {
       fail(
         ["Directory", "SQLite", "Fts5", "Shutdown"].includes(String(e))
@@ -345,7 +345,7 @@ export default function App() {
               <div className="health" key={label}>
                 {label}
                 <b>
-                  {[true, !!info, info?.sqlite === 2, info?.fts5][i]
+                  {[true, !!info, info?.sqlite === 3, info?.fts5][i]
                     ? "✓ Ready"
                     : checking
                       ? "Checking…"

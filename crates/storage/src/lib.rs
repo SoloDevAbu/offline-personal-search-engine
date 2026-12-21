@@ -2,7 +2,7 @@ use rusqlite::{Connection, Error, Result};
 use std::{path::Path, time::Duration};
 
 pub mod search;
-pub const VERSION: i64 = 2;
+pub const VERSION: i64 = 3;
 #[cfg(feature = "probe")]
 static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 #[cfg(feature = "probe")]
@@ -39,7 +39,11 @@ impl Database {
         }
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         match tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
-            0 | 1 => tx.execute_batch(include_str!("schema.sql"))?,
+            0 | 1 => {
+                tx.execute_batch(include_str!("schema.sql"))?;
+                tx.execute_batch(include_str!("live.sql"))?;
+            }
+            2 => tx.execute_batch(include_str!("live.sql"))?,
             VERSION => (),
             _ => return Err(Error::InvalidQuery),
         }
@@ -144,4 +148,29 @@ pub fn save(tx: &rusqlite::Transaction<'_>, entry: &Entry) -> Result<i64> {
             .execute((id, text))?;
     }
     Ok(id)
+}
+
+// Native byte range for a directory's descendants, excluding sibling prefixes.
+// Both supported encodings end a separator in a byte strictly below 255.
+pub fn descendants(dir: &Path) -> (Vec<u8>, Vec<u8>) {
+    let mut lower = key(dir);
+    lower.extend(key(Path::new(std::path::MAIN_SEPARATOR_STR)));
+    let mut upper = lower.clone();
+    *upper.last_mut().unwrap() += 1;
+    (lower, upper)
+}
+
+pub fn relocate(tx: &rusqlite::Transaction<'_>, id: i64, entry: &Entry) -> Result<()> {
+    let p = &entry.path;
+    let norm = |s: &std::ffi::OsStr| s.to_string_lossy().to_lowercase();
+    tx.prepare_cached("UPDATE files SET path=?,name=?,parent=?,ext=?,category=? WHERE id=?")?
+        .execute(rusqlite::params![
+            key(p),
+            norm(p.file_name().unwrap_or_default()),
+            norm(p.parent().unwrap_or(Path::new("")).as_os_str()),
+            norm(p.extension().unwrap_or_default()),
+            entry.category,
+            id
+        ])?;
+    Ok(())
 }

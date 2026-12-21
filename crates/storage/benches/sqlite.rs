@@ -9,7 +9,7 @@ fn main() {
         assert_eq!(db.probe("local").unwrap(), "local diagnostics");
         let start = Instant::now();
         for _ in 0..100 {
-            assert_eq!(db.version().unwrap(), 2)
+            assert_eq!(db.version().unwrap(), storage::VERSION)
         }
         println!(
             "sqlite {} {}",
