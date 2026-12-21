@@ -266,7 +266,7 @@ fn upgrade_pause_cancel_restart_and_targeted_retry() {
 }
 
 #[test]
-fn invalidation_during_extraction_cannot_publish() {
+fn exclusion_change_invalidates_retry() {
     let t = fixture();
     let (e, r, id) = setup(t.path());
     let p = r.join("edition.pdf");

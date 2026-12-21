@@ -519,9 +519,30 @@ impl Engine {
                         complete = false;
                         continue;
                     }
-                    let entry = extract(p, &m, j.cap, || {
-                        self.revision.load(Ordering::Acquire) != revision && !active()
-                    });
+                    let stop = || self.revision.load(Ordering::Acquire) != revision && !active();
+                    let mut entry = extract(p, &m, j.cap, stop);
+                    // The open handle may have outlived the path. Retry a
+                    // replacement once, never publishing the previous bytes.
+                    if is_pdf(p) && entry.status == "Unreadable" && !stable(p, &m) {
+                        if stop() {
+                            return Ok(());
+                        }
+                        let new = match p.symlink_metadata() {
+                            Ok(m) => m,
+                            Err(err) => {
+                                if err.kind() != std::io::ErrorKind::NotFound {
+                                    complete = false;
+                                    errors += 1;
+                                }
+                                continue;
+                            }
+                        };
+                        if !new.is_file() || !stable(p, &new) || !available() {
+                            complete = false;
+                            continue;
+                        }
+                        entry = extract(p, &new, j.cap, stop);
+                    }
                     if entry.status == "Unreadable" {
                         errors += 1;
                     }
@@ -574,9 +595,27 @@ impl Engine {
         tx.commit()
     }
     fn flush(&self, j: &Job, batch: &[Item], errors: i64) -> Result<bool> {
+        // Several other documents can be parsed before a batch fills. Do
+        // the final filesystem checks before acquiring the SQLite writer.
+        let mut invalid = Vec::new();
+        for (i, item) in batch.iter().enumerate() {
+            if let Item::New(entry) = item
+                && is_pdf(&entry.path)
+                && !entry.path.symlink_metadata().is_ok_and(|m| {
+                    m.is_file()
+                        && !unsafe_entry(&m)
+                        && stamp(&m) == entry.stamp
+                        && identity(&m) == entry.identity
+                        && m.len() == entry.size as u64
+                        && entry.path.canonicalize().as_deref().ok() == Some(&entry.path)
+                })
+            {
+                invalid.push(i);
+            }
+        }
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction()?;
-        let changed = batch.iter().filter(|i| matches!(i, Item::New(_))).count();
+        let changed = batch.iter().filter(|i| matches!(i, Item::New(_))).count() - invalid.len();
         if tx.execute(
             "UPDATE locations SET processed=processed+?,changed=changed+?,errors=?
              WHERE id=? AND generation=? AND enabled AND state='Indexing'",
@@ -588,7 +627,10 @@ impl Engine {
         {
             let mut link = tx.prepare_cached("INSERT OR IGNORE INTO links VALUES(?,?)")?;
             let mut seen = tx.prepare_cached("INSERT OR IGNORE INTO seen VALUES(?)")?;
-            for item in batch {
+            for (i, item) in batch.iter().enumerate() {
+                if invalid.contains(&i) {
+                    continue;
+                }
                 let id = match item {
                     Item::New(e) => storage::save(&tx, e)?,
                     Item::Known(id) => *id,

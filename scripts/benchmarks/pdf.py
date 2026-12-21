@@ -28,6 +28,7 @@ with tempfile.TemporaryDirectory(dir=out.parent.resolve()) as tmp:
             (folder/f"guide-{i}.pdf").write_bytes(data)
     child = subprocess.Popen([binary,tmp],stdout=subprocess.PIPE,text=True)
     proc = psutil.Process(child.pid)
+    recovered = None
     peak = peak_cpu = peak_worker = 0
     start = last = time.monotonic()
     last_cpu = {}
@@ -60,6 +61,8 @@ with tempfile.TemporaryDirectory(dir=out.parent.resolve()) as tmp:
         if child.poll() is None:
             child.kill()
             child.wait()
+    if recovered is None:
+        raise RuntimeError("Missing post-extraction sample")
     results["total"].update(peakMB=peak/1e6,peakWorkerMB=peak_worker/1e6,postCloseMB=recovered/1e6,peakCpuPct=peak_cpu)
 out.write_text(json.dumps(results, indent=2))
 print(json.dumps(results))

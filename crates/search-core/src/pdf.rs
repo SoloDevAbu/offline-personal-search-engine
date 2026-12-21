@@ -30,7 +30,20 @@ static HEAP: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::System, us
 pub fn init() {
     if std::env::args_os().nth(1).as_deref() == Some(FLAG.as_ref()) {
         std::panic::set_hook(Box::new(|_| {}));
-        let _ = HEAP.set_limit(192 * MIB);
+        if HEAP.set_limit(192 * MIB).is_err() {
+            std::process::exit(2);
+        }
+        #[cfg(unix)]
+        {
+            // SAFETY: the limit is initialized and applies to this child only.
+            let limit = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            unsafe {
+                libc::setrlimit(libc::RLIMIT_CORE, &limit);
+            }
+        }
         // Also bound an orphan if the parent exits during parsing.
         thread::spawn(|| {
             thread::sleep(Duration::from_secs(6));
