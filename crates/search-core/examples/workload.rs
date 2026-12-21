@@ -151,10 +151,19 @@ fn physical() {
     let worker = e.clone();
     let handle = std::thread::spawn(move || worker.drain(|_| {}).unwrap());
     let mut during = vec![];
+    let mut advanced_during = vec![];
     while !handle.is_finished() {
         during.push(
             e.search(&Query {
                 text: "notes".into(),
+                ..Default::default()
+            })
+            .unwrap()
+            .ms,
+        );
+        advanced_during.push(
+            e.search(&Query {
+                text: "(name:journal OR name:summary) type:document -draft".into(),
                 ..Default::default()
             })
             .unwrap()
@@ -173,6 +182,39 @@ fn physical() {
             .collect::<Vec<_>>()
             .join(" ")
     );
+    if !advanced_during.is_empty() {
+        series("advancedDuring", &advanced_during)
+    }
+    let mut rapid = vec![];
+    for i in 0..12 {
+        let serial = 1_000_000 + i * 2;
+        let engine = e.clone();
+        let obsolete = std::thread::spawn(move || {
+            engine.search_request(
+                serial,
+                &Query {
+                    text: "(notes OR sample) NOT obsolete".into(),
+                    ..Default::default()
+                },
+            )
+        });
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        let started = Instant::now();
+        e.cancel_request(serial);
+        let latest = e
+            .search_request(
+                serial + 1,
+                &Query {
+                    text: "name:journal ext:md".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(latest.rows.len(), 60);
+        rapid.push(started.elapsed().as_secs_f64() * 1000.);
+        let _ = obsolete.join().unwrap();
+    }
+    series("cancelToLatest", &rapid);
     for modified in [0, 10] {
         for i in 0..modified {
             fs::write(root.join(format!("journal{i}.md")), "new data").unwrap()

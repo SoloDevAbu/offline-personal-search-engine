@@ -42,12 +42,18 @@ def run(first):
         for line in process.stdout:
             if line.startswith("SOFTWARE_PAINT"):
                 software.set()
+            elif line.startswith("SHOT advancedTiming "):
+                values = sorted(map(float, line.split()[2:]))
+                if len(values) != 10:
+                    raise RuntimeError("Incomplete advanced desktop sample")
+                Path("reports/advanced-visible.json").write_text(json.dumps(dict(
+                    samples=values, p50=values[4], p95=values[9], p99=values[9])))
             elif line.startswith("SHOT metrics "):
                 elapsed, frame = map(float,line.split()[2:])
                 Path("reports/interaction.json").write_text(json.dumps({"inputToPaintMs":elapsed,"frameMs":frame}))
             elif line.startswith("SHOT ") and sys.platform=="linux":
                 name = line.split()[1]
-                if name in {"onboarding","locations","indexing","results","inspector","light","dark"}:
+                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction"}:
                     capture(name)
             elif line.startswith("READY "):
                 events.put((time.monotonic(), *map(float, line.split()[1:])))

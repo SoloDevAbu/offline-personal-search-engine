@@ -78,6 +78,63 @@ export async function exercise(ipc: number) {
     );
     await shot(theme.toLowerCase());
   }
+  await advanced(field);
   await invoke("frame", { label: "metrics " + elapsed + " " + frameMs });
   await invoke("measured", { ipc, render: performance.now(), done: true });
+}
+
+async function advanced(field: HTMLInputElement) {
+  const input = (el: HTMLInputElement, value: string) => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const matches = (name: string) =>
+    document.querySelector(".inspector h3")?.textContent?.includes(name);
+  const timings = [];
+  const expression = '(name:research OR content:"distributed systems") -draft';
+  for (let i = 0; i < 10; i++) {
+    const start = performance.now();
+    input(field, i % 2 === 0 ? "name:journal ext:txt size:>1KB" : expression);
+    await until(() => matches(i % 2 === 0 ? "Journal" : "Research"));
+    await paint();
+    timings.push(performance.now() - start);
+  }
+  await invoke("frame", { label: "advancedTiming " + timings.join(" ") });
+  document.querySelector<HTMLButtonElement>(".filters button")!.click();
+  await until(() => document.querySelector(".advanced"));
+  const form = document.querySelector<HTMLFormElement>(".advanced")!;
+  input(
+    form.querySelector<HTMLInputElement>('[placeholder="pdf, txt, md"]')!,
+    "md, txt",
+  );
+  input(form.querySelector<HTMLInputElement>('[placeholder="50MB"]')!, "1MB");
+  form.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+  const location = form.querySelectorAll("select")[1];
+  location.selectedIndex = 1;
+  location.dispatchEvent(new Event("change", { bubbles: true }));
+  await shot("advanced");
+  form.querySelector<HTMLButtonElement>(".primary")!.click();
+  await until(
+    () =>
+      document.querySelector(".chips") &&
+      matches("Research") &&
+      !document.querySelector(".count")?.textContent?.includes("Searching"),
+  );
+  await shot("filtered");
+  document
+    .querySelector<HTMLButtonElement>(".chips button:last-child")!
+    .click();
+  await paint();
+  field.focus();
+  input(field, "reserch");
+  await until(() =>
+    document.querySelector(".completions")?.textContent?.includes("research"),
+  );
+  await shot("correction");
+  for (const key of ["ArrowDown", "Enter"])
+    field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  await until(() => field.value === "research" && matches("Research"));
 }

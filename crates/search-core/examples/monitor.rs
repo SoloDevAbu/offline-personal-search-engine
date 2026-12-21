@@ -94,6 +94,7 @@ fn main() {
     wait(|| search("revision79") && !search("singleaddition"));
     println!("rapidMs {}", ms(last));
     let mut queries = vec![];
+    let mut advanced = vec![];
     let mut total = dirs + 1;
     for n in [100, 1000, 10000] {
         if !full && n > 100 {
@@ -119,6 +120,9 @@ fn main() {
             let begin = Instant::now();
             loop {
                 queries.push(measured());
+                let t = Instant::now();
+                assert!(search("(name:notes OR name:entry) ext:txt -name:discard"));
+                advanced.push(ms(t));
                 let s = e.snapshot().unwrap();
                 assert!(
                     !matches!(s.locations[0].live, "Error" | "Unavailable"),
@@ -152,6 +156,13 @@ fn main() {
         complete(total);
         assert!(!search("spring"));
         println!("delete{n}Ms {}", ms(start));
+    }
+    advanced.sort_by(f64::total_cmp);
+    for p in [50, 95, 99] {
+        println!(
+            "advancedP{p}Ms {}",
+            advanced[(advanced.len() * p - 1) / 100]
+        );
     }
     queries.sort_by(f64::total_cmp);
     println!("querySamples {}", queries.len());

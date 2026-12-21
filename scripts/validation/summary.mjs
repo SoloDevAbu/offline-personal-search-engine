@@ -59,6 +59,7 @@ if (full) {
 }
 for (const [i, launch] of (read("launches") ?? []).entries())
   row("Launch " + (i + 1), launch);
+row("Advanced visible", read("advanced-visible"));
 row("Interaction", read("interaction"));
 row("Feature process", read("interaction")?.functionalRun);
 for (const [key, value] of Object.entries(read("os") ?? {}))
@@ -89,7 +90,10 @@ for (const tier of search?.tiers ?? []) {
   row("Broad", tier.extendedMs?.broad);
   if (tier.targetMisses?.length)
     lines.push("- Search target missed " + tier.targetMisses.join(", "));
-  for (const family of ["searchMs", "extendedMs", "repeatMs"]) {
+  if (tier.advancedMisses?.length)
+    lines.push("- Advanced target missed " + tier.advancedMisses.join(", "));
+  row("Advanced resources " + tier.count, tier.advancedMs);
+  for (const family of ["searchMs", "extendedMs", "repeatMs", "advancedMs"]) {
     const entries = Object.entries(tier[family] ?? {}).filter(
       ([, v]) => v?.p95,
     );
@@ -103,6 +107,8 @@ for (const tier of search?.tiers ?? []) {
 row("Monitoring", read("monitor"));
 row("Physical", search?.physical);
 row("Concurrent search", search?.physical?.during);
+row("Advanced during scan", search?.physical?.advancedDuring);
+row("Cancel to latest", search?.physical?.cancelToLatest);
 row("Sustained", search?.sustained);
 row("Text indexing", search?.sustained?.textDuration);
 const body = lines.join("\n") + "\n";
