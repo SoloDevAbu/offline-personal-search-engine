@@ -147,6 +147,19 @@ impl Database {
     pub fn extensions(&self) -> rusqlite::Result<Vec<String>> {
         suggest::extensions(&self.0)
     }
+    // Benchmark the actual generated SQLite plan with the same bound inputs.
+    pub fn explain(&self, q: &Query) -> Result<Vec<String>, String> {
+        let expr = parser::parse(&q.text, q.scope)?;
+        let order = plan::ordering(q)?;
+        let p = plan::compile(&self.0, q, &expr, order).map_err(|_| "Plan unavailable")?;
+        self.0
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", p.sql))
+            .map_err(|_| "Plan unavailable")?
+            .query_map(params_from_iter(p.args), |row| row.get(3))
+            .map_err(|_| "Plan unavailable")?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(|_| "Plan unavailable".into())
+    }
     pub fn search(&self, q: &Query) -> Result<Page, String> {
         let now = Instant::now();
         let expr = parser::parse(&q.text, q.scope)?;
@@ -156,9 +169,21 @@ impl Database {
         let terms = positive.iter().map(|t| t.text.clone()).collect::<Vec<_>>();
         let get = || -> rusqlite::Result<(Vec<Hit>, Vec<String>)> {
             let tx = self.0.unchecked_transaction()?;
-            let (sql, args) = if let Some(plain) = expr.plain()
-                && let Some(ids) = ordered_page(&tx, q, &plain)?
+            let ordered = if let Some(plain) = expr.plain() {
+                ordered_page(&tx, q, &plain)?
+            } else if let parser::Expr::Text(t) = &expr
+                && t.field == Scope::Content
+                && t.contents()
+                && q.offset >= 600
+                && matches!(q.sort.as_str(), "" | "relevance")
             {
+                // Reaching this offset proves the small BM25 set cannot contain a page.
+                Some(tx.prepare_cached("SELECT rowid FROM docs WHERE docs MATCH ? ORDER BY rowid DESC LIMIT ? OFFSET ?")?
+                .query_map((quote(&t.text),PAGE+1,q.offset),|r|r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?)
+            } else {
+                plan::ordered_prefix(&tx, q, &expr, order)?
+            };
+            let (sql, args) = if let Some(ids) = ordered {
                 if ids.is_empty() {
                     return Ok((vec![], vec![]));
                 }

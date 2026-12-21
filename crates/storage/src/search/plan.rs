@@ -192,82 +192,112 @@ impl Plan {
     }
     // Mutually exclusive ordered buckets stop after one page. The prefix
     // ranges use the filename B-tree. Later stages stream FTS postings.
-    fn ranked(&mut self, t: &Term, extra: &str, bm25: bool) -> String {
-        let mut buckets = Vec::new();
-        let mut push = |sql: String| buckets.push(format!("SELECT id FROM ({sql} LIMIT -1)"));
-        let v = if t.filename() {
-            self.bind(t.text.clone())
-        } else {
-            String::new()
+    fn ranked(&mut self, terms: &[&Term], extra: &str, bm25: bool) -> String {
+        let mut buckets: [Vec<String>; 7] = Default::default();
+        let mut push = |rank: usize, sql: String| {
+            buckets[rank].push(format!("SELECT id FROM ({sql} LIMIT -1)"))
         };
-        if t.filename() {
-            let hi = self.bind(upper(&t.text));
-            let stem_lo = self.bind(format!("{}.", t.text));
-            let stem_hi = self.bind(format!("{}/", t.text));
-            let stem = format!("(ext!='' AND name={v}||'.'||ext)");
-            push(format!(
-                "SELECT id FROM files INDEXED BY filename WHERE name={v}{extra} ORDER BY id DESC"
-            ));
-            push(format!(
-                "SELECT id FROM files INDEXED BY filename WHERE name>={stem_lo} AND name<{stem_hi} AND {stem}{extra} ORDER BY name,id"
-            ));
-            push(format!(
-                "SELECT id FROM files INDEXED BY filename WHERE name>{v} AND name<{hi} AND NOT {stem}{extra} ORDER BY name,id"
-            ));
-            if !t.short() {
-                let token = [" ", "-", "_", "."]
-                    .map(|sep| format!("name : {}", quote(&format!("{sep}{}", t.text))))
-                    .join(" OR ");
-                for pattern in [
-                    token.clone(),
-                    format!("name : {} NOT ({token})", quote(&t.text)),
-                ] {
-                    let pat = self.bind(pattern);
-                    push(format!(
-                        "SELECT files.id FROM names CROSS JOIN files ON files.id=names.rowid WHERE names MATCH {pat} AND instr(files.name,{v})>1{extra} ORDER BY names.rowid DESC"
-                    ));
+        let mut suppress = String::new();
+        let mut bodies = vec![];
+        let mut parents = vec![];
+        for t in terms {
+            if t.filename() {
+                let v = self.bind(t.text.clone());
+                let hi = self.bind(upper(&t.text));
+                let stem_lo = self.bind(format!("{}.", t.text));
+                let stem_hi = self.bind(format!("{}/", t.text));
+                let stem = format!("(ext!='' AND name={v}||'.'||ext)");
+                push(
+                    0,
+                    format!(
+                        "SELECT id FROM files INDEXED BY filename WHERE name={v}{extra} ORDER BY id DESC"
+                    ),
+                );
+                push(
+                    1,
+                    format!(
+                        "SELECT id FROM files INDEXED BY filename WHERE name>={stem_lo} AND name<{stem_hi} AND {stem}{extra} ORDER BY name,id"
+                    ),
+                );
+                push(
+                    2,
+                    format!(
+                        "SELECT id FROM files INDEXED BY filename WHERE name>{v} AND name<{hi} AND NOT {stem}{extra} ORDER BY name,id"
+                    ),
+                );
+                if !t.short() {
+                    let token = [" ", "-", "_", "."]
+                        .map(|sep| format!("name : {}", quote(&format!("{sep}{}", t.text))))
+                        .join(" OR ");
+                    for (rank, pattern) in [
+                        (3, token.clone()),
+                        (4, format!("name : {} NOT ({token})", quote(&t.text))),
+                    ] {
+                        let pat = self.bind(pattern);
+                        push(
+                            rank,
+                            format!(
+                                "SELECT files.id FROM names CROSS JOIN files ON files.id=names.rowid WHERE names MATCH {pat} AND instr(files.name,{v})>1{extra} ORDER BY names.rowid DESC"
+                            ),
+                        );
+                    }
+                    suppress += &format!(" AND instr(files.name,{v})=0");
+                } else {
+                    suppress += &format!(" AND instr(files.name,{v})!=1");
+                }
+            }
+            if t.contents() {
+                bodies.push(quote(&t.text))
+            }
+            if t.parent() {
+                if t.short() {
+                    let q = self.bind(t.text.clone());
+                    push(
+                        6,
+                        format!(
+                            "SELECT id FROM files WHERE instr(replace(files.parent,'\\','/'),{q})>0{extra} ORDER BY id DESC"
+                        ),
+                    );
+                } else {
+                    parents.push(t.parent_pattern())
                 }
             }
         }
-        let mut suppress = String::new();
-        if t.filename() {
-            suppress = if t.short() {
-                format!(" AND instr(files.name,{v})!=1")
-            } else {
-                format!(" AND instr(files.name,{v})=0")
-            }
-        }
-        if t.contents() {
-            let q = self.bind(quote(&t.text));
+        if !bodies.is_empty() {
+            let q = self.bind(bodies.join(" OR "));
             let order = if bm25 {
                 "bm25(docs),files.modified DESC,files.id DESC"
             } else {
                 "docs.rowid DESC"
             };
-            push(format!(
-                "SELECT files.id FROM docs CROSS JOIN files ON files.id=docs.rowid WHERE docs MATCH {q}{suppress}{extra} ORDER BY {order}"
-            ));
+            push(
+                5,
+                format!(
+                    "SELECT files.id FROM docs CROSS JOIN files ON files.id=docs.rowid WHERE docs MATCH {q}{suppress}{extra} ORDER BY {order}"
+                ),
+            );
             suppress += &format!(
                 " AND NOT EXISTS(SELECT 1 FROM docs WHERE rowid=files.id AND docs MATCH {q})"
             );
         }
-        if t.parent() {
-            if t.short() {
-                let q = self.bind(t.text.clone());
-                push(format!(
-                    "SELECT id FROM files WHERE instr(replace(files.parent,'\\','/'),{q})>0{extra} ORDER BY id DESC"
-                ));
-            } else {
-                let pattern = self.bind(t.parent_pattern());
-                push(format!(
-                    "SELECT files.id FROM names CROSS JOIN files ON files.id=names.rowid WHERE names MATCH {pattern}{suppress}{extra} ORDER BY names.rowid DESC"
-                ));
-            }
+        if !parents.is_empty() {
+            let q = self.bind(parents.join(" OR "));
+            push(
+                6,
+                format!(
+                    "SELECT files.id FROM names CROSS JOIN files ON files.id=names.rowid WHERE names MATCH {q}{suppress}{extra} ORDER BY names.rowid DESC"
+                ),
+            );
         }
-        if buckets.is_empty() {
+        let sql = buckets
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" UNION ALL ");
+        if sql.is_empty() {
             "SELECT id FROM files WHERE 0".into()
         } else {
-            buckets.join(" UNION ALL ")
+            sql
         }
     }
 }
@@ -349,6 +379,62 @@ pub(super) fn ordering(q: &Query) -> Result<&'static str, String> {
     }
 }
 
+// FTS proves disjoint filename posting lists in this read snapshot. This
+// allows streaming each rank across OR arms without deduplication or a sort.
+// With overlap, keep additive scoring and deduplicate through the general plan.
+fn disjoint(db: &Connection, terms: &[&Term]) -> rusqlite::Result<bool> {
+    if terms.len() < 2
+        || !terms.iter().all(|t| {
+            t.filename() && !t.short() && t.field == terms[0].field && t.quoted == terms[0].quoted
+        })
+    {
+        return Ok(false);
+    }
+    let mut check = db.prepare_cached("SELECT 1 FROM names WHERE names MATCH ? LIMIT 1")?;
+    for (i, t) in terms.iter().enumerate().skip(1) {
+        let prior = terms[..i]
+            .iter()
+            .map(|a| quote(&a.text))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        if check.exists([format!("name : ({} AND ({prior}))", quote(&t.text))])? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(super) fn ordered_prefix(
+    db: &Connection,
+    q: &Query,
+    e: &Expr,
+    order: &str,
+) -> rusqlite::Result<Option<Vec<i64>>> {
+    if q.offset > 60 || matches!(q.sort.as_str(), "" | "relevance") {
+        return Ok(None);
+    }
+    let mut terms = vec![];
+    e.terms(&mut terms);
+    if terms.is_empty()
+        || terms
+            .iter()
+            .any(|t| t.field != Scope::Name && t.field != Scope::Path)
+    {
+        return Ok(None);
+    }
+    let mut plan = Plan::default();
+    let predicate = plan.predicate(e);
+    let needed = PAGE + 1 + q.offset as usize;
+    let sql = format!(
+        "SELECT id FROM (SELECT * FROM files ORDER BY {order} LIMIT 1024) files WHERE {predicate} ORDER BY {order} LIMIT {needed}"
+    );
+    let ids = db
+        .prepare_cached(&sql)?
+        .query_map(rusqlite::params_from_iter(plan.args), |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok((ids.len() == needed).then(|| ids[q.offset as usize..].to_vec()))
+}
+
 pub(super) fn compile(
     db: &Connection,
     q: &Query,
@@ -390,7 +476,22 @@ pub(super) fn compile(
         }
     }
     let columns = "files.id,path,category,size,created,modified,status";
-    let sql = if let Some(t) = driver {
+    let alternatives=leaves.iter().copied().find(|leaf|matches!(leaf,Expr::Or(parts) if parts.len()==terms.len() && parts.iter().all(|part|matches!(part,Expr::Text(_)))));
+    let sql = if relevance
+        && let Some(group) = alternatives
+        && disjoint(db, &terms)?
+    {
+        let mut extra = String::new();
+        for leaf in &leaves {
+            if !std::ptr::eq(*leaf, group) {
+                extra.push_str(" AND ");
+                extra.push_str(&plan.predicate(leaf));
+            }
+        }
+        terms.sort_by_key(|term| &term.text);
+        let ids = plan.ranked(&terms, &extra, false);
+        format!("SELECT {columns} FROM ({ids}) results CROSS JOIN files ON files.id=results.id")
+    } else if let Some(t) = driver {
         let mut extra = String::new();
         for e in leaves {
             if !matches!(e,Expr::Text(x) if std::ptr::eq(x,t)) {
@@ -403,7 +504,7 @@ pub(super) fn compile(
             && !db
                 .prepare_cached("SELECT 1 FROM docs WHERE docs MATCH ? LIMIT 1 OFFSET 256")?
                 .exists([quote(&t.text)])?;
-        let ids = plan.ranked(t, &extra, bm25);
+        let ids = plan.ranked(&[t], &extra, bm25);
         format!("SELECT {columns} FROM ({ids}) results CROSS JOIN files ON files.id=results.id")
     } else {
         let seed = if terms.is_empty() {

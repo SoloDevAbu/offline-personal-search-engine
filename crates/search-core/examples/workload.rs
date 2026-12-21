@@ -395,6 +395,65 @@ fn sustained() {
     println!("walBytes {wal_peak}");
 }
 
+fn advanced(file: &Path, n: usize, times: usize) {
+    let db = Database::reader(file).unwrap();
+    for (label, text, sort, offset) in [
+        ("and", "content:weekly AND name:report", "relevance", 0),
+        ("or", "name:report OR name:proposal", "relevance", 0),
+        ("exclude", "report -draft", "relevance", 0),
+        (
+            "nested",
+            "(name:report OR name:proposal) ext:txt,md -content:distributed",
+            "relevance",
+            0,
+        ),
+        ("filename", "name:report", "relevance", 0),
+        ("content", "content:\"distributed systems\"", "relevance", 0),
+        ("extensions", "ext:jpg,png,md", "relevance", 0),
+        (
+            "ranges",
+            "size:0B..20MB modified:2023-11-14..2024-02-01",
+            "relevance",
+            0,
+        ),
+        ("location", "location:1 path:group-1/", "relevance", 0),
+        ("broad", "weekly AND project", "relevance", 0),
+        ("typo", "name:proposl", "relevance", 0),
+        ("sparse", "name:neverexists1234 ext:pdf", "relevance", 0),
+        ("deep", "content:weekly", "relevance", n / 5),
+        ("sorted", "name:report", "size", 0),
+    ] {
+        let q = Query {
+            text: text.into(),
+            sort: sort.into(),
+            offset: offset as u32,
+            ..Default::default()
+        };
+        let mut samples = vec![];
+        let mut ids = None;
+        for _ in 0..times {
+            let p = db.search(&q).unwrap();
+            if label == "typo" {
+                assert!(p.corrections.iter().any(|v| v == "proposal"))
+            }
+            if label == "sparse" || label == "typo" {
+                assert!(p.rows.is_empty())
+            } else {
+                assert!(!p.rows.is_empty(), "{label}")
+            }
+            let rows = p.rows.into_iter().map(|r| r.id).collect::<Vec<_>>();
+            if let Some(prev) = ids.replace(rows) {
+                assert_eq!(ids.as_ref().unwrap(), &prev)
+            }
+            samples.push(p.ms)
+        }
+        series(label, &samples);
+        for line in db.explain(&q).unwrap() {
+            println!("plan {label} {line}")
+        }
+    }
+}
+
 fn main() {
     let args: Vec<_> = env::args().collect();
     match args[1].as_str() {
@@ -407,6 +466,11 @@ fn main() {
             Path::new(&args[2]),
             args[3].parse().unwrap(),
             args[1] == "repeat",
+        ),
+        "advanced" => advanced(
+            Path::new(&args[2]),
+            args[3].parse().unwrap(),
+            args[4].parse().unwrap(),
         ),
         "physical" => physical(),
         "extended" => extended(Path::new(&args[2]), args[3].parse().unwrap()),
