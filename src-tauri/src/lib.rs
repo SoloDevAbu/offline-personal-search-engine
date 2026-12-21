@@ -281,18 +281,40 @@ fn profile_mode() -> String {
     };
     if dir.is_absolute() && dir.ends_with("profile") && fixture == dir.with_file_name("Field notes")
     {
-        std::env::var("PROFILE_MODE").unwrap_or_default()
+        let mode = std::env::var("PROFILE_MODE").unwrap_or_default();
+        if matches!(mode.as_str(), "os" | "picker")
+            && (std::env::var("OS_INTERACTIONS").as_deref() != Ok("1")
+                || std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true"))
+        {
+            return String::new();
+        }
+        mode
     } else {
         String::new()
     }
 }
 #[cfg(feature = "probe")]
 #[tauri::command]
-async fn background(window: tauri::WebviewWindow) -> Result<(), String> {
-    window.hide().map_err(|_| "hide")?;
+async fn probe_state(app: tauri::AppHandle) -> CommandResult<(Snapshot, usize)> {
+    let snapshot = app.state::<Index>().snapshot().map_err(|_| "snapshot")?;
+    Ok((snapshot, storage::live_connections()))
+}
+#[cfg(feature = "probe")]
+#[tauri::command]
+async fn background(window: tauri::WebviewWindow, minimize: Option<bool>) -> Result<(), String> {
+    if minimize == Some(true) {
+        window.minimize().map_err(|_| "minimize")?;
+    } else {
+        window.hide().map_err(|_| "hide")?;
+    }
     tauri::async_runtime::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_secs(7)))
         .await
         .map_err(|_| "wait")?;
+    if minimize == Some(true) {
+        let minimized = window.is_minimized().map_err(|_| "state")?;
+        println!("MINIMIZED {minimized}");
+        window.unminimize().map_err(|_| "restore")?;
+    }
     window.show().map_err(|_| "show".into())
 }
 #[cfg(feature = "probe")]
@@ -310,18 +332,31 @@ fn measured(window: tauri::WebviewWindow, ipc: f64, render: f64, done: bool) -> 
         println!("READY {ipc} {render}");
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(6));
+            println!("CLOSING");
             window.close().expect("close test window");
         });
     }
     false
 }
+// A virtual display can expose a DRM card for scanout without exposing
+// a render node. Leave ambiguous devices and explicit overrides alone.
+#[cfg(target_os = "linux")]
+fn software_paint(dri: &std::path::Path) -> bool {
+    match std::fs::read_dir(dri) {
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        Ok(mut entries) => entries.all(|entry| {
+            entry.is_ok_and(|item| !item.file_name().as_encoded_bytes().starts_with(b"renderD"))
+        }),
+    }
+}
+
 pub fn run() {
     let builder = tauri::Builder::default()
         .setup(|app| {
             // Without a GPU the accelerated compositor can spin several
             // software raster threads for seconds after each scroll.
             #[cfg(target_os = "linux")]
-            if !std::path::Path::new("/dev/dri").exists()
+            if software_paint(std::path::Path::new("/dev/dri"))
                 && !std::path::Path::new("/dev/nvidia0").exists()
                 && std::env::var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_none()
                 && let Some(window) = app.get_webview_window("main")
@@ -329,6 +364,8 @@ pub fn run() {
                 window.with_webview(|webview| {
                     use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
                     if let Some(settings) = webview.inner().settings() {
+                        #[cfg(feature = "probe")]
+                        println!("SOFTWARE_PAINT");
                         settings
                             .set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
                     }
@@ -362,6 +399,7 @@ pub fn run() {
         measured,
         frame,
         profile_mode,
+        probe_state,
         background,
         probe_folder
     ]);
@@ -379,4 +417,17 @@ pub fn run() {
     builder
         .run(tauri::generate_context!())
         .expect("desktop runtime failed")
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn virtual_display_without_a_render_node_uses_software_paint() {
+    let dir = std::env::temp_dir().join(format!("offline-drm-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("card0"), []).unwrap();
+    assert!(software_paint(&dir));
+    assert!(!software_paint(&dir.join("card0")));
+    std::fs::write(dir.join("renderD128"), []).unwrap();
+    assert!(!software_paint(&dir));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

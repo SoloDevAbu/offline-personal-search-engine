@@ -124,14 +124,22 @@ export function measure(kind) {
       (process.env.WEBKIT_OVERLAY || process.env.OFFLINE_PROBE === "1")
     )
       command.unshift("bash", "scripts/setup/offline-linux.sh");
-    const results = JSON.parse(
-      run(
-        ...command,
+    // A service launcher or WebView can also write to stdout. Read only
+    // this invocation's structured evidence after a successful child exit.
+    const launches = "reports/launches.json";
+    fs.rmSync(launches, { force: true });
+    const [launcher, ...args] = command;
+    execFileSync(
+      launcher,
+      [
+        ...args,
         "scripts/benchmarks/native.py",
         bin,
         kind === "full" ? "4" : "1",
-      ),
+      ],
+      { stdio: "inherit", timeout: 900000, killSignal: "SIGKILL" },
     );
+    const results = JSON.parse(fs.readFileSync(launches, "utf8"));
     fs.writeFileSync(
       "reports/" + kind + "-processes.json",
       JSON.stringify(results, null, 2),

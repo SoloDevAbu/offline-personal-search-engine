@@ -201,6 +201,12 @@ fn raw_names_symlink_escape_and_partial_walk() {
     let (e, r, id) = setup(tmp.path());
     let p = r.join("team/a.txt");
     fs::write(&p, "known").unwrap();
+    // APFS requires valid UTF-8 directory entries.
+    #[cfg(target_os = "macos")]
+    for raw in [b'x', b'y'] {
+        fs::write(r.join(std::ffi::OsString::from_vec(vec![raw])), b"").unwrap()
+    }
+    #[cfg(not(target_os = "macos"))]
     for raw in [254u8, 255] {
         fs::write(r.join(std::ffi::OsString::from_vec(vec![raw])), b"").unwrap()
     }
@@ -485,4 +491,104 @@ fn control_during_batched_commits_prevents_late_writes() {
     assert_eq!(e.snapshot().unwrap().total, 0);
     assert!(hits(&e, "pending").is_empty());
     assert!(r.join("item0.txt").exists());
+}
+
+#[test]
+fn native_names_case_identity_and_renames() {
+    let t = fixture();
+    let (engine, root, id) = setup(t.path());
+    let tail = "a".repeat(168);
+    let original = root.join(format!("Café-{tail}.txt"));
+    fs::write(&original, "firstedition").unwrap();
+    let mut count = 1;
+    // Discover the volume semantics, including case-sensitive APFS.
+    for alias in [
+        format!("café-{tail}.txt"),
+        format!("Cafe\u{301}-{tail}.txt"),
+    ] {
+        let file = root.join(alias);
+        if file.exists() {
+            assert_eq!(fs::read(&file).unwrap(), b"firstedition");
+        } else {
+            fs::write(file, "otheredition").unwrap();
+            count += 1;
+        }
+    }
+    scan(&engine);
+    assert_eq!(engine.snapshot().unwrap().total, count);
+    let hit = hits(&engine, "firstedition")[0].id;
+    let actual = engine.authorized(hit).unwrap();
+    assert_eq!(fs::read(&actual).unwrap(), b"firstedition");
+    fs::rename(actual, root.join("moved.md")).unwrap();
+    assert!(engine.authorized(hit).is_err());
+    engine.control(id, Rescan).unwrap();
+    scan(&engine);
+    assert_eq!(
+        hits(&engine, "moved")[0].id,
+        hits(&engine, "firstedition")[0].id
+    );
+    assert_eq!(engine.snapshot().unwrap().total, count);
+}
+
+#[cfg(windows)]
+#[test]
+fn exclusive_lock_and_read_only_tree_recover_without_mutation() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let t = fixture();
+    let (e, r, id) = setup(t.path());
+    let dir = r.join("team");
+    let p = dir.join("locked.txt");
+    fs::write(&p, "privatefixture").unwrap();
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&p)
+        .unwrap();
+    assert!(fs::read(&p).is_err());
+    scan(&e);
+    assert!(hits(&e, "privatefixture").is_empty());
+    drop(lock);
+    let prev = dir.metadata().unwrap().permissions();
+    let mut ro = prev.clone();
+    ro.set_readonly(true);
+    fs::set_permissions(&dir, ro).unwrap();
+    e.control(id, Rescan).unwrap();
+    scan(&e);
+    fs::set_permissions(&dir, prev).unwrap();
+    assert_eq!(hits(&e, "privatefixture").len(), 1);
+    assert_eq!(fs::read(&p).unwrap(), b"privatefixture");
+}
+
+#[cfg(windows)]
+#[test]
+fn denied_directory_keeps_previously_indexed_records() {
+    use std::process::Command;
+    let t = fixture();
+    let (engine, root, id) = setup(t.path());
+    let dir = root.join("team");
+    fs::write(dir.join("protected.txt"), "knownentry").unwrap();
+    scan(&engine);
+    // Deny LIST_DIRECTORY only on this generated directory. No inherited
+    // changes, no elevation and no changes to the parent or its siblings.
+    let acl = |args: &[&str]| {
+        Command::new("icacls.exe")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(acl(&["/deny", "*S-1-1-0:(RD)"]));
+    let denied =
+        fs::read_dir(&dir).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+    engine.control(id, Rescan).unwrap();
+    scan(&engine);
+    assert!(acl(&["/remove:d", "*S-1-1-0"]));
+    assert!(denied);
+    assert_eq!(
+        engine.snapshot().unwrap().locations[0].state,
+        "Completed with errors"
+    );
+    assert_eq!(hits(&engine, "knownentry").len(), 1);
 }

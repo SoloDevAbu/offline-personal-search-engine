@@ -1,0 +1,107 @@
+name: Native validation
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Full acceptance covers all three hosts and both installers
+        type: choice
+        required: true
+        options: [both, windows, macos, acceptance]
+      package:
+        description: Verify the selected native installers on disposable hosts
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: manual-native-${{ github.ref }}-${{ inputs.platform }}
+  cancel-in-progress: false
+jobs:
+  native:
+    if: >-
+      github.event.repository.visibility == 'public' && github.event.repository.private == false &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: >-
+          ${{ fromJSON(inputs.platform == 'acceptance' && '["ubuntu-24.04","windows-2025","macos-15"]'
+          || inputs.platform == 'both' && '["windows-2025","macos-15"]'
+          || inputs.platform == 'windows' && '["windows-2025"]' || '["macos-15"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Classify the proposed change
+        id: scope
+        run: node scripts/validation/impact.mjs
+      - if: steps.scope.outputs.full == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - if: steps.scope.outputs.full == 'true' && runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+      - run: npm install --global pnpm@11.25.0
+      - if: steps.scope.outputs.full != 'true'
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm policy
+          pnpm test:infra
+          pnpm format:check
+        shell: bash
+      - if: steps.scope.outputs.full == 'true'
+        run: node scripts/validation/host.mjs
+        env:
+          HOST_KIND: ${{ runner.environment }}
+      - if: steps.scope.outputs.full == 'true'
+        run: python -m pip install psutil==7.2.2
+      - if: steps.scope.outputs.full == 'true' && runner.os == 'Linux'
+        run: |
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y bubblewrap
+          fi
+          bash scripts/setup/cloud.sh
+      - if: steps.scope.outputs.full == 'true' && runner.os != 'Linux'
+        run: pnpm run setup
+      - name: Full validation and selected installer checks
+        if: steps.scope.outputs.full == 'true' && runner.os != 'Windows'
+        timeout-minutes: 50
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p reports
+          pnpm verify:full 2>&1 | tee reports/validation.log
+        env: &verification
+          OFFLINE_PROBE: "1"
+          OS_INTERACTIONS: "1"
+          RELEASE_TEST_HOST: ${{ steps.scope.outputs.installer == 'true' && '1' || '0' }}
+          VERIFY_INSTALLER: ${{ steps.scope.outputs.installer }}
+          BENCH_CLASS: github-${{ matrix.os }}
+          CARGO_BUILD_JOBS: "2"
+          PYTHONUTF8: "1"
+      # Git Bash prepends its own link.exe ahead of the MSVC linker.
+      - name: Full validation and selected installer checks with MSVC
+        if: steps.scope.outputs.full == 'true' && runner.os == 'Windows'
+        timeout-minutes: 50
+        shell: pwsh
+        env: *verification
+        run: |
+          if ((Get-Command link.exe).Source -notlike '*\MSVC\*\bin\Host*\x64\link.exe') {
+            throw 'MSVC x64 linker must be first on PATH'
+          }
+          New-Item -ItemType Directory -Force reports | Out-Null
+          pnpm verify:full 2>&1 | Tee-Object -FilePath reports/validation.log
+          exit $LASTEXITCODE
+      - name: Report local evidence
+        if: always() && steps.scope.outputs.full == 'true'
+        run: node scripts/validation/summary.mjs

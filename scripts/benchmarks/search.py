@@ -34,6 +34,10 @@ def run(*args):
         child = subprocess.Popen([binary, *map(str, args)], stdout=log)
         proc = psutil.Process(child.pid)
         while child.poll() is None:
+            if time.monotonic()-start > 600:
+                child.kill()
+                child.wait()
+                raise TimeoutError(f"{args[0]} exceeded 10 minutes")
             try:
                 rss.append(proc.memory_info().rss)
                 times = proc.cpu_times()
@@ -92,6 +96,7 @@ for size in sizes:
             tier["searchMs"] = run("search",working,size)
             if size in (100000, 1000000):
                 tier["extendedMs"] = run("extended",working,size)
+                tier["repeatMs"] = run("repeat",working,size)
             with sqlite3.connect(working) as con:
                 tier["plans"] = {label:[r[3] for r in con.execute("EXPLAIN QUERY PLAN "+statement)]
                     for label,statement in {

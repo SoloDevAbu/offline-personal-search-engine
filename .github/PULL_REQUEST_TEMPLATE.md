@@ -2,10 +2,10 @@
 
 ## Validation and screenshots
 
-List PASSED, FAILED, BLOCKED or NOT RUN with commands and platforms.
+List PASSED, FAILED, BLOCKED, PENDING CI, NOT EXECUTED or NOT APPLICABLE with commands and platforms.
 
 ## Performance and privacy
 
-Include baseline key, budget misses, dependency notices and cost review.
+Link the current PR run, identify architecture, production and installed smoke results, list baseline key, budget misses, dependency notices and cost review.
 
 ## Risks and follow-up

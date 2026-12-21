@@ -14,7 +14,7 @@ Review pnpm licenses list --prod --json and cargo tree --locked --workspace --ta
 
 Preserve MIT and BSD notices, Apache license and applicable NOTICE entries, Unicode terms and other attribution. Choose a permissive option where available. MPL-2.0 appears for cssparser, cssparser-macros, dtoa-short, selectors and option-ext. For distributed covered files retain notices and provide recipients corresponding source including modifications. Keep proprietary code in separate files. Review WebView2 redistribution terms and OS WebView licenses separately. Before shipping, audit actual bundled files per platform and assemble third-party notices. This metadata review is not final distribution clearance. The application remains proprietary.
 
-The infrastructure tests declare the already locked js-yaml 4.3.3 (MIT) directly for parsing inactive templates. It remains development-only.
+The infrastructure tests declare the already locked js-yaml 4.3.3 (MIT) directly for parsing reviewed workflow templates. It remains development-only.
 
 Phase 1 uses walkdir 2.5.1 (Unlicense or MIT) for streaming traversal with explicit exclusions, chrono 0.4.46 (MIT or Apache-2.0) for local calendar boundaries, encoding_rs 0.8.44 (MIT or Apache-2.0 plus BSD-3-Clause) for bounded decoding, libc for Unix open flags, GTK 0.19.0 bindings (MIT) on Linux and rfd 0.16.1 (MIT) on Windows/macOS for native folder selection. Preserve attribution and BSD terms. System GTK/WebKit libraries have separate distribution obligations. No new AI or document parsing dependencies.
 

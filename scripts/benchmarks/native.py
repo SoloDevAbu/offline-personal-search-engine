@@ -10,7 +10,7 @@ import threading
 import time
 
 import psutil
-from desktop import populate, profile
+from desktop import descendants, populate, profile
 
 
 def capture(name="native"):
@@ -36,10 +36,13 @@ def run(first):
     start = time.monotonic()
     process = subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE, text=True, env=env)
     events = queue.Queue()
+    software = threading.Event()
 
     def read():
         for line in process.stdout:
-            if line.startswith("SHOT metrics "):
+            if line.startswith("SOFTWARE_PAINT"):
+                software.set()
+            elif line.startswith("SHOT metrics "):
                 elapsed, frame = map(float,line.split()[2:])
                 Path("reports/interaction.json").write_text(json.dumps({"inputToPaintMs":elapsed,"frameMs":frame}))
             elif line.startswith("SHOT ") and sys.platform=="linux":
@@ -64,7 +67,7 @@ def run(first):
                 if first and (sys.platform == "linux" or os.getenv("CAPTURE_TEST_DESKTOP") == "1"):
                     capture()
             rss = cpu = backend = 0
-            for proc in [root, *root.children(recursive=True)]:
+            for proc in [root, *descendants(root)]:
                 try:
                     resident = proc.memory_info().rss
                     rss += resident
@@ -77,11 +80,15 @@ def run(first):
             peak = max(peak, rss)
             if ready and 1.5 < now - ready < 5.5:
                 idle.append((now, cpu, rss, backend))
-            time.sleep(.1)
+            # Include sampling overhead in the interval. Never invent missed samples.
+            delay = .1 - (time.monotonic() - now) if sys.platform == "darwin" else .1
+            time.sleep(max(0, delay))
         if process.returncode or not ready or len(idle) < 20:
-            raise RuntimeError(f"Native probe failed (exit {process.returncode}, ready {bool(ready)})")
+            raise RuntimeError(f"Native probe failed (exit {process.returncode}, ready {bool(ready)}, idle samples {len(idle)})")
         delta = idle[-1][0] - idle[0][0]
-        return {"backendMB": sum(x[3] for x in idle)/len(idle)/1e6,
+        return {**({"softwarePaint": int(software.is_set())} if sys.platform=="linux" else {}),
+                "idleSamples":len(idle),
+                "backendMB": sum(x[3] for x in idle)/len(idle)/1e6,
                 "childrenMB": sum(x[2]-x[3] for x in idle)/len(idle)/1e6,
                 "startupMs": (ready-start)*1000, "ipcMs": ipc, "renderMs": render,
                 "idleCpuPct": sum(max(0, b[1]-a[1]) for a,b in zip(idle,idle[1:]))*100/delta,
@@ -97,6 +104,8 @@ with tempfile.TemporaryDirectory(dir=Path("reports").resolve() if os.name == "nt
     os.environ["XDG_DATA_HOME"] = data
     os.environ["PROBE_DB"] = str(Path(data)/"startup")
     runs = [run(i == 0) for i in range(int(sys.argv[2]))]
+    # Keep measured starts even if a later feature or soak check fails.
+    Path("reports/launches.json").write_text(json.dumps(runs))
     if len(runs) == 4 or os.getenv("TEST_INTERFACE"):
         os.environ["PROBE_DB"] = str(Path(data)/"feature")
         fixture = Path(data)/"Field notes"
@@ -110,4 +119,3 @@ with tempfile.TemporaryDirectory(dir=Path("reports").resolve() if os.name == "nt
         report.write_text(json.dumps({**json.loads(report.read_text()),"functionalRun":usage}))
         if len(runs) == 4:
             profile(sys.argv[1], data, fixture)
-    print(json.dumps(runs))

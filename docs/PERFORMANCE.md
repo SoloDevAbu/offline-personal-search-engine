@@ -202,3 +202,26 @@ The sustained process peaked at 15.48 MB and ended at 5.90 MB. Average CPU was 1
 The measured production output is 216,486 bytes (209,555 JS, 6,518 CSS, 413 HTML). A source map analysis attributed roughly 192 KB to React, React DOM and scheduling, 12.4 KB to the two main components and 2.4 KB to icons. The diagnostic wrapper contributed about 0.1 KB. No second React copy or probe workload was present in production. The preload polyfill was unnecessary for the single production entry. Removing it saved 714 bytes. Consolidated controls, shared border styles and simpler icon paths reduced the rest. The intermediate build was 217,567 bytes before those changes and the last keyboard correction.
 
 The final build is 144 bytes smaller than Phase 1 but 9.53% above 197,652, exceeding the 5% limit by 8,952 whole bytes. The 300,000-byte gate passes. The prior minifier experiment could not close this gap. Private framework property mangling and framework replacement carry compatibility risks. Review a feature-complete baseline independently after native verification. No approval or baseline change is implied.
+
+## Phase 1.2 Linux acceptance
+
+At 831f2e8 the same codex-xvfb v1 key passed all 14 full validation stages in 339 s under Linux network isolation. The independent comparison **FAILED** on frontend bytes alone. See the [separate proposal](FRONTEND_BASELINE_PROPOSAL.md). The optimized executable remained 11,003,464 bytes. See the PR for hosted measurements and verification status.
+
+| Metric                               |           Phase 1.1 |           Phase 1.2 |
+| ------------------------------------ | ------------------: | ------------------: |
+| First / warm launch ms               | 1,364.55 / 1,150.59 | 1,411.59 / 1,037.22 |
+| Idle CPU, % of one core              |                1.81 |                0.77 |
+| Idle summed RSS MB                   |              374.74 |              373.77 |
+| Interaction peak RSS MB              |              416.76 |              413.74 |
+| Input to paint ms, feature run       |                  75 |                  73 |
+| Mean scroll interval ms, feature run |               11.33 |               11.88 |
+| 100K common p95 ms                   |               40.33 |               10.21 |
+| 1M filename / content p95 ms         |        25.86 / 5.98 |        14.29 / 3.45 |
+| 1M broad median ms                   |               20.96 |               19.42 |
+| Concurrent physical search p95 ms    |                3.60 |                3.45 |
+
+There was no production search or graphics change. All six standard families met p95 targets at both tiers. Across 175 additional queries, common p95 was 11.56 ms (windows 9.28–18.98) and filename p95 was 9.61 ms (8.78–21.75). Filename p99 was 39.34 ms. The original 25-query p95 is sensitive to two slow samples. The earlier spikes were not sustained. These runs cannot isolate VM contention from individual query costs. The text stage took 396 and 684 ms serving 452 searches (p95 3.27 ms), versus a previous lower sample of 673 ms serving 505 across two runs. Load varies as the reader issues queries faster or slower. No ranking, checkpoint or batch changes are justified by this spread.
+
+The feature run and separate profile have different workloads. In the profile, 24 inputs reached the next frame in 90 ms median and 110 ms p95. The post-index phase summed to 412.68 MB RSS (160.90 host, 197.78 web, 53.99 other), 283.83 MB PSS and 209.72 MB USS. CPU was 0.501% with no observed I/O counter changes. Search round two used 440.42 MB RSS. Hidden after restart used 380.14 MB and 0.73% CPU. Xvfb did not confirm minimization. Session, restart and soak close observations took 175, 183 and 79 ms. Idle CPU and memory and normal search memory remain above target.
+
+Six recovery windows measured 414.74, 419.14, 423.01, 422.82, 420.27 and 423.36 MB RSS. The host rose from 161.28 to 163.53 MB and web from 200.22 to 206.58 MB. Most growth occurred in the first two repeats. The final four windows span 3.09 MB. Descriptors rose from 83 to 85 and held. Threads ended at 70 vs 74 initially. Each recovery had three processes, two tracked DB connections, 1,200 records and a 15,151,104-byte database. WAL length increased in steps from 5.85 to 7.14 MB and held across the last two cycles. File length alone does not measure uncheckpointed work. CPU was still elevated at 10.9–14.7% during the short recovery windows, declining to about 1–4% over their last second. A longer dedicated-host soak is warranted. The short plateau is consistent with retained allocations and does not establish leak freedom. Keep all targets and the Linux-only graphics condition.

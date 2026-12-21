@@ -1,23 +1,30 @@
-# CI policy and cost planning
+# Public CI and cost control
 
-The Phase 0.1 audit found a **private** repository. GitHub reported zero registered workflows, runs, artifacts and active caches (0 bytes). Main was reported unprotected. Detailed protection and ruleset endpoints returned 403. Account billing, remaining shared allowance, historical storage and Codex metering were unavailable.
+GitHub reported this repository public, with main as its default branch, before Phase 1.2 activation. The owner authorized public standard GitHub-hosted verification. No branch rules, visibility, billing or account settings changed. Settings access is separate from read access to runs. Confirm current eligibility and runner images before changing this arrangement.
 
-## Current policy
+## Allowed compute
 
-Run [local validation](TESTING.md) on the development host or Codex Cloud. Ordinary PRs, full validation, native packaging and candidate checks consume **zero GitHub-hosted minutes and zero Actions storage** under this policy, even with the account allowance exhausted. No additional services are required. Local build caches are separate from Actions storage. No hosted work is authorized.
+GitHub's [standard runner table](https://github.com/github/docs/blob/main/data/reusables/actions/supported-github-runners.md) lists these public jobs as free and unlimited. See [runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) and [Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
 
-pnpm policy rejects all active workflow YAML, including manual-only files. This local guard cannot prevent a remote run after a push. Owners can disable Actions for the repository under Settings → Actions → General. The account owner can review Billing and licensing → Budgets and alerts for Actions, enable spending alerts and select stop-usage where supported. Check the account's other repositories and existing budgets before changing anything. Alerts by themselves do not cap charges.
+| Standard label | Target                   |  CPU |   RAM |   SSD |
+| -------------- | ------------------------ | ---: | ----: | ----: |
+| ubuntu-24.04   | x86_64-unknown-linux-gnu |    4 | 16 GB | 14 GB |
+| windows-2025   | x86_64-pc-windows-msvc   |    4 | 16 GB | 14 GB |
+| macos-15       | aarch64-apple-darwin     | 3 M1 |  7 GB | 14 GB |
 
-## Future authorization only
+Only these exact labels are authorized. Check runner kind, OS, architecture, Node, Rust and native SDKs on the host. Reject translation. No larger runner, group, paid service, shared build cache, release, update, signing input or artifact upload. Installer files and synthetic data die with the VM. Report only reviewed aggregate evidence. Actions logs and summaries are public. No personal data, screenshots or secrets.
 
-Both templates in ci-templates are inactive. Before enabling either, recheck visibility, branch rules, runner labels, pinned action commits and current eligibility. Obtain approval, change the blanket ban and its tests to permit only reviewed workflow contents, then install only the approved template. Verify triggers and required check names before changing any branch rules. Keep all existing required checks and vulnerability scans.
+## Execution
 
-- Public development, if explicitly authorized, uses public-pr.yml on eligible standard runners. Every PR revision receives stable checks including docs and shared changes. Cancel superseded runs for that PR only. Linux runs complete validation including offline isolation. Windows x64 and macOS ARM64 run independent integration, optimized native and performance checks. No push duplicate, signing, write token, privileged PR trigger or PR uploads. Never treat untrusted output as a release input.
-- Before switching to private operation, coordinate required check replacements, remove automatic triggers and reinstate the private guard. A visibility condition alone cannot stop all untrusted workflow edits. Keep private validation local. If separately authorized, manual.yml dispatches trusted default-branch jobs for validation or packaging on selected hosts. Candidate mode verifies both platforms, then packages and smoke-tests each installer. No publishing or release cancellation. Review runner logs for failures. Installer retention is one day and candidate JSON evidence seven days. Do not upload screenshots or broad working directories.
-- No remote build cache is configured. If justified later, isolate trust domains, repositories, OS/arch, target, toolchain, SDK, package manager, lockfile, features, profile and build flags. Never restore PR binaries into trusted jobs. Measure hits and storage before expanding caches.
+- Public verification runs once per opened, reopened, ready or synchronized PR, with independent verify (ubuntu-24.04), verify (windows-2025) and verify (macos-15) checks. Cancel superseded revisions per PR. No push or scheduled runs. Jobs have a 60-minute ceiling. An unrelated platform failure preserves the other results.
+- Compare the test merge with its verified base. Only README.md and Markdown under docs receive lightweight checks. Run full validation on everything else, including unknown changes. Only isolated frontend or browser checks can skip installers during full PR validation. The Phase 1.2 branch and a full-acceptance label force all checks on each revision.
+- Once manual.yml reaches main, trusted default-branch dispatch supports windows, macos, both or acceptance. Select package to include the installers. Acceptance always covers all three hosts and both installers. Production releases require independent authorization, builds and review.
+- PR jobs have only contents read, checkout without stored credentials and SHA-pinned actions. Never feed PR output to privileged jobs. Keep external contributor review controls enabled. Review workflow changes, action sources, dependency scripts and policy together. Match the review copies in docs/ci-templates exactly. Run pnpm policy, pnpm test:infra and actionlint on both sets. Repository tests and job conditions cannot keep an untrusted workflow edit from running before validation.
+- No cache restoration from untrusted contexts. Any future cache proposal needs measured benefit and isolation by trust, repository, OS, architecture, target, SDK, lockfiles, Node, pnpm, Rust, profile, features and flags. Use actual runs × summed job minutes × current rates for cost planning. Account for retries, remaining shared limits and hourly storage separately. Local tool caches consume no Actions storage.
 
-## Estimation
+## Before a private transition
 
-See GitHub's [Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions) and [runner pricing](https://docs.github.com/en/billing/reference/actions-runner-pricing). Standard public compute is generally free when eligible. Verify the plan and current rate card. Private compute draws on shared account resources. Artifact and cache usage accrue separately by hour. No hosted durations or installer sizes were available for a credible forecast.
-
-For each OS and stage (PR, full, package, candidate), enter expected monthly runs × jobs per run × billable duration per job × current rate. Sum across platforms including retries, then apply the account's actual remaining allowances. Count candidate jobs once including their package time. Estimate artifact GB-hours as outputs × GB per output × retained hours. Sum hourly cache peaks separately. Reconcile with billing reports before enabling more jobs. Local timings do not predict hosted billing or model consumption.
+1. Obtain separate owner authorization. Inventory required checks and protection rules. Verify local replacements using pnpm verify, pnpm verify:full, pnpm perf:compare and disposable native [packaging](PACKAGING.md). Coordinate branch protection so reviews and required validation continue.
+2. Disable Actions in repository settings, drain outstanding runs and remove both active workflow files on a reviewed branch. Set .github/ci-mode to private. Keep review copies. Run pnpm policy and pnpm test:infra with CI_VISIBILITY=private. A missing mode defaults to private. Any active workflow, including manual-only, must fail this check.
+3. Review organization policies, fork approvals, usage, account spending limits, remaining minutes, budgets and stop-usage controls. Alerts alone do not cap charges. Confirm the transition landed on main and review other active branches before changing visibility. The public-only job guard alone is insufficient.
+4. Keep private validation local. To restore public CI later, reverify actual public visibility, eligibility, action pins and approval. Restore only the two reviewed files and public mode, verify protections and check actual PR runs.

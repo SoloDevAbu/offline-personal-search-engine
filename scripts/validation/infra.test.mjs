@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { scope } from "./impact.mjs";
+import { policy } from "./policy.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,9 +16,9 @@ test("public PRs have stable checks and cancel superseded revisions only", () =>
       types: ["opened", "synchronize", "reopened", "ready_for_review"],
     },
   });
-  assert.equal(
+  assert.match(
     pr.jobs.verify.if,
-    "github.event.repository.visibility == 'public'",
+    /visibility == 'public' && github.event.repository.private == false/,
   );
   assert.deepEqual(pr.jobs.verify.strategy.matrix.os, [
     "ubuntu-24.04",
@@ -29,68 +30,107 @@ test("public PRs have stable checks and cancel superseded revisions only", () =>
     "public-pr-${{ github.event.pull_request.number }}",
   );
   assert.equal(pr.concurrency["cancel-in-progress"], true);
-  assert.doesNotMatch(
-    JSON.stringify(pr),
-    /upload-artifact|release:check|package:windows|package:macos/,
-  );
+  policy();
 });
-test("native dispatch is explicit and candidates include both platforms", () => {
-  assert.deepEqual(Object.keys(manual.on), ["workflow_dispatch"]);
-  assert.deepEqual(manual.on.workflow_dispatch.inputs.stage.options, [
-    "validate",
-    "package",
-    "candidate",
+test("manual verification is for explicit default-branch requests", () => {
+  assert.deepEqual(manual.on.workflow_dispatch.inputs.platform.options, [
+    "both",
+    "windows",
+    "macos",
+    "acceptance",
   ]);
+  assert.equal(manual.on.workflow_dispatch.inputs.package.default, false);
   assert.equal(manual.concurrency["cancel-in-progress"], false);
   assert.match(manual.jobs.native.if, /default_branch/);
-  assert.match(
-    manual.jobs.native.strategy.matrix.os,
-    /inputs.stage == 'candidate' \|\| inputs.platform == 'both'\) && '\["windows-2025","macos-15"\]'/,
-  );
 });
-test("review templates use locked actions and read-only credentials", () => {
-  for (const workflow of [manual, pr]) {
-    assert.deepEqual(workflow.permissions, { contents: "read" });
-    assert.doesNotMatch(
-      JSON.stringify(workflow),
-      /secrets\.|pull_request_target|actions\/cache|gh release/,
-    );
-    for (const job of Object.values(workflow.jobs)) {
-      assert(job["timeout-minutes"] > 0 && job["timeout-minutes"] <= 50);
-      for (const step of job.steps) {
-        if (!step.uses) continue;
-        assert.match(
-          step.uses,
-          /^(actions\/(checkout|setup-node|setup-python|upload-artifact)|ilammy\/msvc-dev-cmd)@[a-f0-9]{40}$/,
-        );
-        if (step.uses.startsWith("actions/checkout"))
-          assert.equal(step.with["persist-credentials"], false);
-        if (step.uses.startsWith("actions/upload-artifact"))
-          assert(step.with["retention-days"] <= 7);
-      }
-    }
-  }
-});
-test("private workflow ban fails closed even on manual-only workflows", (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ci-guard-"));
+test("private mode rejects even manual files and unknown visibility fails closed", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ci-policy-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const workflows = path.join(dir, ".github/workflows");
-  fs.mkdirSync(workflows, { recursive: true });
-  const check = () =>
-    spawnSync(
-      process.execPath,
-      [path.resolve("scripts/validation/policy.mjs")],
-      { cwd: dir, encoding: "utf8" },
-    );
-  assert.equal(check().status, 0);
+  fs.mkdirSync(dir + "/.github/workflows", { recursive: true });
+  policy(dir);
   for (const trigger of [
     "push",
-    "pull_request",
     "schedule",
+    "pull_request",
     "workflow_dispatch",
   ]) {
-    fs.writeFileSync(path.join(workflows, "fixture.yaml"), "on: " + trigger);
-    assert.equal(check().status, 1);
+    fs.writeFileSync(dir + "/.github/workflows/new.yaml", "on: " + trigger);
+    assert.throws(() => policy(dir), /private mode/);
+  }
+});
+test("review copies cannot authorize unsafe job changes", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ci-review-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(dir + "/.github/workflows", { recursive: true });
+  fs.writeFileSync(dir + "/.github/ci-mode", "public");
+  const copies = [".github/workflows", "docs/ci-templates"];
+  for (const folder of copies)
+    fs.cpSync("docs/ci-templates", dir + "/" + folder, { recursive: true });
+  policy(dir);
+  for (const visibility of ["private", "internal", "unknown"])
+    assert.throws(() => policy(dir, visibility));
+  const content = fs.readFileSync("docs/ci-templates/public-pr.yml", "utf8");
+  for (const [from, to] of [
+    ["ubuntu-24.04", "ubuntu-larger"],
+    ["macos-15", "macos-15-intel"],
+    ["windows-2025", "self-hosted"],
+    ["pull_request:", "pull_request_target:"],
+    ["contents: read", "contents: write"],
+    ["cancel-in-progress: true", "cancel-in-progress: false"],
+    ["pnpm policy", "gh release create"],
+    ["pnpm policy", "actions/upload-artifact"],
+    ["persist-credentials: false", "persist-credentials: true"],
+    ["actions/checkout@", "actions/checkout@main"],
+  ]) {
+    for (const folder of copies)
+      fs.writeFileSync(
+        dir + "/" + folder + "/public-pr.yml",
+        content.replace(from, to),
+      );
+    assert.throws(() => policy(dir), from);
+  }
+});
+test("unknown changes and milestones retain full coverage", () => {
+  const plan = (files, event = {}, os = "darwin") => scope(files, event, os);
+  assert.deepEqual(plan(["docs/TESTING.md"]), {
+    full: false,
+    installer: false,
+  });
+  assert.deepEqual(plan(["src/App.tsx"]), { full: true, installer: false });
+  for (const files of [
+    [],
+    ["Cargo.lock"],
+    ["docs/a.md", "scripts/build.mjs"],
+    ["src-tauri/src/lib.rs"],
+  ])
+    assert.deepEqual(plan(files), { full: true, installer: true });
+  assert(
+    plan(["README.md"], {
+      pull_request: {
+        head: { ref: "ci/phase-1-2-native-platform-validation" },
+      },
+    }).installer,
+  );
+  assert(plan([], { inputs: { platform: "acceptance" } }).installer);
+  assert(!plan([], {}, "linux").installer);
+});
+test("Windows validation preserves MSVC command resolution and all acceptance flags", () => {
+  for (const job of [pr.jobs.verify, manual.jobs.native]) {
+    const launch = job.steps.filter((step) =>
+      step.run?.includes("pnpm verify:full"),
+    );
+    assert.equal(launch.length, 2);
+    const [unix, windows] = launch;
+    assert.match(unix.if, /runner.os != 'Windows'/);
+    assert.match(windows.if, /runner.os == 'Windows'/);
+    assert.equal(windows.shell, "pwsh");
+    assert.match(windows.run, /Get-Command link.exe/);
+    assert.match(windows.run, /exit \$LASTEXITCODE/);
+    assert.deepEqual(windows.env, unix.env);
+    assert.equal(
+      windows.env.VERIFY_INSTALLER,
+      "${{ steps.scope.outputs.installer }}",
+    );
   }
 });
 test("desktop allows local resources and no plugin permissions", () => {

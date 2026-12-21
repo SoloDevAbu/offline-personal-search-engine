@@ -15,3 +15,6 @@ tempfile = "3"
 [[bench]]
 name = "sqlite"
 harness = false
+
+[features]
+probe = []

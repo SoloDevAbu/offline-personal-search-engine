@@ -1,0 +1,157 @@
+import fs from "node:fs";
+import { spawnSync } from "node:child_process";
+const read = (name) =>
+  fs.existsSync("reports/" + name + ".json")
+    ? JSON.parse(fs.readFileSync("reports/" + name + ".json"))
+    : null;
+const lines = [
+  "## Native verification · " + process.platform + " " + process.arch,
+];
+function row(name, data) {
+  if (data)
+    lines.push(
+      "- " +
+        name +
+        " " +
+        Object.entries(data)
+          .filter(([, v]) => Number.isFinite(v))
+          .map(([k, v]) => k + "=" + Number(v.toFixed(3)))
+          .join(" "),
+    );
+}
+for (const { check, result, ms } of read("validation")?.results ?? [])
+  lines.push("- " + result + " " + check + " (" + ms + " ms)");
+const pending = read("current-check")?.name;
+if (pending) lines.push("- BLOCKED interrupted during " + pending);
+const installer = read("installer");
+if (installer)
+  lines.push(
+    "- " +
+      installer.bundle +
+      " " +
+      installer.bytes +
+      " bytes SHA-256 " +
+      installer.sha256 +
+      " installed smoke and cleanup " +
+      (installer.installed ? "PASSED" : "FAILED"),
+  );
+const full = read("full");
+if (full) {
+  row(full.key, full.metrics);
+  row("Host", full.hardware);
+  for (const [k, target] of Object.entries(
+    JSON.parse(fs.readFileSync("benchmarks/budgets.json")).targets,
+  )) {
+    if (full.metrics[k] >= target) lines.push("- Target missed " + k);
+  }
+  if (fs.existsSync("benchmarks/" + full.key + ".json")) {
+    const check = spawnSync(
+      process.execPath,
+      ["scripts/benchmarks/compare.mjs"],
+      { stdio: "inherit" },
+    );
+    if (check.status !== 0) process.exitCode = 1;
+    lines.push(
+      "- Compatible comparison " + (check.status === 0 ? "PASSED" : "FAILED"),
+    );
+  } else
+    lines.push("- Initial measurement requiring review. No matching baseline.");
+}
+for (const [i, launch] of (read("launches") ?? []).entries())
+  row("Launch " + (i + 1), launch);
+row("Interaction", read("interaction"));
+row("Feature process", read("interaction")?.functionalRun);
+for (const [key, value] of Object.entries(read("os") ?? {}))
+  lines.push("- OS " + key + " " + value);
+const desktop = read("desktop");
+for (const mode of ["session", "restart", "soak"]) {
+  const summary = desktop?.[mode]?.summary;
+  if (!summary) continue;
+  row(mode, { shutdownMs: desktop[mode].shutdownMs });
+  if (mode === "soak" && !desktop[mode].minimized)
+    lines.push("- Minimization unconfirmed");
+  for (const key of ["total", "scroll"]) row(key, summary[key]);
+  for (const [phase, data] of Object.entries(summary.usage)) {
+    if (
+      !/^(fresh|postIndex|existing|background|search1|settled\d+|recover\d+|cooldown|minimized)$/.test(
+        phase,
+      )
+    )
+      continue;
+    for (const [group, metrics] of Object.entries(data.groups))
+      row(mode + " " + phase + " " + group, metrics);
+  }
+  for (const item of desktop[mode].storage ?? []) row("Storage", item);
+}
+const search = read("search");
+for (const tier of search?.tiers ?? []) {
+  row(String(tier.count), tier);
+  row("Broad", tier.extendedMs?.broad);
+  if (tier.targetMisses?.length)
+    lines.push("- Search target missed " + tier.targetMisses.join(", "));
+  for (const family of ["searchMs", "extendedMs", "repeatMs"]) {
+    const entries = Object.entries(tier[family] ?? {}).filter(
+      ([, v]) => v?.p95,
+    );
+    if (entries.length)
+      row(
+        family + " p95",
+        Object.fromEntries(entries.map(([k, v]) => [k, v.p95])),
+      );
+  }
+}
+row("Physical", search?.physical);
+row("Concurrent search", search?.physical?.during);
+row("Sustained", search?.sustained);
+row("Text indexing", search?.sustained?.textDuration);
+const body = lines.join("\n") + "\n";
+console.log(body);
+if (process.env.GITHUB_STEP_SUMMARY)
+  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, body);
+
+// Keep actionable evidence available via the Checks API, even for readers
+// without access to the separate log storage service.
+if (process.env.GITHUB_ACTIONS === "true") {
+  const notice = (title, content) =>
+    console.log(
+      "::notice title=" +
+        title +
+        "::" +
+        content
+          .replaceAll("%", "%25")
+          .replaceAll("\r", "%0D")
+          .replaceAll("\n", "%0A"),
+    );
+  for (let i = 0; i < lines.length; i += 24)
+    notice(
+      "Validation and measurements " + (1 + i / 24),
+      lines.slice(i, i + 24).join("\n"),
+    );
+  if (
+    fs.existsSync("reports/validation.log") &&
+    (pending || read("validation")?.results.some((r) => r.result !== "PASSED"))
+  ) {
+    const diagnostics = fs
+      .readFileSync("reports/validation.log", "utf8")
+      .split(/\r?\n/)
+      .filter(
+        (line) =>
+          /^(?:perf:full |installer and cleanup |production window and exit |.*(?:[A-Za-z]+Error|assertion failed|Error: linking)|error(?:\[E\d+\])?:|[\w.]*Error:|thread '.+' panicked at|test [\w:]+ \.\.\. FAILED|.*\bfailed window|.*Error: Command failed:|.*\.ps1 : |.*\bfatal error:|session |soak |restart |.*\bfailed to bundle|.*bwrap:|.*\bBudget exceeded)/i.test(
+            line,
+          ) && !/https?:|token=|secret|authorization|password/i.test(line),
+      )
+      .map((s) => s.slice(0, 240));
+    notice(
+      "Validation diagnostics",
+      [
+        ...new Set(
+          diagnostics
+            .filter((line) => !/^(session|soak|restart) /.test(line))
+            .concat(diagnostics.slice(-6)),
+        ),
+      ]
+        .slice(0, 32)
+        .join("\n"),
+    );
+  }
+}

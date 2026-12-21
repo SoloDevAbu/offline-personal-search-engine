@@ -3,38 +3,48 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+const run = (tool, ...args) =>
+  execFileSync(tool, args, { stdio: "inherit", timeout: 180000 });
+const windows = (flag, file) =>
+  run(
+    "powershell.exe",
+    "-NoProfile",
+    "-NonInteractive",
+    "-File",
+    "scripts/packaging/smoke.ps1",
+    flag,
+    path.resolve(file),
+  );
+export function launch(binary) {
+  if (process.platform === "win32") return windows("-Binary", binary);
+  run("lipo", binary, "-verify_arch", "arm64");
+  run("swift", "scripts/packaging/smoke.swift", path.resolve(binary));
+}
+
 export function smoke(installer) {
-  const run = (tool, ...args) =>
-    execFileSync(tool, args, { stdio: "inherit", timeout: 120000 });
-  if (process.platform === "win32") {
-    run(
-      "powershell.exe",
-      "-NoProfile",
-      "-NonInteractive",
-      "-File",
-      "scripts/packaging/smoke.ps1",
-      path.resolve(installer),
-    );
-    return;
-  }
+  if (process.platform === "win32") return windows("-Installer", installer);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "offline-smoke-"));
   const mount = path.join(root, "volume");
   const app = path.join(root, "Installed.app");
-  run(
-    "hdiutil",
-    "attach",
-    "-readonly",
-    "-nobrowse",
-    "-mountpoint",
-    mount,
-    installer,
-  );
+  let mounted = false;
   try {
+    run(
+      "hdiutil",
+      "attach",
+      "-readonly",
+      "-nobrowse",
+      "-mountpoint",
+      mount,
+      installer,
+    );
+    mounted = true;
     run("ditto", path.join(mount, "Offline Personal Search Engine.app"), app);
-  } finally {
     run("hdiutil", "detach", mount);
+    mounted = false;
+    run("plutil", "-lint", path.join(app, "Contents/Info.plist"));
+    launch(path.join(app, "Contents/MacOS/offline-search"));
+  } finally {
+    if (mounted) run("hdiutil", "detach", mount);
+    fs.rmSync(root, { recursive: true });
   }
-  const binary = path.join(app, "Contents/MacOS/offline-search");
-  run("lipo", "-verify_arch", "arm64", binary);
-  run("swift", "scripts/packaging/smoke.swift", binary);
 }

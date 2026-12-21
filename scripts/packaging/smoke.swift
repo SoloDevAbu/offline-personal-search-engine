@@ -16,6 +16,7 @@ for _ in 0..<60 {
     }
     Thread.sleep(forTimeInterval: 0.5)
 }
+if visible { Thread.sleep(forTimeInterval: 2) }
 guard visible, NSRunningApplication(processIdentifier: pid)?.terminate() == true else {
     if process.isRunning { process.terminate() }
     fatalError("Installed application failed window or shutdown check")

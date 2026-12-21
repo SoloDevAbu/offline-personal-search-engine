@@ -9,7 +9,7 @@ const find = (s: string) => document.querySelector<HTMLElement>(s);
 async function until(ready: () => unknown) {
   const start = performance.now();
   while (!ready()) {
-    if (performance.now() - start > 12000) throw Error("Profile state timeout");
+    if (performance.now() - start > 30000) throw Error("Profile state timeout");
     await frame();
   }
 }
@@ -46,8 +46,56 @@ async function scroll(name: string, move: boolean) {
 export async function profile(mode: string, ipc: number) {
   const finish = () =>
     invoke("measured", { ipc, render: performance.now(), done: true });
+  if (mode === "picker") {
+    await invoke("add_folder", { suggestion: "" });
+    await signal("pickerClosed");
+    return finish();
+  }
+  if (mode === "os") {
+    await until(() => find(".inspector"));
+    input("revisiontoken5");
+    await until(() => find(".inspector h3")?.textContent === "Journal 42.txt");
+    const copy = find(".inspector button:last-child")!;
+    if (!navigator.clipboard) await signal("clipboardUnavailable");
+    if (navigator.userActivation?.isActive === false)
+      await signal("noActivation");
+    copy.click();
+    await wait(1000);
+    if (copy.textContent?.includes("Copied"))
+      await signal("clipboardAcknowledged");
+    if (document.body.textContent?.includes("Clipboard unavailable"))
+      await signal("clipboardDenied");
+    const result = await invoke<{ rows: { id: number; name: string }[] }>(
+      "search",
+      {
+        query: {
+          text: "revisiontoken5",
+          offset: 0,
+          sort: "relevance",
+          request: Math.floor(performance.timeOrigin) * 1000 + 100000,
+        },
+      },
+    );
+    if (result.rows.length !== 1 || result.rows[0].name !== "Journal 42.txt")
+      throw Error("Unexpected fixture");
+    for (const action of ["reveal", "open"]) {
+      await invoke("file_action", { action, id: result.rows[0].id }).then(
+        () => signal(action + "Accepted"),
+        () => signal(action + "Rejected"),
+      );
+    }
+    await signal("actionsDone");
+    return finish();
+  }
+  if (mode === "soak") {
+    await soak();
+    return finish();
+  }
   if (mode === "restart") {
     await until(() => find(".inspector"));
+    const [saved] = await snapshot();
+    if (saved.theme !== "Dark" || saved.total !== 1200)
+      throw Error("Settings or index lost");
     await signal("existing");
     await wait(10000);
     await signal("background");
@@ -172,4 +220,90 @@ export async function profile(mode: string, ipc: number) {
   }
   await signal("done");
   return finish();
+}
+
+type State = {
+  total: number;
+  theme: string;
+  locations: { id: number; state: string; errors: number }[];
+};
+const snapshot = () => invoke<[State, number]>("probe_state");
+async function complete() {
+  for (let i = 0; i < 300; i++) {
+    const [state] = await snapshot();
+    if (state.locations[0]?.state === "Completed" && state.total === 1200)
+      return state.locations[0].id;
+    await wait(100);
+  }
+  throw Error("Incomplete fixture");
+}
+async function soak() {
+  await until(() => find(".inspector"));
+  for (let round = 0; round < 6; round++) {
+    const id = await complete();
+    const control = (action: string) => invoke<State>("manage", { action, id });
+    await signal("change" + round);
+    // The harness changes only its generated files during this hidden interval.
+    await invoke("background");
+    await signal("cycle" + round);
+    await control("Rescan");
+    await complete();
+    input("revisiontoken" + round);
+    await until(() => find(".inspector")?.textContent?.includes("Journal 42"));
+    input("");
+    await until(() => document.querySelectorAll('[role="option"]').length > 2);
+    const filter = document.querySelector<HTMLSelectElement>(
+      '[aria-label="All types"]',
+    )!;
+    for (const value of ["type:document", ""]) {
+      counts();
+      filter.value = value;
+      filter.dispatchEvent(new Event("change", { bubbles: true }));
+      await until(() => performance.getEntriesByName("reply").length);
+      await frame();
+    }
+    const list = find(".list")!;
+    for (let i = 0; i < 32; i++) {
+      list.scrollTop = i * 86;
+      await frame();
+    }
+    document.querySelectorAll<HTMLElement>('[role="option"]')[1].click();
+    await frame();
+    find('nav [aria-label="Settings"]')!.click();
+    await until(() => find('[aria-label="Appearance"]'));
+    const theme = document.querySelector<HTMLSelectElement>(
+      '[aria-label="Appearance"]',
+    )!;
+    theme.value = round % 2 ? "Dark" : "Light";
+    theme.dispatchEvent(new Event("change", { bubbles: true }));
+    await until(() => find(".shell")?.dataset.theme === theme.value);
+    find('nav [aria-label="All Files"]')!.click();
+    await until(() => find(".inspector"));
+    await control("Rebuild");
+    if ((await control("Pause")).locations[0].state !== "Paused")
+      throw Error("Pause missed");
+    if ((await control("Cancel")).locations[0].state !== "Cancelled")
+      throw Error("Cancel missed");
+    if ((await control("Remove")).total !== 0) throw Error("Stale records");
+    await invoke("probe_folder");
+    await complete();
+    await until(() => find(".inspector"));
+    await wait(1500);
+    const [state, connections] = await snapshot();
+    if (
+      connections !== 2 ||
+      state.total !== 1200 ||
+      state.locations.length !== 1 ||
+      state.locations[0].errors
+    )
+      throw Error("Recovery failed");
+    await signal("recover" + round);
+    await report({ round, connections, records: state.total });
+    await wait(4500);
+  }
+  await signal("cooldown");
+  await wait(15000);
+  await signal("minimized");
+  await invoke("background", { minimize: true });
+  await signal("done");
 }
