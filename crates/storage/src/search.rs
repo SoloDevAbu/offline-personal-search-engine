@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod parser;
 use super::{Database, path};
 use chrono::{Days, Local, TimeZone};
 use rusqlite::{OptionalExtension, params_from_iter, types::Value};
