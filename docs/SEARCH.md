@@ -21,7 +21,7 @@ Use uppercase AND, OR and NOT. Lowercase words remain literal for compatibility.
 ## Fields and visual filters
 
 - `name:"annual report"` restricts matching to filenames. One- and two-character queries use a filename prefix. Longer terms use substring matches.
-- `content:"distributed systems"` searches extracted text with the existing Unicode word tokenizer. Punctuation may separate tokens. No access to original documents is required. Unsupported formats such as PDF and Office remain metadata-only.
+- `content:"distributed systems"` searches extracted text with the existing Unicode word tokenizer. Punctuation may separate tokens. No access to original documents is required. Unsupported formats such as Office documents remain metadata-only.
 - `path:"Projects/Client"` searches the parent directory string. Both slash directions work. This never adds a folder or reads an unindexed path.
 - `ext:jpg,png,webp` matches any listed extension without the dot. `type:image,video` matches either category. Other categories are document, audio, archive and other. Independent filters intersect. Use a single comma list or an explicit OR to request alternatives.
 - Use **Advanced → Indexed location** to restrict results by the folder's numeric membership, equivalent to `location:1` for location 1. A file can belong to multiple locations.
@@ -38,3 +38,16 @@ Exact names and stems generally come first, followed by prefixes, word boundarie
 An empty first page for one unquoted filename or everything term of 4–32 letters or digits may offer up to three corrections from matching filenames. Simple metadata filters still apply. An adjacent transposition, insertion, deletion or substitution costs one edit. Words of eight or more characters allow up to two edits. Indexed sampling is intentionally incomplete. No query changes until a suggestion is accepted.
 
 The combined request allows 512 UTF-8 bytes, eight text terms, 24 total operands, 64 lexical tokens, eight nested groups or negations and 12 values per list. Quoted phrases count as one text term. Use fewer filters or a narrower expression if a limit is reached.
+
+## PDF documents
+
+Embedded text in local PDFs participates in ordinary search, the file contents scope, Boolean expressions, ranking and filters. Try `ext:pdf "distributed systems"`, `content:"machine learning" ext:pdf`, `ext:pdf -draft`, `ext:pdf modified:month size:<10MB` or `path:"Research" content:"database architecture"`. Use `name:` or the filenames scope to exclude content matches.
+
+Results show one matching excerpt and its physical page or page span when available. Printed page labels may differ. The inspector lists the total when known. **Open file** uses your normal viewer and may open at its default page. **Reindex PDF** retries one eligible file when the indexer is idle. Use a rescan for a removed or renamed file.
+
+Existing indexed PDFs are upgraded automatically. See **Indexed Locations** to monitor, pause, resume or cancel the upgrade for this session. The next launch checks unfinished records. Setting the extraction cap to zero keeps only metadata. Changing it clears the current index and queues fresh scans, as for plain text.
+
+- Indexed means embedded text was read. Partial means some streams or fonts could not be decoded. Truncated means a text or page limit stopped extraction.
+- Protected documents are skipped even if a viewer opens them without prompting. Image-only documents have no extractable text. Mixed documents contribute only their text. OCR is unavailable.
+- Unsupported documents, damaged or unfinished files, input over 32 MiB, resource limits and inaccessible files retain file details where possible. Finish saving, reconnect the drive or replace a damaged original before retrying.
+- Fonts without useful mappings, text drawn as outlines, nested form content, unusual spacing and multi-column layouts can produce missing, joined, reordered or incorrect text. A successful parse cannot guarantee transcription accuracy.

@@ -10,7 +10,8 @@ Ctrl/Cmd + K or F focuses search. Use the arrow keys and Enter to apply a sugges
 
 - Try `report`, `project proposal`, `"distributed systems"`, `(invoice OR receipt) ext:pdf`, `name:"annual report" -draft` or `content:review modified:week`.
 - Use **Advanced** to choose a search scope, indexed location, file categories, extensions, size and date ranges. Chips show visual filters. **?** displays examples. See the [search guide](docs/SEARCH.md) for operators, limits, ranking and optional typo suggestions.
-- Plain text includes TXT, Markdown, CSV, JSON, XML and common code. UTF-8 and BOM-marked UTF-16 are supported. The default prefix is 256 KiB, configurable from 0 to 2048 KiB. Binary, malformed and unsupported content retains metadata. No PDF, Office or media parsing.
+- Plain text includes TXT, Markdown, CSV, JSON, XML and common code. UTF-8 and BOM-marked UTF-16 are supported. The default prefix is 256 KiB, configurable from 0 to 2048 KiB. Binary, malformed and unsupported content retains metadata. Office documents and media remain metadata-only.
+- Search embedded [PDF text](docs/SEARCH.md#pdf-documents) with `content:"machine learning" ext:pdf`. Page matches open the original document through your system viewer. Encrypted PDFs and scans without embedded text keep their file details. No OCR.
 
 Start with [environment setup](docs/ENVIRONMENT_SETUP.md). Run `pnpm run setup`, `pnpm verify` and `pnpm desktop:dev` at the repository root. The browser alone cannot access Rust.
 
