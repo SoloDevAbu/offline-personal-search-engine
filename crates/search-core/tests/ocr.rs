@@ -91,8 +91,8 @@ fn real_consent_mixed_pages_search_and_purge() {
     )
     .unwrap();
     let mut clipped = include_bytes!("../../../fixtures/ocr/single.pdf").to_vec();
-    let start = clipped.windows(6).position(|w| w == b"480 0 ").unwrap();
-    clipped[start] = b'9';
+    let start = clipped.windows(6).position(|w| w == b"480 12").unwrap();
+    clipped[start] = b'2';
     fs::write(root.join("clipped.pdf"), clipped).unwrap();
     let id = e.add(&root).unwrap();
     e.add(&other).unwrap();
