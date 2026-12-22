@@ -262,7 +262,7 @@ pub fn stable(p: &Path, m: &Metadata) -> bool {
             && now.len() == m.len()
     }) && p.canonicalize().ok().as_deref() == Some(p)
 }
-fn open(p: &Path, expected: &str) -> Option<fs::File> {
+pub(crate) fn open(p: &Path, expected: &str) -> Option<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]

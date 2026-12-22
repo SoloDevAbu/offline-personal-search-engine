@@ -39,3 +39,9 @@ opt-level = "s"
 opt-level = "s"
 [profile.release.package.lopdf]
 opt-level = "s"
+
+# Recognition must also meet bounded worker deadlines in debug integration tests.
+[profile.dev.package.tesseroxide]
+opt-level = 2
+[profile.release.package.tesseroxide]
+opt-level = "s"

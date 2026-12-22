@@ -1,0 +1,10 @@
+{
+  "light.png": "Payment successful\nInvoice number 4729\nGitHub Actions",
+  "dark.png": "Dashboard\nError 503: Service unavailable\nRetry request",
+  "code.webp": "const count = 1234;\nreturn count + 42;",
+  "alpha.png": "Transparent message",
+  "rotated.jpg": "Portrait receipt",
+  "faint.bmp": "Balance due 123.45",
+  "small.gif": "Network connection failed",
+  "scan.tiff": "Monthly invoice\nPayment received\nTotal 742.50"
+}
