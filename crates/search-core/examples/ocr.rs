@@ -25,6 +25,18 @@ fn main() {
     let count = root.read_dir().unwrap().count();
     let id = e.add(&root).unwrap();
     e.drain(|_| {}).unwrap();
+    let size = || {
+        let db = storage::Database::reader(&base.join("data/foundation.sqlite")).unwrap();
+        db.connection()
+            .query_row(
+                "SELECT page_size*(page_count-freelist_count)
+            FROM pragma_page_size,pragma_page_count,pragma_freelist_count",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    let pages = size();
     let start_bytes = e.snapshot().unwrap().bytes;
     println!("off");
     thread::sleep(Duration::from_secs(2));
@@ -54,6 +66,7 @@ fn main() {
     let hits = e.search(&query).unwrap().rows;
     assert_eq!(hits.len(), count);
     let growth = e.snapshot().unwrap().bytes as i64 - start_bytes as i64;
+    let allocated = size() - pages;
     let used = pdf::started() - workers;
     assert!(used < count);
     println!("on");
@@ -74,9 +87,23 @@ fn main() {
     e.ocr_control(OcrAction::Cancel).unwrap();
     e.interrupt().unwrap();
     let cancel = ms(start);
+    let state = e.snapshot().unwrap().ocr;
+    assert_eq!(state.state, "Cancelled");
+    assert_eq!(state.pending, 0);
     latency.sort_by(f64::total_cmp);
     println!(
         "{}",
-        serde_json::json!({"files":count,"elapsedMs":elapsed,"workers":used,"filesPerSec":count as f64*1000./elapsed,"dbBytes":growth,"unchangedMs":rescan,"cancelAndJoinMs":cancel,"searchCount":latency.len(),"searchP95Ms":latency[latency.len()*95/100]})
+        serde_json::json!({
+            "files":count,
+            "elapsedMs":elapsed,
+            "workers":used,
+            "filesPerSec":count as f64*1000./elapsed,
+            "dbAndWalBytes":growth,
+            "allocatedBytes":allocated,
+            "unchangedMs":rescan,
+            "cancelAndJoinMs":cancel,
+            "searchCount":latency.len(),
+            "searchP95Ms":latency[latency.len()*95/100]
+        })
     );
 }

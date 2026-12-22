@@ -10,6 +10,12 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+// Keep the extension disjunction inside the correlated lookup. Flattening
+// ocr_eligible into the outer range can scan every image for every window.
+const DISCOVER: &str = "INSERT OR IGNORE INTO ocr_jobs(file)
+    SELECT id FROM files WHERE id>? AND id<=?
+    AND EXISTS(SELECT 1 FROM ocr_eligible WHERE id=files.id)";
+
 #[derive(Serialize, Debug)]
 pub struct OcrStatus {
     pub enabled: bool,
@@ -39,8 +45,20 @@ pub enum OcrAction {
 }
 
 pub(super) fn status(db: &Connection) -> Result<OcrStatus> {
-    let mut s=db.prepare_cached("SELECT enabled,raster,scans,state,cursor IS NOT NULL,pending,completed FROM ocr_config")?
-      .query_row([],|r|Ok(OcrStatus{enabled:r.get(0)?,raster:r.get(1)?,scans:r.get(2)?,state:r.get(3)?,discovering:r.get(4)?,pending:r.get(5)?,completed:r.get(6)?,roots:vec![]}))?;
+    let sql =
+        "SELECT enabled,raster,scans,state,cursor IS NOT NULL,pending,completed FROM ocr_config";
+    let mut s = db.prepare_cached(sql)?.query_row([], |r| {
+        Ok(OcrStatus {
+            enabled: r.get(0)?,
+            raster: r.get(1)?,
+            scans: r.get(2)?,
+            state: r.get(3)?,
+            discovering: r.get(4)?,
+            pending: r.get(5)?,
+            completed: r.get(6)?,
+            roots: vec![],
+        })
+    })?;
     if s.enabled {
         s.roots = db
             .prepare_cached("SELECT location FROM ocr_roots ORDER BY location")?
@@ -206,7 +224,9 @@ impl Engine {
                 tx.execute_batch("UPDATE ocr_config SET state='Cancelled',cursor=NULL; DELETE FROM ocr_jobs WHERE status='Pending'")?;
             }
             Resume => {
-                tx.execute("UPDATE ocr_jobs SET status='Pending' WHERE status IN ('Worker unavailable','Model unavailable')",[])?;
+                if prior.state == "Unavailable" {
+                    tx.execute("UPDATE ocr_jobs SET status='Pending' WHERE status IN ('Worker unavailable','Model unavailable')",[])?;
+                }
                 tx.execute("UPDATE ocr_config SET state='Running',cursor=CASE WHEN state='Cancelled' THEN 0 ELSE cursor END",[])?;
             }
             Retry { id } => {
@@ -250,22 +270,45 @@ impl Engine {
                 |r| r.get(0),
             )?;
             if let Some(last) = last {
-                tx.execute("INSERT OR IGNORE INTO ocr_jobs(file) SELECT id FROM ocr_eligible WHERE id>? AND id<=?",(after,last))?;
+                tx.prepare_cached(DISCOVER)?.execute((after, last))?;
             }
             tx.execute("UPDATE ocr_config SET cursor=?", [last])?;
             tx.commit()?;
             return Ok(Next::Seeded);
         }
-        let item=db.prepare_cached("SELECT f.id,j.job,f.path,f.identity,f.stamp,f.size,l.id,l.generation,l.root,l.anchor,s.cap,s.exclusions,f.ext='pdf',f.status,
+        let next = "SELECT f.id,j.job,f.path,f.identity,f.stamp,f.size,l.id,l.generation,
+         l.root,l.anchor,s.cap,s.exclusions,f.ext='pdf',f.status,
          coalesce((SELECT length(CAST(body AS BLOB)) FROM docs WHERE rowid=f.id),0)
          FROM ocr_jobs j INDEXED BY ocr_pending CROSS JOIN files f ON f.id=j.file CROSS JOIN links k ON k.file=j.file
          JOIN ocr_roots o ON o.location=k.location JOIN locations l ON l.id=o.location CROSS JOIN settings s
-         WHERE j.status='Pending' AND l.enabled AND s.cap>0 ORDER BY j.job LIMIT 1")?.query_row([],|r|{
-            let cap:usize=r.get(10)?;
-            Ok(JobInfo{file:r.get(0)?,job:r.get(1)?,path:path(r.get(2)?),identity:r.get(3)?,stamp:r.get(4)?,size:r.get(5)?,
-                spec:live::Spec{id:r.get(6)?,epoch:r.get(7)?,root:path(r.get(8)?),anchor:r.get(9)?,cap,rules:r.get(11)?,images:false,data:self.file.parent().unwrap().into()},
-                pdf:r.get(12)?,status:r.get(13)?,remaining:cap.saturating_sub(r.get(14)?).min(256<<10)})
-        }).optional()?;
+         WHERE j.status='Pending' AND l.enabled AND s.cap>0 ORDER BY j.job LIMIT 1";
+        let item = db
+            .prepare_cached(next)?
+            .query_row([], |r| {
+                let cap: usize = r.get(10)?;
+                Ok(JobInfo {
+                    file: r.get(0)?,
+                    job: r.get(1)?,
+                    path: path(r.get(2)?),
+                    identity: r.get(3)?,
+                    stamp: r.get(4)?,
+                    size: r.get(5)?,
+                    spec: live::Spec {
+                        id: r.get(6)?,
+                        epoch: r.get(7)?,
+                        root: path(r.get(8)?),
+                        anchor: r.get(9)?,
+                        cap,
+                        rules: r.get(11)?,
+                        images: false,
+                        data: self.file.parent().unwrap().into(),
+                    },
+                    pdf: r.get(12)?,
+                    status: r.get(13)?,
+                    remaining: cap.saturating_sub(r.get(14)?).min(256 << 10),
+                })
+            })
+            .optional()?;
         Ok(item.map_or(Next::End, |job| Next::Job(Box::new(job))))
     }
 
@@ -314,17 +357,42 @@ impl Engine {
             if stop() {
                 break;
             }
-            if tx.execute("UPDATE ocr_jobs SET status=?,digest=? WHERE file=? AND job=? AND status='Pending' AND EXISTS(
+            let commit="UPDATE ocr_jobs SET status=?,digest=? WHERE file=? AND job=? AND status='Pending' AND EXISTS(
               SELECT 1 FROM locations l JOIN ocr_roots o ON l.id=o.location JOIN links k USING(location)
               JOIN files f ON k.file=f.id CROSS JOIN settings s CROSS JOIN ocr_config c
               WHERE l.id=? AND l.enabled AND l.generation=? AND f.id=? AND f.path=? AND f.identity=? AND f.stamp=? AND f.size=?
-              AND s.cap=? AND c.enabled AND c.state='Running' AND c.profile=?)",params![reading.state,reading.hash,item.file,item.job,item.spec.id,item.spec.epoch,item.file,key(&item.path),item.identity,item.stamp,item.size,item.spec.cap,PROFILE])?!=0{
-                if !reading.text.trim().is_empty(){
-                    tx.execute("INSERT INTO recognized(rowid,body) VALUES(?,?)",(item.file,reading.text))?;
+              AND s.cap=? AND c.enabled AND c.state='Running' AND c.profile=?)";
+            let changed = tx.prepare_cached(commit)?.execute(params![
+                reading.state,
+                reading.hash,
+                item.file,
+                item.job,
+                item.spec.id,
+                item.spec.epoch,
+                item.file,
+                key(&item.path),
+                item.identity,
+                item.stamp,
+                item.size,
+                item.spec.cap,
+                PROFILE
+            ])?;
+            if changed != 0 {
+                if !reading.text.trim().is_empty() {
+                    tx.execute(
+                        "INSERT INTO recognized(rowid,body) VALUES(?,?)",
+                        (item.file, reading.text),
+                    )?;
                 }
-                if matches!(reading.state.as_str(),"Model unavailable"|"Worker unavailable"){tx.execute("UPDATE ocr_config SET state='Unavailable'",[])?;self.ocr.running.store(false,Ordering::Release);}
+                if matches!(
+                    reading.state.as_str(),
+                    "Model unavailable" | "Worker unavailable"
+                ) {
+                    tx.execute("UPDATE ocr_config SET state='Unavailable'", [])?;
+                    self.ocr.running.store(false, Ordering::Release);
+                }
                 tx.commit()?;
-                self.bump([true,item.pdf,!item.pdf,false,false,false,false]);
+                self.bump([true, item.pdf, !item.pdf, false, false, false, false]);
             }
         }
         Ok(())
@@ -410,5 +478,25 @@ impl Engine {
         self.db.lock().unwrap().connection().query_row(
           "SELECT body FROM recognized WHERE rowid=? AND EXISTS(SELECT 1 FROM ocr_eligible WHERE id=?)",
           (id,id),|r|r.get::<_,String>(0).map(|s|s.replace('\x0c',"\n")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn discovery_seeks_only_the_current_file_window() {
+        let t = tempfile::tempdir().unwrap();
+        let db = storage::Database::open(&t.path().join("index")).unwrap();
+        let plan = db
+            .connection()
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", super::DISCOVER))
+            .unwrap()
+            .query_map((500, 756), |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join("\n");
+        assert!(plan.contains("rowid>? AND rowid<?"), "{plan}");
+        assert!(!plan.contains("MULTI-INDEX OR"), "{plan}");
     }
 }
