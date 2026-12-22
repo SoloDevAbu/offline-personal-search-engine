@@ -85,6 +85,15 @@ fn real_consent_mixed_pages_search_and_purge() {
         include_bytes!("../../../fixtures/images/blank.png"),
     )
     .unwrap();
+    fs::write(
+        root.join("oversized.png"),
+        include_bytes!("../../../fixtures/images/oversize.png"),
+    )
+    .unwrap();
+    let mut clipped = include_bytes!("../../../fixtures/ocr/single.pdf").to_vec();
+    let start = clipped.windows(6).position(|w| w == b"480 0 ").unwrap();
+    clipped[start] = b'9';
+    fs::write(root.join("clipped.pdf"), clipped).unwrap();
     let id = e.add(&root).unwrap();
     e.add(&other).unwrap();
     e.drain(|_| {}).unwrap();
@@ -92,6 +101,14 @@ fn real_consent_mixed_pages_search_and_purge() {
     assert!(hits(&e, "ocr:payment").is_empty());
     consent(&e, vec![id]);
     ready(&e);
+    assert_eq!(
+        hits(&e, "name:oversized")[0].ocr.as_deref(),
+        Some("Invalid or unsupported")
+    );
+    assert_eq!(
+        hits(&e, "name:clipped")[0].ocr.as_deref(),
+        Some("Unsupported layout")
+    );
     let selected = hits(&e, "ocr:\"GitHub Actions\" color:blue");
     assert_eq!(selected.len(), 1);
     let hit = &selected[0];
@@ -188,6 +205,9 @@ fn live_replacements_do_not_retain_recognized_text() {
     fs::create_dir(&root).unwrap();
     let id = e.add(&root).unwrap();
     e.drain(|_| {}).unwrap();
+    e.configure_images("System", 1 << 20, "", Some(false))
+        .unwrap();
+    e.drain(|_| {}).unwrap();
     consent(&e, vec![id]);
     ready(&e);
     e.control(id, Action::Watch).unwrap();
@@ -204,5 +224,17 @@ fn live_replacements_do_not_retain_recognized_text() {
     until(&e, || hits(&e, "name:renamed ocr:error").len() == 1);
     fs::remove_file(root.join("renamed.png")).unwrap();
     until(&e, || hits(&e, "ocr:error").is_empty());
+    put(&root, "scans.pdf");
+    until(&e, || hits(&e, "ocr:payment ext:pdf").len() == 1);
+    fs::write(
+        root.join("scans.pdf"),
+        include_bytes!("../../../fixtures/ocr/mixed.pdf"),
+    )
+    .unwrap();
+    until(&e, || {
+        hits(&e, "ocr:github").is_empty()
+            && hits(&e, "ocr:monthly").first().and_then(|h| h.page) == Some(2)
+            && hits(&e, "content:original").len() == 1
+    });
     e.interrupt().unwrap();
 }

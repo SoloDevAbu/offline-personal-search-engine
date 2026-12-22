@@ -287,6 +287,7 @@ impl Engine {
             Action::Unwatch => "UPDATE locations SET live=0,live_epoch=live_epoch+1 WHERE id=?",
             Action::Remove => "DELETE FROM locations WHERE id=?",
             Action::Disable => {
+                tx.execute("DELETE FROM ocr_roots WHERE location=?", [id])?;
                 tx.execute("DELETE FROM links WHERE location=?", [id])?;
                 "UPDATE locations SET enabled=0,live=0,live_epoch=live_epoch+1,state='Cancelled',generation=generation+1 WHERE id=?"
             }

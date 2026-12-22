@@ -206,6 +206,7 @@ impl Engine {
                 tx.execute_batch("UPDATE ocr_config SET state='Cancelled',cursor=NULL; DELETE FROM ocr_jobs WHERE status='Pending'")?;
             }
             Resume => {
+                tx.execute("UPDATE ocr_jobs SET status='Pending' WHERE status IN ('Worker unavailable','Model unavailable')",[])?;
                 tx.execute("UPDATE ocr_config SET state='Running',cursor=CASE WHEN state='Cancelled' THEN 0 ELSE cursor END",[])?;
             }
             Retry { id } => {
@@ -279,15 +280,15 @@ impl Engine {
                 self.revision.load(Ordering::Acquire) != revision
                     || self.ocr.shutdown.load(Ordering::Acquire)
             };
-            if last.elapsed() > Duration::from_millis(250) {
-                self.notify_ocr();
-                last = Instant::now();
-            }
             if self.indexing.try_lock().is_err() {
                 // Ordinary scanning and live updates get the next slot.
                 drop(process.take());
                 thread::sleep(Duration::from_millis(80));
                 continue;
+            }
+            if last.elapsed() > Duration::from_millis(250) {
+                self.notify_ocr();
+                last = Instant::now();
             }
             let item = match self.next_recognition()? {
                 Next::End => break,
@@ -321,7 +322,7 @@ impl Engine {
                 if !reading.text.trim().is_empty(){
                     tx.execute("INSERT INTO recognized(rowid,body) VALUES(?,?)",(item.file,reading.text))?;
                 }
-                if reading.state=="Model unavailable"{tx.execute("UPDATE ocr_config SET state='Unavailable'",[])?;self.ocr.running.store(false,Ordering::Release);}
+                if matches!(reading.state.as_str(),"Model unavailable"|"Worker unavailable"){tx.execute("UPDATE ocr_config SET state='Unavailable'",[])?;self.ocr.running.store(false,Ordering::Release);}
                 tx.commit()?;
                 self.bump([true,item.pdf,!item.pdf,false,false,false,false]);
             }

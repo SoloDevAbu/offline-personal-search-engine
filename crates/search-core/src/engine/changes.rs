@@ -128,7 +128,28 @@ impl Work<'_> {
                 }
             }
             self.unreadable |= entry.status == "Unreadable";
-            if !(force && is_photo(p) && !self.spec.images) && let Some(id)=known && self.engine.db.lock().unwrap().connection().prepare_cached(
+            // OCR is independent of palette extraction. A same-stamp image
+            // write still invalidates text, but duplicate events can reuse it.
+            let mut changed_ocr = false;
+            if force
+                && is_photo(p)
+                && !self.spec.images
+                && let Some(id) = known
+            {
+                let digest = self
+                    .engine
+                    .db
+                    .lock()
+                    .unwrap()
+                    .connection()
+                    .prepare_cached("SELECT coalesce(digest,'') FROM ocr_jobs WHERE file=?")?
+                    .query_row([id], |r| r.get::<_, String>(0))
+                    .optional()?;
+                changed_ocr = digest.is_some_and(|hash| {
+                    !matches_parsed(p, m, &format!("IMG1|0|{hash}|Indexed"), self.active)
+                });
+            }
+            if !changed_ocr && let Some(id)=known && self.engine.db.lock().unwrap().connection().prepare_cached(
                 "SELECT status=? AND (SELECT body FROM docs WHERE rowid=?) IS ? FROM files WHERE id=?")?.query_row(params![entry.status,id,&entry.text,id], |r|r.get::<_,bool>(0))? {
                 self.batch.push(Item::Known(id));
             } else {

@@ -59,7 +59,13 @@ pub fn init() {
             std::process::exit(2);
         });
         let result = if ocr {
-            crate::ocr::worker()
+            thread::Builder::new()
+                .stack_size(8 << 20)
+                .spawn(crate::ocr::worker)
+                .and_then(|job| {
+                    job.join()
+                        .unwrap_or_else(|_| Err(std::io::ErrorKind::InvalidData.into()))
+                })
         } else if images {
             crate::photos::worker()
         } else {

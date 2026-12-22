@@ -4,14 +4,86 @@ use super::{GrayImage, Provider};
 use lopdf::{Document, LoadOptions, Object, ObjectId, content::Content};
 const MAX: usize = 24 << 20;
 
+// Deliberately reject masks, annotations, optional layers, clipping and
+// off-page pixels. This path cannot simulate a general PDF renderer.
+fn media(doc: &Document, mut id: ObjectId) -> Option<[f32; 4]> {
+    let mut area = None;
+    let mut crop = None;
+    for _ in 0..32 {
+        let d = doc.get_dictionary(id).ok()?;
+        if d.has(b"Annots")
+            || d.has(b"Group")
+            || d.has(b"OC")
+            || (d.has(b"Rotate") && d.get(b"Rotate").ok()?.as_i64().ok()? != 0)
+        {
+            return None;
+        }
+        let bounds = |key: &[u8]| -> Option<[f32; 4]> {
+            let [x, y, right, top] = d.get(key).ok()?.as_array().ok()?.as_slice() else {
+                return None;
+            };
+            Some([
+                x.as_float().ok()?,
+                y.as_float().ok()?,
+                right.as_float().ok()?,
+                top.as_float().ok()?,
+            ])
+        };
+        if area.is_none() && d.has(b"MediaBox") {
+            area = Some(bounds(b"MediaBox")?)
+        }
+        if crop.is_none() && d.has(b"CropBox") {
+            crop = Some(bounds(b"CropBox")?)
+        }
+        if !d.has(b"Parent") {
+            return if crop.is_none() || crop == area {
+                area
+            } else {
+                None
+            };
+        }
+        id = d.get(b"Parent").ok()?.as_reference().ok()?;
+    }
+    None
+}
+
 fn scan(doc: &Document, id: ObjectId) -> Option<GrayImage> {
     let data = doc.get_page_content_with_limit(id, 1 << 20).ok()?;
     let ops = Content::decode(&data).ok()?;
+    let [left, bottom, right, top] = media(doc, id)?;
     let mut name = None;
+    let mut transform = false;
+    let mut saved = false;
     for op in ops.operations {
         match op.operator.as_str() {
-            "Do" if name.is_none() => name = Some(op.operands.first()?.as_name().ok()?.to_vec()),
-            "q" | "Q" | "cm" | "gs" => (),
+            "Do" if transform && name.is_none() => {
+                name = Some(op.operands.first()?.as_name().ok()?.to_vec())
+            }
+            "q" if !saved && !transform => saved = true,
+            "Q" if saved && name.is_some() => saved = false,
+            "cm" if !transform => {
+                let [w, a, b, h, x, y] = op.operands.as_slice() else {
+                    return None;
+                };
+                let (w, h, x, y) = (
+                    w.as_float().ok()?,
+                    h.as_float().ok()?,
+                    x.as_float().ok()?,
+                    y.as_float().ok()?,
+                );
+                if !(a.as_float().ok()? == 0.
+                    && b.as_float().ok()? == 0.
+                    && x >= left
+                    && y >= bottom
+                    && x + w <= right + 0.01
+                    && y + h <= top + 0.01
+                    && w >= 1.
+                    && h >= 1.)
+                {
+                    return None;
+                }
+                transform = true;
+            }
             _ => return None,
         }
     }
@@ -28,9 +100,17 @@ fn scan(doc: &Document, id: ObjectId) -> Option<GrayImage> {
         .ok()?;
     let d = &stream.dict;
     if d.get(b"Subtype").ok()?.as_name().ok()? != b"Image"
-        || [b"SMask".as_slice(), b"Mask", b"ImageMask", b"Decode", b"F"]
-            .iter()
-            .any(|k| d.has(k))
+        || [
+            b"SMask".as_slice(),
+            b"Mask",
+            b"ImageMask",
+            b"Decode",
+            b"F",
+            b"OC",
+            b"Alternates",
+        ]
+        .iter()
+        .any(|k| d.has(k))
     {
         return None;
     }
@@ -45,14 +125,17 @@ fn scan(doc: &Document, id: ObjectId) -> Option<GrayImage> {
         Some(Object::Array(a)) if a.len() == 1 => a[0].as_name().ok()?,
         Some(f) => f.as_name().ok()?,
     };
-    if filter == b"DCTDecode" {
-        let im = super::raster(&stream.content)?;
-        return (im.dimensions() == (w, h)).then_some(im);
-    }
     if number(b"BitsPerComponent")? != 8 {
         return None;
     }
     let space = d.get(b"ColorSpace").ok()?.as_name().ok()?;
+    if filter == b"DCTDecode"
+        && matches!(space, b"DeviceRGB" | b"DeviceGray")
+        && stream.content.starts_with(&[255, 216])
+    {
+        let im = super::raster(&stream.content)?;
+        return (im.dimensions() == (w, h)).then_some(im);
+    }
     let bytes = match filter {
         b"" => stream.content.clone(),
         b"FlateDecode" => stream.decompressed_content_with_limit(MAX).ok()?,
