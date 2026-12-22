@@ -326,11 +326,22 @@ it("routes suggestion keys before file actions and dismisses controls first", as
 it("offers explicit typo corrections and locally indexed extensions", async () => {
   const u = userEvent.setup();
   render(<App />);
-  vi.mocked(invoke).mockImplementation(async (n) =>
-    n === "extensions"
-      ? ["md", "txt"]
-      : { ...page, rows: [], terms: ["inovice"], corrections: ["invoice"] },
-  );
+  vi.mocked(invoke).mockImplementation(async (n, args) => {
+    if (n === "extensions") return ["md", "txt"];
+    // Only the misspelled filename has a correction. A late search for
+    // an operator must not replace the completion list between keystrokes.
+    if (
+      n === "search" &&
+      (args as { query: { text: string } }).query.text === "inovice"
+    )
+      return {
+        ...page,
+        rows: [],
+        terms: ["inovice"],
+        corrections: ["invoice"],
+      };
+    return { ...page, rows: [], terms: [], corrections: [] };
+  });
   const field = screen.getByLabelText("Search files") as HTMLInputElement;
   await u.type(field, "inovice");
   await screen.findByText("Did you mean invoice?");
@@ -342,6 +353,12 @@ it("offers explicit typo corrections and locally indexed extensions", async () =
   await screen.findByText("ext:md");
   await u.keyboard("{ArrowDown}{Enter}");
   expect(field.value).toBe("ext:md");
+  await u.clear(field);
+  await u.type(field, "color:bl");
+  await screen.findByRole("option", { name: "color:blue" });
+  await u.keyboard("{ArrowDown}{Enter}");
+  expect(field.value).toBe("color:blue");
+  expect(invoke).not.toHaveBeenCalledWith("file_action", expect.anything());
 });
 
 it("displays PDF page spans and requests a targeted retry by ID", async () => {
