@@ -1,4 +1,4 @@
-// Real compressed PDF and Office extraction, separate from the database-only workload.
+// Real image, PDF and Office extraction, separate from the database-only workload.
 use search_core::{Action::*, Engine, pdf};
 use std::{
     env,
@@ -23,8 +23,17 @@ fn main() {
         })
         .unwrap()
     };
-    let office = env::args_os().nth(2).is_some();
-    let groups: &[(&str, u32)] = if office {
+    let mode = env::args().nth(2).unwrap_or_default();
+    let office = mode == "office";
+    let images = mode == "images";
+    let groups: &[(&str, u32)] = if images {
+        &[
+            ("vectors", 0),
+            ("icons", 0),
+            ("raster", 0),
+            ("largephotos", 0),
+        ]
+    } else if office {
         &[
             ("docxsmall", 0),
             ("docxmedium", 0),
@@ -41,13 +50,18 @@ fn main() {
         &[("small", 1), ("medium", 16), ("large", 128)]
     };
     let ext = if office { "pdf,docx,xlsx,pptx" } else { "pdf" };
-    let concurrent = format!("ext:{ext} (content:library OR name:guide) -draft");
+    let concurrent = if images {
+        "type:image color:blue width:>=32".into()
+    } else {
+        format!("ext:{ext} (content:library OR name:guide) -draft")
+    };
     for &(name, pages) in groups {
         let base_bytes = e.snapshot().unwrap().bytes;
         let root = base.join(name);
         let count = root.read_dir().unwrap().count();
         let id = e.add(&root).unwrap();
         let mut times = vec![];
+        let started = pdf::started();
         let start = Instant::now();
         thread::scope(|scope| {
             let scan = scope.spawn(|| e.drain(|_| {}).unwrap());
@@ -63,15 +77,38 @@ fn main() {
             scan.join().unwrap();
         });
         let latency = ms(start);
-        let found = query(&format!("path:{name} ext:{ext} content:finalsection"));
-        assert_eq!(found.rows.len(), count);
-        for hit in found.rows {
-            if office {
-                assert!(hit.location.is_some() || hit.page.is_some());
-            } else {
-                assert_eq!(hit.page, Some(pages));
+        if images {
+            println!("{name} workers {}", pdf::started() - started);
+            let mut offset = 0;
+            loop {
+                let result = e
+                    .search(&Query {
+                        text: format!("path:{name} width:>=1"),
+                        offset,
+                        ..Default::default()
+                    })
+                    .unwrap();
+                offset += result.rows.len() as u32;
+                for hit in result.rows {
+                    let p = hit.image.unwrap();
+                    assert!(p.format == "SVG" || !p.palette.is_empty());
+                }
+                if !result.more {
+                    break;
+                }
             }
-            assert_eq!(hit.status, "Indexed");
+            assert_eq!(offset as usize, count);
+        } else {
+            let found = query(&format!("path:{name} ext:{ext} content:finalsection"));
+            assert_eq!(found.rows.len(), count);
+            for hit in found.rows {
+                if office {
+                    assert!(hit.location.is_some() || hit.page.is_some());
+                } else {
+                    assert_eq!(hit.page, Some(pages));
+                }
+                assert_eq!(hit.status, "Indexed");
+            }
         }
         let before = pdf::started();
         e.control(id, Rescan).unwrap();
@@ -90,12 +127,12 @@ fn main() {
             e.snapshot().unwrap().bytes.saturating_sub(base_bytes)
         );
         println!("{name} msPerDoc {}", latency / count as f64);
-        if !office {
+        if !office && !images {
             println!("{name} pagesPerDoc {pages}");
             println!("{name} msPerPage {}", latency / count as f64 / pages as f64);
         }
         println!("{name} docsPerSec {}", count as f64 * 1000. / latency);
-        if name == "large" || name == "mixed" {
+        if matches!(name, "large" | "mixed" | "largephotos") {
             e.control(id, Rebuild).unwrap();
             thread::scope(|scope| {
                 let scan = scope.spawn(|| e.drain(|_| {}).unwrap());

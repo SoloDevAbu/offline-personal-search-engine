@@ -60,7 +60,31 @@ fn generate(file: &Path, start: usize, end: usize) {
                 )
             });
             let entry = Entry {
-                image: None,
+                image: (cat == "image").then(|| {
+                    use storage::images::{Photo, Swatch};
+                    let color = (i as u32).wrapping_mul(0x9e3779b1) & 0xffffff;
+                    Box::new(Photo {
+                        format: ext.to_ascii_uppercase(),
+                        width: if i % 3 == 0 { 1920 } else { 640 },
+                        height: 480,
+                        rotation: 1,
+                        transparent: Some(false),
+                        animated: Some(false),
+                        frames: Some(1),
+                        brightness: Some(64),
+                        palette: vec![
+                            Swatch {
+                                rgb: if i % 97 == 1 { 0xff } else { color },
+                                weight: 7500,
+                            },
+                            Swatch {
+                                rgb: color ^ 0xffffff,
+                                weight: 2500,
+                            },
+                        ],
+                        ..Default::default()
+                    })
+                }),
                 path: path.into(),
                 size: ((i * 7919) % 50000000) as i64,
                 stamp: (1700000000 + i as i64 * 31) * 1000000000,
@@ -442,6 +466,13 @@ fn sustained() {
 fn advanced(file: &Path, n: usize, times: usize) {
     let db = Database::reader(file).unwrap();
     for (label, text, sort, offset) in [
+        ("palette", "color:blue", "relevance", 0),
+        (
+            "visual",
+            "width:>=640 color:#0000ff type:image orientation:landscape ext:jpg",
+            "relevance",
+            0,
+        ),
         ("and", "content:weekly AND name:report", "relevance", 0),
         ("or", "name:report OR name:proposal", "relevance", 0),
         ("exclude", "report -draft", "relevance", 0),
