@@ -54,6 +54,7 @@ fn invalidate(changed: &mut [bool; 7], category: &str) {
 struct Work<'a> {
     engine: &'a Engine,
     spec: &'a Spec,
+    parsers: crate::photos::Batch,
     active: &'a dyn Fn() -> bool,
     progress: &'a mut dyn FnMut(),
     batch: Vec<Item>,
@@ -82,8 +83,7 @@ impl Work<'_> {
         if let Some(id) = known
             && stamp(m) != 0
             && (!force
-                || (is_document(p)
-                    && self.spec.cap > 0
+                || (((is_document(p) && self.spec.cap > 0) || (is_photo(p) && self.spec.images))
                     && p.canonicalize().ok().as_deref() == Some(p)
                     && {
                         let status = self.engine.db.lock().unwrap().connection().query_row(
@@ -91,7 +91,7 @@ impl Work<'_> {
                             [id],
                             |r| r.get::<_, String>(0),
                         )?;
-                        matches_document(p, m, &status, self.active)
+                        matches_parsed(p, m, &status, self.active)
                     }))
         {
             self.batch.push(Item::Known(id))
@@ -100,14 +100,31 @@ impl Work<'_> {
                 return Err(Error::InvalidQuery);
             }
             self.validate()?;
-            let mut entry = extract(p, m, self.spec.cap, || !(self.active)());
+            let mut entry = extract(
+                p,
+                m,
+                self.spec.cap,
+                self.spec.images,
+                &mut self.parsers,
+                || !(self.active)(),
+            );
             // A direct write may arrive before the document trailer has landed.
-            if is_document(p) && (entry.status.ends_with("|Failed") || entry.status == "Unreadable")
+            if is_parsed(p)
+                && (entry.status.ends_with("|Failed")
+                    || entry.status.ends_with("|Color unavailable")
+                    || entry.status == "Unreadable")
             {
                 std::thread::sleep(Duration::from_millis(120));
                 self.validate()?;
                 if stable(p, m) {
-                    entry = extract(p, m, self.spec.cap, || !(self.active)());
+                    entry = extract(
+                        p,
+                        m,
+                        self.spec.cap,
+                        self.spec.images,
+                        &mut self.parsers,
+                        || !(self.active)(),
+                    );
                 }
             }
             self.unreadable |= entry.status == "Unreadable";
@@ -272,6 +289,7 @@ impl Engine {
         let mut work = Work {
             engine: self,
             spec: &spec,
+            parsers: Default::default(),
             active,
             progress,
             batch: Vec::new(),

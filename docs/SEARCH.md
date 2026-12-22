@@ -67,3 +67,30 @@ In **Indexed Locations**, pause, resume or cancel the shared document upgrade. U
 - Word paragraph numbers include empty paragraphs. Section material follows the main text. Visual layout, floating shapes, tracked changes, inherited styles and automatic numbering can differ from the authoring application.
 - Excel uses stored values. Common date and date-time formats use calendar dates. Other formats may show raw numbers. Cached results can be stale. Formulas without cached results contribute no value. Counts refer to visible sheet entries. Hidden slides retain their positions in the presentation count.
 - Legacy DOC, XLS and PPT, macro-enabled formats and embedded objects have no content extraction. Images, charts, masters, animations and visual layout are outside text search. No Office installation is required.
+
+## Images
+
+Open **Advanced → Image colors and dimensions** to pick a swatch, enter a six-digit hex value, change tolerance and select image attributes. Choose **Taken** in the date field for capture dates. Applied filters appear as removable chips and narrow the entire typed expression. In the inspector, choose a color to search or **Copy** to copy its hex value. The first color has the largest estimated share.
+
+| Example                                       | Meaning                                                               |
+| --------------------------------------------- | --------------------------------------------------------------------- |
+| `type:image color:blue,green`                 | Either color in any palette slot                                      |
+| `dominant:purple`                             | Largest estimated color only                                          |
+| `color:#FF5733~0`                             | Exact stored RGB. Omit ~0 for similarity                              |
+| `(color:red OR color:orange) ext:jpg`         | Combine color with existing Boolean filters                           |
+| `color:blue width:>=1920 height:<1080`        | Display dimensions in pixels after EXIF orientation                   |
+| `dimensions:1920x1080` or `ratio:16:9`        | Exact dimensions or exact proportions                                 |
+| `orientation:portrait -grayscale:true`        | Also supports landscape and square                                    |
+| `ext:png transparent:true`                    | Some transparency on the sampled canvas                               |
+| `animated:true brightness:dark`               | Animated with average brightness below 50%. Use light for 50% or more |
+| `camera:"Canon" taken:2026-01-01..2026-12-31` | Camera make or model substring and inclusive capture days             |
+
+Color tolerance defaults to 12. Values 1 through 30 represent hundredths of OKLab distance. Larger values broaden the search. Relevance favors closer and more prevalent shades. Try red, orange, yellow, green, teal, cyan, aqua, blue, navy, purple, violet, pink, magenta, brown, black, gray, grey or white. Commas mean alternatives. Two separate color filters require both. An unknown image attribute does not match a positive true or false test.
+
+| Input                                     | Local analysis                                                                                                                                                              |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| JPG, JPEG, PNG, WebP, GIF, BMP, TIF, TIFF | Detect actual format, read dimensions and supported metadata, analyze the first canvas, poster or TIFF page. Report GIF, WebP and PNG frame counts up to 256 when available |
+| SVG                                       | Explicit positive integer dimensions in pixels or unitless. No layout, script execution, external resources or palette                                                      |
+| HEIC, HEIF, AVIF and unsupported inputs   | Filesystem details only                                                                                                                                                     |
+
+EXIF capture day uses the camera's recorded calendar date without timezone conversion. Only supported tags are shown. Missing EXIF, large images, damaged files and fully transparent images can leave some details unavailable. Use **Reindex image** on an eligible result to retry. Existing images upgrade in the background, with shared pause and cancel controls in **Indexed Locations**.

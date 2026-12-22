@@ -58,13 +58,19 @@ async fn pdf_control(
 
 #[tauri::command]
 async fn retry_pdf(app: tauri::AppHandle, id: i64) -> CommandResult<()> {
-    tauri::async_runtime::spawn_blocking(move ||{
-        let engine=app.state::<Index>();
-        engine.retry_pdf(id).map_err(|_|"Check that the document is available, text indexing is enabled and the indexer is idle.")?;
-        let snapshot=engine.snapshot().map_err(|_|"Cannot read index")?;
-        if let Some(channel)=app.state::<Updates>().lock().unwrap().as_ref(){let _=channel.send(snapshot);}
+    tauri::async_runtime::spawn_blocking(move || {
+        let engine = app.state::<Index>();
+        engine.retry_pdf(id).map_err(
+            |_| "Check that the file is available, indexing is enabled and the indexer is idle.",
+        )?;
+        let snapshot = engine.snapshot().map_err(|_| "Cannot read index")?;
+        if let Some(channel) = app.state::<Updates>().lock().unwrap().as_ref() {
+            let _ = channel.send(snapshot);
+        }
         Ok(())
-    }).await.map_err(|_|"Document task failed")?
+    })
+    .await
+    .map_err(|_| "Document task failed")?
 }
 
 fn launch(app: &tauri::AppHandle) -> CommandResult<Snapshot> {
@@ -108,11 +114,13 @@ async fn preferences(
     theme: String,
     cap: usize,
     exclusions: String,
+    images: Option<bool>,
 ) -> CommandResult<Snapshot> {
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<Index>()
-            .configure(&theme, cap, &exclusions)
+            .configure_images(&theme, cap, &exclusions, images)
             .map_err(|_| "Could not save settings")?;
+        upgrade(&app);
         launch(&app)
     })
     .await
@@ -254,6 +262,9 @@ fn operate(index: &Engine, id: i64, action: &str) -> CommandResult<String> {
                     | "jpeg"
                     | "gif"
                     | "webp"
+                    | "bmp"
+                    | "tif"
+                    | "tiff"
                     | "mp3"
                     | "wav"
                     | "mp4"

@@ -23,12 +23,17 @@ pub enum Column {
     Size,
     Modified,
     Created,
+    Width,
+    Height,
+    Taken,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Filter {
     Extensions(Vec<String>),
     Categories(Vec<String>),
     Location(i64),
+    Feature(super::visual::Feature),
+    Colors(super::visual::Colors),
     // Inclusive bounds. Calendar ranges are converted from local half-open days.
     Range(Column, Option<i64>, Option<i64>),
 }
@@ -86,6 +91,12 @@ fn midnight<T: TimeZone>(zone: &T, d: NaiveDate) -> Result<i64, String> {
 }
 fn range(col: Column, s: &str) -> Result<Filter, String> {
     let endpoints = |v: &str| -> Result<(i64, i64), String> {
+        if matches!(col, Column::Width | Column::Height) {
+            let n = v
+                .parse::<u32>()
+                .map_err(|_| "Enter whole pixel dimensions")? as i64;
+            return Ok((n, n));
+        }
         if col == Column::Size {
             let n = size(v)?;
             return Ok((n, n));
@@ -101,6 +112,12 @@ fn range(col: Column, s: &str) -> Result<Filter, String> {
                 (d, d)
             }
         };
+        if col == Column::Taken {
+            use chrono::Datelike;
+            let key =
+                |d: NaiveDate| i64::from(d.year()) * 10000 + i64::from(d.month() * 100 + d.day());
+            return Ok((key(start), key(end)));
+        }
         Ok((
             midnight(&Local, start)?,
             midnight(&Local, end.succ_opt().ok_or("Date too late")?)? - 1,
@@ -187,11 +204,10 @@ fn atom(key: &str, value: &str, quoted: bool, scope: Scope) -> Result<Expr, Stri
         "size" => range(Column::Size, &s)?,
         "modified" => range(Column::Modified, &s)?,
         "created" => range(Column::Created, &s)?,
-        _ => {
-            return Err(
-                "Unknown field. Use search help or quote literal text containing a colon".into(),
-            );
-        }
+        "width" => range(Column::Width, &s)?,
+        "height" => range(Column::Height, &s)?,
+        "taken" => range(Column::Taken, &s)?,
+        _ => super::visual::parse(key, &s)?,
     };
     Ok(Expr::Meta(filter))
 }

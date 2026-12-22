@@ -11,3 +11,31 @@ debug = 0
 
 [profile.release.package.offline-search]
 strip = "symbols"
+opt-level = "s"
+codegen-units = 1
+
+# Limit desktop and decoder growth without changing SQLite or query optimization.
+[profile.release.package.tauri]
+opt-level = "s"
+[profile.release.package.tauri-runtime-wry]
+opt-level = "s"
+[profile.release.package.wry]
+opt-level = "s"
+[profile.release.package.tao]
+opt-level = "s"
+[profile.release.package.image]
+opt-level = "s"
+[profile.release.package.image-webp]
+opt-level = "s"
+[profile.release.package.tiff]
+opt-level = "s"
+[profile.release.package.zune-jpeg]
+opt-level = "s"
+[profile.release.package.kamadak-exif]
+opt-level = "s"
+[profile.release.package.png]
+opt-level = "s"
+[profile.release.package.gif]
+opt-level = "s"
+[profile.release.package.lopdf]
+opt-level = "s"

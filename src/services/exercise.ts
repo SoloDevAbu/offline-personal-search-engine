@@ -177,4 +177,30 @@ async function advanced(field: HTMLInputElement) {
     );
     await shot(ext);
   }
+
+  input(field, 'camera:"Canon" taken:2026-03-15');
+  await until(
+    () =>
+      matches("Morning study") &&
+      document.querySelector(".photo")?.textContent?.includes("90 × 160"),
+  );
+  await shot("camera");
+  input(field, "type:image dominant:blue");
+  await until(() => document.querySelector(".color-actions button"));
+  await until(
+    () =>
+      field.value === "type:image dominant:blue" &&
+      !document.querySelector(".count")?.textContent?.includes("Searching") &&
+      document.querySelectorAll(".image-line").length > 1,
+  );
+  document.querySelector<HTMLButtonElement>(".color-actions button")!.click();
+  await until(() =>
+    document.querySelector(".chips")?.textContent?.includes("Color #"),
+  );
+  await until(
+    () =>
+      document.querySelectorAll(".image-line").length > 1 &&
+      document.querySelector(".count")?.textContent?.includes("results ·"),
+  );
+  await shot("colors");
 }

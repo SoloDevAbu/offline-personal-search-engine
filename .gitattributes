@@ -6,3 +6,8 @@
 *.docx binary
 *.xlsx binary
 *.pptx binary
+*.webp binary
+*.jpg binary
+*.bmp binary
+*.tiff binary
+*.gif binary

@@ -15,6 +15,7 @@ fn add(d: &mut Database, name: &str, body: &str, size: i64, day: i64, created: O
     let id = save(
         &tx,
         &Entry {
+            image: None,
             path: format!("/LibraryNotes/{name}").into(),
             category: if name.ends_with(".png") {
                 "image"

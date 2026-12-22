@@ -11,6 +11,19 @@ const fields = [
   "modified:",
   "created:",
   "size:",
+  "color:",
+  "dominant:",
+  "width:",
+  "height:",
+  "dimensions:",
+  "ratio:",
+  "orientation:",
+  "transparent:",
+  "animated:",
+  "brightness:",
+  "grayscale:",
+  "camera:",
+  "taken:",
   "AND",
   "OR",
   "NOT",
@@ -59,11 +72,28 @@ export function SearchInput({
         ? ext
         : field === "type"
           ? types
-          : field === "modified" || field === "created"
+          : field === "modified" || field === "created" || field === "taken"
             ? dates
-            : field === "size"
-              ? [">1MB", "<500KB", "1MB..50MB"]
-              : [];
+            : field === "color" || field === "dominant"
+              ? [
+                  "red",
+                  "orange",
+                  "yellow",
+                  "green",
+                  "blue",
+                  "purple",
+                  "black",
+                  "white",
+                ]
+              : field === "orientation"
+                ? ["landscape", "portrait", "square"]
+                : ["transparent", "animated", "grayscale"].includes(field)
+                  ? ["true", "false"]
+                  : field === "brightness"
+                    ? ["dark", "light"]
+                    : field === "size"
+                      ? [">1MB", "<500KB", "1MB..50MB"]
+                      : [];
     const head = prefix.slice(0, prefix.lastIndexOf(",") + 1);
     return options
       .map((x) => field + ":" + head + x)

@@ -18,6 +18,7 @@ import {
   type Filters,
 } from "./Advanced";
 import type { Hint } from "./SearchInput";
+import { ImageLine, ImageInfo } from "./ImageInfo";
 import { Icon } from "./icons";
 
 // Keep the installed listener stable and publish only committed state.
@@ -195,6 +196,9 @@ export const Results = memo(function Results({
   useEffect(() => {
     setOffset(0);
   }, [text, category]);
+  const searchColor = useLatestCallback((color: string) =>
+    change({ ...advanced, color, dominant: false }, filter),
+  );
   const action = useLatestCallback(async (action: string, hit?: Hit) => {
     if (!hit || busy) return;
     try {
@@ -427,6 +431,7 @@ export const Results = memo(function Results({
         </div>
         {current && (
           <Inspector
+            searchColor={searchColor}
             current={current}
             platform={platform}
             copied={copied}
@@ -500,6 +505,7 @@ const Row = memo(function Row({
       <div>
         <strong>{highlight(h.name, match)}</strong>
         <small>{highlight(h.parent, match)}</small>
+        {h.image && <ImageLine p={h.image} />}
         {h.snippet && (
           <small>
             {(h.location || h.page) && <b>{h.location ?? pageLabel(h)} · </b>}
@@ -519,12 +525,14 @@ const Row = memo(function Row({
 });
 const Inspector = memo(function Inspector({
   current,
+  searchColor,
   platform,
   copied,
   retrying,
   action,
 }: {
   current: Hit;
+  searchColor: (hex: string) => void;
   platform?: string;
   copied: boolean;
   retrying: boolean;
@@ -534,10 +542,15 @@ const Inspector = memo(function Inspector({
     <aside className={format(current) ? "inspector pdf-details" : "inspector"}>
       <FileIcon hit={current} />
       <h3>{current.name}</h3>
+      {current.image && (
+        <ImageInfo key={current.id} p={current.image} search={searchColor} />
+      )}
       {Object.entries({
-        "File type": format(current)
-          ? format(current) + " document"
-          : (legacy(current) ?? current.category),
+        "File type":
+          current.image?.format ??
+          (format(current)
+            ? format(current) + " document"
+            : (legacy(current) ?? current.category)),
         ...(current.units
           ? {
               [format(current) === "XLSX" ? "Visible worksheets" : "Slides"]:
@@ -551,7 +564,8 @@ const Inspector = memo(function Inspector({
         "File size": bytes(current.size),
         Created: date(current.created),
         Modified: date(current.modified),
-        "Text extraction": current.status,
+        [current.category === "image" ? "Image analysis" : "Text extraction"]:
+          current.status,
       }).map(([label, value]) => (
         <div key={label}>
           <small>{label}</small>
@@ -587,15 +601,32 @@ const Inspector = memo(function Inspector({
           {label}
         </button>
       ))}
-      {format(current) &&
+      {current.category === "image" && current.status !== "Indexed" && (
+        <p>
+          {imageReasons[current.status] ?? "Image details are unavailable."}
+        </p>
+      )}
+      {(format(current) ||
+        (/\.(jpe?g|png|gif|webp|bmp|tiff?|svg)$/i.test(current.name) &&
+          current.status !== "Metadata only")) &&
         !["Protected", "Input too large"].includes(current.status) && (
           <button
             disabled={retrying}
             onClick={() => void action("retry", current)}
           >
-            {retrying ? "Indexing…" : "Reindex " + format(current)}
+            {retrying ? "Indexing…" : "Reindex " + (format(current) ?? "image")}
           </button>
         )}
     </aside>
   );
 });
+
+const imageReasons: Record<string, string> = {
+  "Dimensions only": "Only explicit SVG dimensions are read. No rendering.",
+  "Input too large": "Larger than the 32 MiB analysis limit.",
+  "Pixel limit": "Too large to decode safely. Dimensions retained.",
+  "Metadata only": "Unsupported format or image analysis is off or pending.",
+  "Color unavailable": "No visible pixels or incomplete pixel data.",
+  Failed: "Unrecognized or incomplete image.",
+  "Parser stopped": "Analysis stopped or reached a resource limit.",
+};

@@ -7,7 +7,11 @@ import path from "node:path";
 
 const [, , binary, resources] = process.argv;
 if (resources) {
-  for (const notice of ["PDF-NOTICES.txt", "OFFICE-NOTICES.txt"])
+  for (const notice of [
+    "PDF-NOTICES.txt",
+    "OFFICE-NOTICES.txt",
+    "IMAGE-NOTICES.txt",
+  ])
     assert.deepEqual(
       fs.readFileSync(path.join(resources, notice)),
       fs.readFileSync("src-tauri/" + notice),
@@ -49,3 +53,46 @@ for (const [file, units, phrases] of [
   for (const phrase of phrases) assert.ok(result.includes(phrase), file);
   assert.doesNotMatch(result, /Concealed|Undisclosed|Invisible|Uncached/);
 }
+
+// Verify the installed application's binary image protocol and codec set.
+const frame = (name) => {
+  const data = fs.readFileSync("fixtures/images/" + name);
+  const n = Buffer.alloc(4);
+  n.writeUInt32LE(data.length);
+  return Buffer.concat([n, data]);
+};
+const files = [
+  "tiles.png",
+  "rotated.jpg",
+  "motion.gif",
+  "tiles.bmp",
+  "tiles.tiff",
+  "tiles.webp",
+  "vector.svg",
+];
+const output = execFileSync(path.resolve(binary), ["--offline-image-worker"], {
+  input: Buffer.concat(files.map(frame)),
+  encoding: "utf8",
+  timeout: 15000,
+  windowsHide: true,
+});
+assert.doesNotMatch(output, /excluded-serial|GPSLatitude/);
+const photos = output
+  .trim()
+  .split("\n")
+  .map((line) => JSON.parse(line));
+assert.deepEqual(
+  photos.map(([, status, p]) => [status, p.format]),
+  ["PNG", "JPEG", "GIF", "BMP", "TIFF", "WebP", "SVG"].map((f) => [
+    f === "SVG" ? 1 : 0,
+    f,
+  ]),
+);
+const [tiles, portrait, motion] = photos.map(([, , p]) => p);
+assert.deepEqual(tiles.palette, [
+  { rgb: 255, weight: 7500 },
+  { rgb: 16711680, weight: 2500 },
+]);
+assert.equal(portrait.width, 90);
+assert.equal(portrait.model, "Synthetic 6");
+assert.equal(motion.frames, 2);

@@ -3,6 +3,7 @@ use rusqlite::{Connection, types::Value};
 
 #[derive(Default)]
 pub(super) struct Plan {
+    pub(super) by_file: bool,
     pub sql: String,
     pub args: Vec<Value>,
 }
@@ -13,6 +14,8 @@ impl Plan {
     }
     fn meta(&mut self, f: &Filter) -> String {
         match f {
+            Filter::Feature(f) => self.feature(f),
+            Filter::Colors(c) => self.color_set(c),
             Filter::Extensions(v) | Filter::Categories(v) => {
                 let field = if matches!(f, Filter::Extensions(_)) {
                     "ext"
@@ -35,6 +38,9 @@ impl Plan {
                     Column::Size => "size",
                     Column::Modified => "modified",
                     Column::Created => "created",
+                    Column::Width => "width",
+                    Column::Height => "height",
+                    Column::Taken => "taken",
                 };
                 let condition = match (lo, hi) {
                     (Some(a), Some(b)) => {
@@ -44,7 +50,9 @@ impl Plan {
                     (_, Some(b)) => format!("{key}<={}", self.bind(*b)),
                     _ => unreachable!(),
                 };
-                if matches!(column, Column::Created) {
+                if column.is_image() {
+                    self.image_condition(&condition)
+                } else if matches!(column, Column::Created) {
                     format!("(created IS NOT NULL AND {condition})")
                 } else {
                     condition
@@ -179,6 +187,7 @@ impl Plan {
                     format!("({})", scores.join("+"))
                 }
             }
+            Expr::Meta(Filter::Colors(c)) => self.quality(c),
             Expr::Text(t) => {
                 if !t.filename() {
                     return if t.contents() { "4" } else { "1" }.into();
@@ -430,6 +439,9 @@ pub(super) fn ordered_prefix(
     {
         return Ok(None);
     }
+    if e.has_color() {
+        return Ok(None);
+    }
     let mut plan = Plan::default();
     let predicate = plan.predicate(e);
     let needed = PAGE + 1 + q.offset as usize;
@@ -485,7 +497,48 @@ pub(super) fn compile(
     }
     let columns = "files.id,path,category,size,created,modified,status";
     let alternatives=leaves.iter().copied().find(|leaf|matches!(leaf,Expr::Or(parts) if parts.len()==terms.len() && parts.iter().all(|part|matches!(part,Expr::Text(_)))));
-    let sql = if relevance
+    let color = leaves
+        .iter()
+        .copied()
+        .find(|e| matches!(e, Expr::Meta(Filter::Colors(_))));
+    let sql = if let Some(drive @ Expr::Meta(Filter::Colors(c))) = color {
+        plan.by_file = true;
+        let rows = plan.color_rows(c, false);
+        let rest = Expr::And(
+            leaves
+                .iter()
+                .filter(|x| !std::ptr::eq(**x, drive))
+                .map(|x| (*x).clone())
+                .collect(),
+        );
+        let predicate = plan.predicate(&rest);
+        let score = if relevance {
+            plan.score(&rest)
+        } else {
+            String::new()
+        };
+        if score == "0" {
+            // A required color supplies the entire score. Stream matching IDs
+            // in palette order, breaking ties by stable record ID. LIMIT -1
+            // keeps SQLite from flattening the ordered coroutine. Only visit
+            // file rows until enough have passed the remaining filters.
+            format!(
+                "SELECT {columns} FROM (SELECT file FROM ({rows}) GROUP BY file
+                 ORDER BY max(quality) DESC,file DESC LIMIT -1) colors
+                 CROSS JOIN files ON files.id=colors.file WHERE {predicate}"
+            )
+        } else {
+            let rank = if relevance {
+                format!("best+{score} DESC,")
+            } else {
+                String::new()
+            };
+            format!(
+                "SELECT {columns} FROM (SELECT file,max(quality) best FROM ({rows}) GROUP BY file) colors CROSS JOIN files ON files.id=colors.file WHERE {predicate} ORDER BY {rank}{order}"
+            )
+        }
+    } else if relevance
+        && !expr.has_color()
         && let Some(group) = alternatives
         && disjoint(db, &terms)?
     {
@@ -499,7 +552,9 @@ pub(super) fn compile(
         terms.sort_by_key(|term| &term.text);
         let ids = plan.ranked(&terms, &extra, false);
         format!("SELECT {columns} FROM ({ids}) results CROSS JOIN files ON files.id=results.id")
-    } else if let Some(t) = driver {
+    } else if !expr.has_color()
+        && let Some(t) = driver
+    {
         let mut extra = String::new();
         for e in leaves {
             if !matches!(e,Expr::Text(x) if std::ptr::eq(x,t)) {
@@ -524,7 +579,7 @@ pub(super) fn compile(
         if let Some(ids) = seed {
             predicate = format!("files.id IN ({ids}) AND {predicate}")
         }
-        let score = if relevance && !terms.is_empty() {
+        let score = if relevance && (!terms.is_empty() || expr.has_color()) {
             format!("{} DESC,", plan.score(expr))
         } else {
             String::new()

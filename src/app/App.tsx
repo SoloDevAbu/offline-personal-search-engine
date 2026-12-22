@@ -80,7 +80,7 @@ export default function App() {
     try {
       const { data, ipc } = await check();
       setInfo(data);
-      if (data.fts5 && data.sqlite === 3) capture(ipc);
+      if (data.fts5 && data.sqlite === 4) capture(ipc);
     } catch (e) {
       fail(
         ["Directory", "SQLite", "Fts5", "Shutdown"].includes(String(e))
@@ -255,7 +255,7 @@ export default function App() {
               (pdf.processed > 0 ||
                 !["Ready", "Complete"].includes(pdf.state)) && (
                 <article>
-                  <strong>Document content upgrade</strong>
+                  <strong>Document and image upgrade</strong>
                   <p role="status">
                     {pdf.state} · {pdf.processed} checked · {pdf.skipped}{" "}
                     skipped
@@ -277,7 +277,7 @@ export default function App() {
                           })
                         }
                       >
-                        {pdf.state === "Running" ? "Pause" : "Resume"} document
+                        {pdf.state === "Running" ? "Pause" : "Resume"} index
                         upgrade
                       </button>
                       {pdf.state !== "Cancelled" && (
@@ -406,7 +406,7 @@ export default function App() {
             </label>
             {state && (
               <form
-                key={state.exclusions + state.cap}
+                key={state.exclusions + state.cap + String(state.images)}
                 onSubmit={(e) => {
                   e.preventDefault();
                   const data = new FormData(e.currentTarget);
@@ -414,6 +414,7 @@ export default function App() {
                     theme,
                     cap: Number(data.get("cap")) * 1024,
                     exclusions: data.get("rules"),
+                    images: data.has("images"),
                   });
                 }}
               >
@@ -435,9 +436,22 @@ export default function App() {
                   />
                 </label>
                 <p>
-                  Zero indexes metadata only. System folders, caches, temporary
-                  and build folders, Trash, .git, node_modules and common key
-                  stores are excluded automatically.
+                  Changing to zero also turns off image analysis. You can enable
+                  images separately after saving. System folders, caches,
+                  temporary and build folders, Trash, .git, node_modules and
+                  common key stores are excluded automatically.
+                </p>
+                <label>
+                  <input
+                    type="checkbox"
+                    name="images"
+                    defaultChecked={state.images}
+                  />{" "}
+                  Analyze image colors and camera details
+                </label>
+                <p>
+                  Includes capture dates. Turning this off removes image details
+                  and palettes from search.
                 </p>
                 <label>
                   Exclude exact names, one per line
@@ -447,7 +461,10 @@ export default function App() {
                     defaultValue={state.exclusions}
                   />
                 </label>
-                <p>Changing these rules rebuilds all enabled locations.</p>
+                <p>
+                  Changing the text limit or exclusions rebuilds enabled
+                  locations.
+                </p>
                 <div className="buttons">
                   <button type="submit">Save indexing settings</button>
                   <button type="button" onClick={() => control(0, "Clear")}>
@@ -466,7 +483,7 @@ export default function App() {
               <div className="health" key={label}>
                 {label}
                 <b>
-                  {[true, !!info, info?.sqlite === 3, info?.fts5][i]
+                  {[true, !!info, info?.sqlite === 4, info?.fts5][i]
                     ? "✓ Ready"
                     : checking
                       ? "Checking…"
@@ -505,7 +522,7 @@ export default function App() {
         </span>
         {!job && pdf?.state === "Running" && (
           <button onClick={() => show("Indexed Locations")}>
-            Document upgrade · {pdf.processed} checked
+            Index upgrade · {pdf.processed} checked
           </button>
         )}
         {!job && live && <span>Live updates · {live.live}</span>}

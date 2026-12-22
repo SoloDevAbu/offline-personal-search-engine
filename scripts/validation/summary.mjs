@@ -87,6 +87,8 @@ for (const mode of ["session", "restart", "soak"]) {
 const search = read("search");
 for (const tier of search?.tiers ?? []) {
   row(String(tier.count), tier);
+  for (const label of ["palette", "visual"])
+    row("Color " + tier.count + " " + label, tier.advancedMs?.[label]);
   row("Broad", tier.extendedMs?.broad);
   if (tier.targetMisses?.length)
     lines.push("- Search target missed " + tier.targetMisses.join(", "));
@@ -109,6 +111,8 @@ for (const [group, metrics] of Object.entries(read("pdf") ?? {}))
   if (typeof metrics === "object") row("PDF " + group, metrics);
 for (const [group, metrics] of Object.entries(read("office") ?? {}))
   if (typeof metrics === "object") row("Office " + group, metrics);
+for (const [group, metrics] of Object.entries(read("images") ?? {}))
+  if (typeof metrics === "object") row("Image " + group, metrics);
 row("Physical", search?.physical);
 row("Concurrent search", search?.physical?.during);
 row("Advanced during scan", search?.physical?.advancedDuring);
@@ -133,11 +137,17 @@ if (process.env.GITHUB_ACTIONS === "true") {
           .replaceAll("\r", "%0D")
           .replaceAll("\n", "%0A"),
     );
-  for (let i = 0; i < lines.length; i += 24)
-    notice(
-      "Validation and measurements " + (1 + i / 24),
-      lines.slice(i, i + 24).join("\n"),
-    );
+  // GitHub truncates annotation messages at 4 KiB.
+  let chunk = "",
+    part = 1;
+  for (const line of lines) {
+    if (Buffer.byteLength(chunk + line) > 3950) {
+      notice("Validation and measurements " + part++, chunk.trimEnd());
+      chunk = "";
+    }
+    chunk += line + "\n";
+  }
+  if (chunk) notice("Validation and measurements " + part, chunk.trimEnd());
   if (
     fs.existsSync("reports/validation.log") &&
     (pending || read("validation")?.results.some((r) => r.result !== "PASSED"))

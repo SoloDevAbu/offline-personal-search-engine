@@ -9,7 +9,7 @@ const info = {
   version: "1",
   platform: "linux",
   arch: "arm",
-  sqlite: 3,
+  sqlite: 4,
   fts5: true,
 };
 const state: Snapshot = {
@@ -326,11 +326,22 @@ it("routes suggestion keys before file actions and dismisses controls first", as
 it("offers explicit typo corrections and locally indexed extensions", async () => {
   const u = userEvent.setup();
   render(<App />);
-  vi.mocked(invoke).mockImplementation(async (n) =>
-    n === "extensions"
-      ? ["md", "txt"]
-      : { ...page, rows: [], terms: ["inovice"], corrections: ["invoice"] },
-  );
+  vi.mocked(invoke).mockImplementation(async (n, args) => {
+    if (n === "extensions") return ["md", "txt"];
+    // Only the misspelled filename has a correction. A late search for
+    // an operator must not replace the completion list between keystrokes.
+    if (
+      n === "search" &&
+      (args as { query: { text: string } }).query.text === "inovice"
+    )
+      return {
+        ...page,
+        rows: [],
+        terms: ["inovice"],
+        corrections: ["invoice"],
+      };
+    return { ...page, rows: [], terms: [], corrections: [] };
+  });
   const field = screen.getByLabelText("Search files") as HTMLInputElement;
   await u.type(field, "inovice");
   await screen.findByText("Did you mean invoice?");
@@ -342,6 +353,12 @@ it("offers explicit typo corrections and locally indexed extensions", async () =
   await screen.findByText("ext:md");
   await u.keyboard("{ArrowDown}{Enter}");
   expect(field.value).toBe("ext:md");
+  await u.clear(field);
+  await u.type(field, "color:bl");
+  await screen.findByRole("option", { name: "color:blue" });
+  await u.keyboard("{ArrowDown}{Enter}");
+  expect(field.value).toBe("color:blue");
+  expect(invoke).not.toHaveBeenCalledWith("file_action", expect.anything());
 });
 
 it("displays PDF page spans and requests a targeted retry by ID", async () => {
@@ -386,7 +403,7 @@ it("exposes progress and pause for existing PDF upgrades", async () => {
   );
   await u.click(screen.getByRole("button", { name: "Indexed Locations" }));
   expect(screen.getByText(/12 checked · 1 skipped/)).toBeTruthy();
-  await u.click(screen.getByRole("button", { name: "Pause document upgrade" }));
+  await u.click(screen.getByRole("button", { name: "Pause index upgrade" }));
   expect(invoke).toHaveBeenCalledWith("pdf_control", { action: "Pause" });
 });
 it("shows Office references and reindexes only the selected record", async () => {
@@ -421,4 +438,68 @@ it("shows Office references and reindexes only the selected record", async () =>
   );
   await u.click(screen.getByRole("button", { name: "Reindex XLSX" }));
   expect(invoke).toHaveBeenCalledWith("retry_pdf", { id: 78 });
+});
+
+it("keeps Boolean terms grouped while applying and clearing image filters", async () => {
+  const u = userEvent.setup();
+  render(<App />);
+  await u.type(screen.getByLabelText("Search files"), "sun OR sea");
+  act(() => send({ ...indexed, sequence: 10 }));
+  await u.click(screen.getByText("Advanced"));
+  await u.click(screen.getByText("Image colors and dimensions"));
+  await u.click(screen.getByLabelText("Choose blue"));
+  await u.selectOptions(screen.getByLabelText("Color match"), "dominant");
+  await u.type(screen.getByLabelText("width (px)"), ">=1920");
+  await u.selectOptions(screen.getByLabelText("orientation"), "landscape");
+  await u.click(screen.getByText("Apply filters"));
+  const query = () =>
+    (
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([n]) => n === "search")
+        .at(-1)?.[1] as { query: { text: string } }
+    ).query.text.replace(/ +/g, " ");
+  await waitFor(() =>
+    expect(query()).toBe(
+      "(sun OR sea) dominant:#0000ff~12 width:>=1920 orientation:landscape",
+    ),
+  );
+  await u.click(
+    screen.getByRole("button", { name: "Remove Dominant #0000ff ±12" }),
+  );
+  await waitFor(() =>
+    expect(query()).toBe("(sun OR sea) width:>=1920 orientation:landscape"),
+  );
+});
+it("copies a named palette color and applies a similarity filter", async () => {
+  const u = userEvent.setup();
+  vi.mocked(invoke).mockImplementation(async (n) => {
+    if (n === "connect") return indexed;
+    if (n === "diagnostics") return info;
+    if (n === "search")
+      return {
+        ...page,
+        rows: [
+          {
+            ...page.rows[0],
+            category: "image",
+            name: "sky.png",
+            image: {
+              format: "PNG",
+              width: 160,
+              height: 90,
+              rotation: 1,
+              palette: [{ rgb: 255, weight: 10000 }],
+              taken: 20260315,
+            },
+          },
+        ],
+      };
+  });
+  render(<App />);
+  await screen.findByText("Taken 2026-03-15");
+  await u.click(screen.getByLabelText("Copy #0000FF"));
+  expect(await navigator.clipboard.readText()).toBe("#0000FF");
+  await u.click(screen.getByLabelText("Search for Blue #0000FF"));
+  await screen.findByRole("button", { name: "Remove Color #0000FF ±12" });
 });

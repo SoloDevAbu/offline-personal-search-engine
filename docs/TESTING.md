@@ -44,3 +44,9 @@ The native probe adds two PDFs and three Office documents only to the feature ru
 Run `cargo test -p search-core --test office --test pdf_interrupt` for real process, FTS5, upgrade and native event checks and `cargo test -p search-core --lib` for malformed archive, XML and termination checks. Regenerate original synthetic packages with `python3 scripts/benchmarks/office_fixture.py`. The stored pair has equal lengths for timestamp-preserving edit tests.
 
 The desktop feature probe checks three content queries, marks and inspector references before removing these fixtures for resource profiling. The production worker check also runs against the installed Windows and macOS executable with the packaged notices. It checks compressed Word text, sparse cells, hidden value suppression, slide text and notes. No authoring suite, user files or network access are required.
+
+## Image checks
+
+- Run `cargo test -p search-core --test images --test image_interrupt` to decode the checked-in fixtures, interrupt a real worker, verify batching, reindex, upgrade and exercise native file events. The photo unit tests cover alpha weighting and color accents. `cargo test -p storage --test colors --test persistence` checks migration, explicit ordering, pagination and the indexed result against exhaustive fixture scoring.
+- The fixtures are original synthetic images. To regenerate them run `python3 scripts/benchmarks/image_fixture.py` with Pillow available. Tests and acceptance use the committed bytes. EXIF includes sentinel privacy tags that must stay out of results.
+- The desktop feature run searches for a rotated synthetic JPEG by camera and date and clicks an inspector color. React tests check copy, accessible names, grouped filters and chip removal. The production and installed executable checks send all six raster formats and an SVG through the binary worker channel.
