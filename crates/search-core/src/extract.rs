@@ -123,7 +123,14 @@ fn kind(ext: &str) -> (&'static str, bool) {
         _ => ("other", false),
     }
 }
-pub fn extract(p: &Path, m: &Metadata, cap: usize, stop: impl Fn() -> bool) -> Entry {
+pub fn extract(
+    p: &Path,
+    m: &Metadata,
+    cap: usize,
+    images: bool,
+    parsers: &mut crate::photos::Batch,
+    stop: impl Fn() -> bool,
+) -> Entry {
     let (category, supported) = kind(
         &p.extension()
             .unwrap_or_default()
@@ -131,6 +138,7 @@ pub fn extract(p: &Path, m: &Metadata, cap: usize, stop: impl Fn() -> bool) -> E
             .to_lowercase(),
     );
     let mut entry = Entry {
+        image: None,
         path: p.to_owned(),
         size: m.len() as i64,
         created: m
@@ -145,18 +153,32 @@ pub fn extract(p: &Path, m: &Metadata, cap: usize, stop: impl Fn() -> bool) -> E
         text: None,
     };
     let format = document_format(p);
-    if format.is_some() && cap > 0 && m.len() > crate::pdf::INPUT {
+    let photo = images && is_photo(p);
+    if (photo || (format.is_some() && cap > 0)) && m.len() > crate::pdf::INPUT {
         entry.status = "Input too large".into();
         return entry;
     }
-    if (!supported && format.is_none()) || cap == 0 {
+    if !photo && ((!supported && format.is_none()) || cap == 0) {
         return entry;
     }
     entry.status = "Unreadable".into();
     let Some(mut f) = open(p, &entry.identity) else {
         return entry;
     };
+    if photo {
+        let result = parsers.parse(f, m.len(), &stop);
+        if !stop() && stable(p, m) {
+            if let Some((status, metadata)) = result {
+                entry.status = status.into();
+                entry.image = metadata.map(Box::new);
+            } else {
+                entry.status = "Parser stopped".into()
+            }
+        }
+        return entry;
+    }
     if let Some(kind) = format {
+        parsers.close();
         let result = crate::pdf::extract(f, cap, &stop, kind);
         if !stop() && stable(p, m) {
             if let Some((status, text)) = result {
@@ -211,6 +233,18 @@ pub fn extract(p: &Path, m: &Metadata, cap: usize, stop: impl Fn() -> bool) -> E
     entry
 }
 
+pub fn is_photo(p: &Path) -> bool {
+    p.extension().is_some_and(|e| {
+        [
+            "jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff", "svg",
+        ]
+        .iter()
+        .any(|s| e.eq_ignore_ascii_case(s))
+    })
+}
+pub fn is_parsed(p: &Path) -> bool {
+    is_photo(p) || is_document(p)
+}
 pub fn is_document(p: &Path) -> bool {
     document_format(p).is_some()
 }
@@ -251,7 +285,7 @@ fn open(p: &Path, expected: &str) -> Option<fs::File> {
 
 // Live reconciliation must catch replacements with identical size and time.
 // Only a previously indexed document needs a byte comparison.
-pub fn matches_document(p: &Path, m: &Metadata, status: &str, active: &dyn Fn() -> bool) -> bool {
+pub fn matches_parsed(p: &Path, m: &Metadata, status: &str, active: &dyn Fn() -> bool) -> bool {
     use sha2::{Digest, Sha256};
     if m.len() > crate::pdf::INPUT {
         return status == "Input too large";
@@ -259,6 +293,7 @@ pub fn matches_document(p: &Path, m: &Metadata, status: &str, active: &dyn Fn() 
     let Some(hash) = status
         .strip_prefix("PDF1|")
         .or_else(|| status.strip_prefix("OFF1|"))
+        .or_else(|| status.strip_prefix("IMG1|"))
         .and_then(|s| s.split('|').nth(1))
     else {
         return false;
@@ -294,13 +329,20 @@ mod tests {
         fs::write(&p, "old content".repeat(4096)).unwrap();
         fs::write(&replacement, "changed").unwrap();
         let calls = Cell::new(0);
-        let entry = extract(&p, &p.metadata().unwrap(), 65536, || {
-            calls.set(calls.get() + 1);
-            if calls.get() == 2 {
-                fs::rename(&replacement, &p).unwrap();
-            }
-            false
-        });
+        let entry = extract(
+            &p,
+            &p.metadata().unwrap(),
+            65536,
+            false,
+            &mut Default::default(),
+            || {
+                calls.set(calls.get() + 1);
+                if calls.get() == 2 {
+                    fs::rename(&replacement, &p).unwrap();
+                }
+                false
+            },
+        );
         assert_eq!(entry.status, "Unreadable");
         assert!(entry.text.is_none());
     }

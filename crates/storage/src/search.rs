@@ -1,6 +1,7 @@
 mod parser;
 mod plan;
 mod suggest;
+mod visual;
 use super::{Database, path};
 pub use parser::Scope;
 use rusqlite::{params_from_iter, types::Value};
@@ -9,6 +10,8 @@ use std::time::Instant;
 
 #[derive(Serialize, Debug)]
 pub struct Hit {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<crate::images::Photo>,
     pub id: i64,
     pub path: String,
     pub name: String,
@@ -223,6 +226,7 @@ impl Database {
                 let raw: String = row.get(6)?;
                 let (pages, units, status) = document_status(&raw);
                 hits.push(Hit {
+                    image: None,
                     id,
                     path: p.to_string_lossy().into_owned(),
                     name: p
@@ -249,6 +253,7 @@ impl Database {
                     snippet: None,
                 })
             }
+            crate::images::load(&tx, &mut hits)?;
             // Retrieve all snippets in a single page-bounded FTS statement.
             let content = positive
                 .iter()
@@ -350,6 +355,9 @@ impl Database {
 
 // Versioned document status fits schema 3. The local fingerprint never enters IPC.
 fn document_status(raw: &str) -> (Option<u32>, Option<u32>, &str) {
+    if raw.starts_with("IMG1|") {
+        return (None, None, raw.rsplit('|').next().unwrap_or("Failed"));
+    }
     if let Some(rest) = raw.strip_prefix("OFF1|") {
         let mut parts = rest.split('|');
         return (

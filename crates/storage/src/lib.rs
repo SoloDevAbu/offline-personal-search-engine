@@ -1,9 +1,10 @@
 use rusqlite::{Connection, Error, Result};
 use std::{path::Path, time::Duration};
 
+pub mod images;
 pub mod office;
 pub mod search;
-pub const VERSION: i64 = 3;
+pub const VERSION: i64 = 4;
 #[cfg(feature = "probe")]
 static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 #[cfg(feature = "probe")]
@@ -39,14 +40,18 @@ impl Database {
             return Ok(Self::track(db));
         }
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        match tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
+        let old = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
+        match old {
             0 | 1 => {
                 tx.execute_batch(include_str!("schema.sql"))?;
                 tx.execute_batch(include_str!("live.sql"))?;
             }
             2 => tx.execute_batch(include_str!("live.sql"))?,
-            VERSION => (),
+            3 | VERSION => (),
             _ => return Err(Error::InvalidQuery),
+        }
+        if old < 4 {
+            tx.execute_batch(include_str!("images.sql"))?;
         }
         tx.commit()?;
         Ok(Self::track(db))
@@ -104,6 +109,7 @@ pub fn path(bytes: Vec<u8>) -> std::path::PathBuf {
     .into()
 }
 pub struct Entry {
+    pub image: Option<Box<images::Photo>>,
     pub path: std::path::PathBuf,
     pub size: i64,
     pub created: Option<i64>,
@@ -133,20 +139,27 @@ impl Database {
         identity: &str,
     ) -> Result<Option<i64>> {
         use rusqlite::OptionalExtension;
-        self.0.prepare_cached("SELECT id FROM files WHERE path=? AND size=? AND stamp=? AND identity=? AND status!='Unreadable' AND NOT (ext IN ('pdf','docx','xlsx','pptx') AND status='Metadata only' AND (SELECT cap FROM settings)>0)")?.query_row(rusqlite::params![key(p),size,stamp,identity],|r|r.get(0)).optional()
+        self.0.prepare_cached("SELECT id FROM files WHERE path=? AND size=? AND stamp=? AND identity=? AND status!='Unreadable' AND NOT (status='Metadata only' AND ((ext IN ('pdf','docx','xlsx','pptx') AND (SELECT cap FROM settings)>0) OR (ext IN ('jpg','jpeg','png','webp','gif','bmp','tif','tiff','svg') AND (SELECT images FROM settings))))")?.query_row(rusqlite::params![key(p),size,stamp,identity],|r|r.get(0)).optional()
     }
 }
 pub fn save(tx: &rusqlite::Transaction<'_>, entry: &Entry) -> Result<i64> {
     let p = &entry.path;
     let norm = |s: &std::ffi::OsStr| s.to_string_lossy().to_lowercase();
     let id=tx.prepare_cached("INSERT INTO files(path,name,parent,ext,category,size,created,modified,stamp,identity,indexed,status)
- VALUES(?,?,?,?,?,?,?,?,?,?,unixepoch(),?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,created=excluded.created,modified=excluded.modified,stamp=excluded.stamp,identity=excluded.identity,indexed=excluded.indexed,status=excluded.status RETURNING id")?
+ VALUES(?,?,?,?,?,?,?,?,?,?,unixepoch(),?) ON CONFLICT(path) DO UPDATE SET category=excluded.category,size=excluded.size,created=excluded.created,modified=excluded.modified,stamp=excluded.stamp,identity=excluded.identity,indexed=excluded.indexed,status=excluded.status RETURNING id")?
  .query_row(rusqlite::params![key(p),norm(p.file_name().unwrap_or_default()),norm(p.parent().unwrap_or(Path::new("")).as_os_str()),norm(p.extension().unwrap_or_default()),entry.category,entry.size,entry.created,entry.stamp/1_000_000_000,entry.stamp,entry.identity,entry.status],|r|r.get(0))?;
     tx.prepare_cached("DELETE FROM docs WHERE rowid=?")?
         .execute([id])?;
     if let Some(ref text) = entry.text {
         tx.prepare_cached("INSERT INTO docs(rowid,body) VALUES(?,?)")?
             .execute((id, text))?;
+    }
+    if entry.category == "image" || entry.image.is_some() {
+        tx.prepare_cached("DELETE FROM images WHERE file=?")?
+            .execute([id])?;
+        if let Some(photo) = &entry.image {
+            images::save(tx, id, photo)?;
+        }
     }
     Ok(id)
 }
@@ -164,6 +177,10 @@ pub fn descendants(dir: &Path) -> (Vec<u8>, Vec<u8>) {
 pub fn relocate(tx: &rusqlite::Transaction<'_>, id: i64, entry: &Entry) -> Result<()> {
     let p = &entry.path;
     let norm = |s: &std::ffi::OsStr| s.to_string_lossy().to_lowercase();
+    if entry.category != "image" {
+        tx.prepare_cached("DELETE FROM images WHERE file=?")?
+            .execute([id])?;
+    }
     tx.prepare_cached("UPDATE files SET path=?,name=?,parent=?,ext=?,category=? WHERE id=?")?
         .execute(rusqlite::params![
             key(p),

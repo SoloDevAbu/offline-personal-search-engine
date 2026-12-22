@@ -42,6 +42,7 @@ pub(super) struct Spec {
     pub root: PathBuf,
     pub anchor: String,
     pub cap: usize,
+    pub images: bool,
     pub rules: String,
     pub data: PathBuf,
 }
@@ -181,7 +182,7 @@ impl Engine {
         let mut desired = BTreeMap::new();
         {
             let lock = self.db.lock().unwrap();
-            let mut query=lock.connection().prepare_cached("SELECT locations.id,root,anchor,live_epoch,cap,exclusions FROM locations,settings WHERE enabled AND live=1")?;
+            let mut query=lock.connection().prepare_cached("SELECT locations.id,root,anchor,live_epoch,cap,exclusions,images FROM locations,settings WHERE enabled AND live=1")?;
             let mut rows = query.query([])?;
             while let Some(r) = rows.next()? {
                 let id = r.get(0)?;
@@ -194,6 +195,7 @@ impl Engine {
                         epoch: r.get(3)?,
                         cap: r.get(4)?,
                         rules: r.get(5)?,
+                        images: r.get(6)?,
                         data: self.file.parent().unwrap().to_owned(),
                     }),
                 );
@@ -586,6 +588,7 @@ mod tests {
             root: "work".into(),
             anchor: String::new(),
             cap: 32,
+            images: true,
             rules: "hidden".into(),
             data: "database".into(),
         });

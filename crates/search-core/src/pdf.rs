@@ -17,8 +17,8 @@ pub(crate) const INPUT: u64 = 32 * MIB as u64;
 const PAGES: usize = 256;
 const STREAM: usize = 8 * MIB;
 const FLAG: &str = "--offline-pdf-worker";
-static WORKER: OnceLock<PathBuf> = OnceLock::new();
-static STARTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub(crate) static WORKER: OnceLock<PathBuf> = OnceLock::new();
+pub(crate) static STARTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// Aggregate worker count for rescan and cancellation regression tests.
 pub fn started() -> usize {
     STARTED.load(std::sync::atomic::Ordering::Relaxed)
@@ -28,7 +28,9 @@ static HEAP: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::System, us
 
 /// Register only the trusted executable before initializing the desktop.
 pub fn init() {
-    if std::env::args_os().nth(1).as_deref() == Some(FLAG.as_ref()) {
+    let flag = std::env::args_os().nth(1);
+    let images = flag.as_deref() == Some(crate::photos::FLAG.as_ref());
+    if images || flag.as_deref() == Some(FLAG.as_ref()) {
         std::panic::set_hook(Box::new(|_| {}));
         if HEAP.set_limit(192 * MIB).is_err() {
             std::process::exit(2);
@@ -45,11 +47,16 @@ pub fn init() {
             }
         }
         // Also bound an orphan if the parent exits during parsing.
-        thread::spawn(|| {
-            thread::sleep(Duration::from_secs(6));
+        thread::spawn(move || {
+            thread::sleep(Duration::from_secs(if images { 10 } else { 6 }));
             std::process::exit(2);
         });
-        std::process::exit(if worker().is_ok() { 0 } else { 1 });
+        let result = if images {
+            crate::photos::worker()
+        } else {
+            worker()
+        };
+        std::process::exit(if result.is_ok() { 0 } else { 1 });
     }
     if let Ok(exe) = std::env::current_exe() {
         register(exe);

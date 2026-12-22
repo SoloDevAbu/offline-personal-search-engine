@@ -31,6 +31,14 @@ pub enum PdfAction {
     Cancel,
 }
 
+impl Upgrade {
+    pub(super) fn reset(&mut self) {
+        *self = Self {
+            epoch: self.epoch + 1,
+            ..Default::default()
+        }
+    }
+}
 impl Engine {
     pub fn pdf_control(&self, action: PdfAction) -> Result<()> {
         let mut progress = self.upgrade.lock().unwrap();
@@ -71,10 +79,16 @@ impl Engine {
     }
 
     fn walk_pending(&self, epoch: u64, notify: &impl Fn(Snapshot)) -> Result<()> {
-        if self.snapshot()?.cap == 0 {
+        let settings = self.snapshot()?;
+        if settings.cap == 0 && !settings.images {
             return Ok(());
         }
         let mut last = None;
+        let mut parsers = crate::photos::Batch::default();
+        let formats = [
+            "pdf", "docx", "xlsx", "pptx", "jpg", "jpeg", "png", "webp", "gif", "bmp", "tif",
+            "tiff", "svg",
+        ];
         loop {
             let (format, cursor) = {
                 let progress = self.upgrade.lock().unwrap();
@@ -83,9 +97,17 @@ impl Engine {
                 }
                 (progress.format, progress.cursor.unwrap_or((i64::MIN, 0)))
             };
-            let Some(ext) = ["pdf", "docx", "xlsx", "pptx"].get(format) else {
+            let Some(ext) = formats.get(format) else {
                 return Ok(());
             };
+            if (format < 4 && settings.cap == 0) || (format >= 4 && !settings.images) {
+                let mut progress = self.upgrade.lock().unwrap();
+                if progress.epoch != epoch {
+                    return Ok(());
+                }
+                progress.format += 1;
+                continue;
+            }
             // LIMIT applies before testing status, keeping even a fully
             // upgraded library from monopolizing the writer connection.
             let batch = self
@@ -119,11 +141,14 @@ impl Engine {
                     last = Some(Instant::now());
                 }
                 let updated = if pending {
-                    let _slot = self.indexing.lock().unwrap();
+                    let _slot = self.indexing.try_lock().unwrap_or_else(|_| {
+                        parsers.close();
+                        self.indexing.lock().unwrap()
+                    });
                     if self.upgrade.lock().unwrap().epoch != epoch {
                         return Ok(());
                     }
-                    self.process_document(key.1, Some(epoch))?
+                    self.process_document(key.1, Some(epoch), &mut parsers)?
                 } else {
                     false
                 };
@@ -148,25 +173,30 @@ impl Engine {
     }
     pub fn retry_pdf(&self, id: i64) -> Result<()> {
         let _slot = self.indexing.try_lock().map_err(|_| Error::InvalidQuery)?;
-        if !self.process_document(id, None)? {
+        if !self.process_document(id, None, &mut Default::default())? {
             return Err(Error::InvalidQuery);
         }
         Ok(())
     }
-    fn process_document(&self, id: i64, upgrade: Option<u64>) -> Result<bool> {
+    fn process_document(
+        &self,
+        id: i64,
+        upgrade: Option<u64>,
+        parsers: &mut crate::photos::Batch,
+    ) -> Result<bool> {
         let record=self.db.lock().unwrap().connection().query_row(
-            "SELECT f.path,l.root,l.anchor,l.id,l.generation,s.exclusions,s.cap,f.status
+            "SELECT f.path,l.root,l.anchor,l.id,l.generation,s.exclusions,s.cap,f.status,s.images
              FROM files f JOIN links k ON k.file=f.id JOIN locations l ON k.location=l.id CROSS JOIN settings s
-             WHERE f.id=? AND f.ext IN ('pdf','docx','xlsx','pptx') AND l.enabled AND s.cap>0 ORDER BY length(l.root) DESC LIMIT 1",
+             WHERE f.id=? AND l.enabled AND ((f.ext IN ('pdf','docx','xlsx','pptx') AND s.cap>0) OR s.images) ORDER BY length(l.root) DESC LIMIT 1",
             [id],|r| Ok((path(r.get(0)?), live::Spec{
                 root:path(r.get(1)?),anchor:r.get(2)?,id:r.get(3)?,epoch:r.get(4)?,
-                rules:r.get(5)?,cap:r.get(6)?,data:self.file.parent().unwrap().to_owned()
+                rules:r.get(5)?,cap:r.get(6)?,images:r.get(8)?,data:self.file.parent().unwrap().to_owned()
             },r.get::<_,String>(7)?))).optional()?;
         let Some((p, spec, old)) = record else {
             return Ok(false);
         };
         if (upgrade.is_some() && old != "Metadata only")
-            || !is_document(&p)
+            || !((is_document(&p) && spec.cap > 0) || (is_photo(&p) && spec.images))
             || !spec.available()
             || !spec.accepts(&p)
         {
@@ -183,7 +213,7 @@ impl Engine {
             self.revision.load(Ordering::Acquire) != revision
                 || upgrade.is_some_and(|epoch| self.upgrade.lock().unwrap().epoch != epoch)
         };
-        let entry = extract(&p, &m, spec.cap, stop);
+        let entry = extract(&p, &m, spec.cap, spec.images, parsers, stop);
         if stop() || !spec.available() || !stable(&p, &m) {
             return Ok(false);
         }
@@ -191,13 +221,21 @@ impl Engine {
         let tx = lock.transaction()?;
         if stop() || !tx.prepare_cached(
             "SELECT 1 FROM files f JOIN links k ON k.file=f.id JOIN locations l ON k.location=l.id CROSS JOIN settings s
-             WHERE f.id=? AND f.path=? AND f.status=? AND l.id=? AND l.enabled AND l.generation=? AND s.cap=? AND s.exclusions=?"
-        )?.exists(params![id,key(&p),old,spec.id,spec.epoch,spec.cap,spec.rules])? {
+             WHERE f.id=? AND f.path=? AND f.status=? AND l.id=? AND l.enabled AND l.generation=? AND s.cap=? AND s.exclusions=? AND s.images=?"
+        )?.exists(params![id,key(&p),old,spec.id,spec.epoch,spec.cap,spec.rules,spec.images])? {
             return Ok(false)
         }
         storage::save(&tx, &entry)?;
         tx.commit()?;
-        self.bump([true, true, false, false, false, false, false]);
+        self.bump([
+            true,
+            !is_photo(&p),
+            is_photo(&p),
+            false,
+            false,
+            false,
+            false,
+        ]);
         Ok(true)
     }
 }

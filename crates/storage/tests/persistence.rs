@@ -19,7 +19,7 @@ fn migrate_query_reopen() {
             .unwrap(),
         "wal"
     );
-    raw.execute_batch("PRAGMA user_version=4").unwrap();
+    raw.execute_batch("PRAGMA user_version=5").unwrap();
     drop(raw);
     assert!(Database::open(&path).is_err());
     dir.close().unwrap();
@@ -65,5 +65,38 @@ fn existing_folders_stay_manual_after_upgrade() {
                 |r| r.get::<_, bool>(0)
             )
             .unwrap()
+    );
+}
+
+#[test]
+fn migrate_three_preserves_privacy_ownership_and_documents() {
+    let t = tempfile::tempdir().unwrap();
+    let file = t.path().join("schema3.sqlite");
+    let old = rusqlite::Connection::open(&file).unwrap();
+    old.execute_batch(include_str!("../src/schema.sql"))
+        .unwrap();
+    old.execute_batch(include_str!("../src/live.sql")).unwrap();
+    old.execute_batch(
+        "UPDATE settings SET theme='Dark',cap=0;
+ INSERT INTO locations(root,anchor,live) VALUES(x'02','drive',2);
+ INSERT INTO files(path,name,parent,ext,category,size,modified,stamp,identity,indexed,status)
+ VALUES(x'61','book.pdf','test','pdf','document',4,1,1,'abc',1,'Indexed');
+ INSERT INTO links VALUES(1,1);
+ INSERT INTO docs(rowid,body) VALUES(1,'preserved');",
+    )
+    .unwrap();
+    drop(old);
+    let db = Database::open(&file).unwrap();
+    assert_eq!(db.version().unwrap(), 4);
+    assert!(db.connection().query_row("SELECT images=0 AND theme='Dark' AND live=2 AND total=1 FROM settings,locations,links WHERE links.file=1",[],|r|r.get::<_,bool>(0)).unwrap());
+    assert_eq!(
+        db.search(&storage::search::Query {
+            text: "content:preserved".into(),
+            ..Default::default()
+        })
+        .unwrap()
+        .rows
+        .len(),
+        1
     );
 }

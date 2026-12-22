@@ -60,6 +60,7 @@ fn generate(file: &Path, start: usize, end: usize) {
                 )
             });
             let entry = Entry {
+                image: None,
                 path: path.into(),
                 size: ((i * 7919) % 50000000) as i64,
                 stamp: (1700000000 + i as i64 * 31) * 1000000000,

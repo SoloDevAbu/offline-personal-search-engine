@@ -8,6 +8,7 @@ publish = false
 rusqlite = { version = "0.37", features = ["bundled","hooks"] }
 serde = { version="1", features=["derive"] }
 strsim = "0.11.1"
+palette = { version = "=0.7.7", default-features = false, features = ["std"] }
 chrono = { version="0.4", default-features=false, features=["clock"] }
 
 [dev-dependencies]

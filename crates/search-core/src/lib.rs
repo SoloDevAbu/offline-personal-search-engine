@@ -60,3 +60,4 @@ mod extract;
 pub use engine::*;
 mod office;
 pub mod pdf;
+mod photos;

@@ -44,6 +44,7 @@ pub struct Snapshot {
     pub bytes: u64,
     pub theme: String,
     pub cap: usize,
+    pub images: bool,
     pub exclusions: String,
 }
 #[derive(Deserialize, Copy, Clone)]
@@ -81,6 +82,7 @@ struct Job {
     generation: i64,
     rebuild: bool,
     cap: usize,
+    images: bool,
     rules: String,
 }
 impl Engine {
@@ -132,19 +134,24 @@ impl Engine {
             .filter_map(|p| fs::metadata(p).ok())
             .map(|m| m.len())
             .sum();
-        c.query_row("SELECT total,theme,cap,exclusions FROM settings", [], |r| {
-            Ok(Snapshot {
-                pdf: *self.upgrade.lock().unwrap(),
-                updates: *self.updates.lock().unwrap(),
-                sequence: self.sequence.fetch_add(1, Ordering::Relaxed),
-                locations,
-                bytes,
-                total: r.get(0)?,
-                theme: r.get(1)?,
-                cap: r.get(2)?,
-                exclusions: r.get(3)?,
-            })
-        })
+        c.query_row(
+            "SELECT total,theme,cap,exclusions,images FROM settings",
+            [],
+            |r| {
+                Ok(Snapshot {
+                    pdf: *self.upgrade.lock().unwrap(),
+                    updates: *self.updates.lock().unwrap(),
+                    sequence: self.sequence.fetch_add(1, Ordering::Relaxed),
+                    locations,
+                    bytes,
+                    total: r.get(0)?,
+                    theme: r.get(1)?,
+                    cap: r.get(2)?,
+                    exclusions: r.get(3)?,
+                    images: r.get(4)?,
+                })
+            },
+        )
     }
     pub fn add(&self, root: &Path) -> Result<i64> {
         if !root
@@ -192,6 +199,15 @@ impl Engine {
         Ok(c.last_insert_rowid())
     }
     pub fn configure(&self, theme: &str, cap: usize, rules: &str) -> Result<()> {
+        self.configure_images(theme, cap, rules, None)
+    }
+    pub fn configure_images(
+        &self,
+        theme: &str,
+        cap: usize,
+        rules: &str,
+        analysis: Option<bool>,
+    ) -> Result<()> {
         if cap > 2 * 1024 * 1024
             || rules.len() > 4096
             || !matches!(theme, "System" | "Light" | "Dark")
@@ -201,6 +217,16 @@ impl Engine {
         let rules = rules.to_lowercase();
         let mut lock = self.db.lock().unwrap();
         let tx = lock.transaction()?;
+        let (old, previous_cap) = tx.query_row("SELECT images,cap FROM settings", [], |r| {
+            Ok((r.get::<_, bool>(0)?, r.get::<_, usize>(1)?))
+        })?;
+        // Moving to zero content also clears analysis. Explicit opt-in at
+        // zero remains possible independently after that privacy transition.
+        let images = if cap == 0 && previous_cap > 0 {
+            false
+        } else {
+            analysis.unwrap_or(old)
+        };
         if tx.query_row(
             "SELECT cap!=? OR exclusions!=? FROM settings",
             (cap, &rules),
@@ -208,11 +234,23 @@ impl Engine {
         )? {
             tx.execute_batch("DELETE FROM links; UPDATE locations SET live_epoch=live_epoch+1,generation=generation+1,state='Queued',processed=0,changed=0,errors=0 WHERE enabled")?;
         }
+        if images != old {
+            tx.execute_batch("UPDATE locations SET live_epoch=live_epoch+1 WHERE enabled;
+             UPDATE locations SET generation=generation+1,state='Queued',processed=0,changed=0,errors=0 WHERE enabled AND state='Indexing'")?;
+            if !images {
+                tx.execute_batch("DELETE FROM images; UPDATE files SET status='Metadata only' WHERE category='image' AND status!='Metadata only'")?;
+            }
+        }
         tx.execute(
-            "UPDATE settings SET theme=?,cap=?,exclusions=?",
-            (theme, cap, rules),
+            "UPDATE settings SET theme=?,cap=?,exclusions=?,images=?",
+            (theme, cap, rules, images),
         )?;
         tx.commit()?;
+        if images != old {
+            let mut progress = self.upgrade.lock().unwrap();
+            progress.reset();
+            self.bump([true, false, true, false, false, false, false]);
+        }
         drop(lock);
         self.refresh_live()?;
         self.signal();
@@ -366,7 +404,7 @@ impl Engine {
                 )?;
                 let Some(job) = c
                     .query_row(
-                        "SELECT locations.id,root,generation,rebuild,cap,exclusions,anchor
+                        "SELECT locations.id,root,generation,rebuild,cap,exclusions,anchor,images
                      FROM locations,settings WHERE enabled AND state='Queued'
                      ORDER BY locations.id LIMIT 1",
                         [],
@@ -379,6 +417,7 @@ impl Engine {
                                 cap: r.get(4)?,
                                 rules: r.get(5)?,
                                 anchor: r.get(6)?,
+                                images: r.get(7)?,
                             })
                         },
                     )
@@ -430,6 +469,7 @@ impl Engine {
                 && j.root.canonicalize().ok().as_ref() == Some(&j.root)
         };
         let mut batch = Vec::new();
+        let mut parsers = crate::photos::Batch::default();
         let mut bytes = 0;
         let mut errors = 0;
         let mut last = Instant::now();
@@ -520,10 +560,10 @@ impl Engine {
                         continue;
                     }
                     let stop = || self.revision.load(Ordering::Acquire) != revision && !active();
-                    let mut entry = extract(p, &m, j.cap, stop);
+                    let mut entry = extract(p, &m, j.cap, j.images, &mut parsers, stop);
                     // The open handle may have outlived the path. Retry a
                     // replacement once, never publishing the previous bytes.
-                    if is_document(p) && entry.status == "Unreadable" && !stable(p, &m) {
+                    if is_parsed(p) && entry.status == "Unreadable" && !stable(p, &m) {
                         if stop() {
                             return Ok(());
                         }
@@ -541,7 +581,7 @@ impl Engine {
                             complete = false;
                             continue;
                         }
-                        entry = extract(p, &new, j.cap, stop);
+                        entry = extract(p, &new, j.cap, j.images, &mut parsers, stop);
                     }
                     if entry.status == "Unreadable" {
                         errors += 1;
@@ -600,7 +640,7 @@ impl Engine {
         let mut invalid = Vec::new();
         for (i, item) in batch.iter().enumerate() {
             if let Item::New(entry) = item
-                && is_document(&entry.path)
+                && is_parsed(&entry.path)
                 && !entry.path.symlink_metadata().is_ok_and(|m| {
                     m.is_file()
                         && !unsafe_entry(&m)
