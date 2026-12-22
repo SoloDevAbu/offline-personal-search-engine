@@ -114,9 +114,8 @@ fn kind(ext: &str) -> (&'static str, bool) {
         "pdf" | "docx" | "doc" | "ppt" | "pptx" | "xls" | "xlsx" | "odt" | "rtf" => {
             ("document", false)
         }
-        "png" | "jpg" | "jpeg" | "gif" | "svg" | "heic" | "webp" | "bmp" | "tiff" => {
-            ("image", false)
-        }
+        "png" | "jpg" | "jpeg" | "gif" | "svg" | "heic" | "heif" | "avif" | "webp" | "bmp"
+        | "tif" | "tiff" => ("image", false),
         "mp4" | "mov" | "mkv" | "avi" | "webm" => ("video", false),
         "mp3" | "wav" | "flac" | "m4a" | "ogg" => ("audio", false),
         "zip" | "tar" | "gz" | "rar" | "7z" => ("archive", false),

@@ -55,6 +55,7 @@ fn real_images_color_metadata_and_scopes() {
         fs::copy(f.path(), root.join(f.file_name())).unwrap();
     }
     fs::write(root.join("false.jpg"), TILES).unwrap();
+    fs::copy(root.join("tiles.tiff"), root.join("short.TIF")).unwrap();
     fs::write(root.join("truncated.png"), &TILES[..56]).unwrap();
     fs::write(
         root.join("unsafe.svg"),
@@ -63,6 +64,14 @@ fn real_images_color_metadata_and_scopes() {
     .unwrap();
     fs::write(root.join("unsupported.heic"), TILES).unwrap();
     e.drain(|_| {}).unwrap();
+    assert_eq!(
+        hits(&e, "type:image ext:tif color:blue")[0]
+            .image
+            .as_ref()
+            .unwrap()
+            .format,
+        "TIFF"
+    );
     let tiles = hits(&e, "name:tiles");
     assert_eq!(tiles.len(), 4);
     for h in tiles {
