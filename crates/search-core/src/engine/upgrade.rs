@@ -1,5 +1,5 @@
 // Schema 3 already records "Metadata only". Seek through the extension index
-// on a background task. Each committed PDF status is its own durable checkpoint.
+// on a background task. Each committed document status is its own durable checkpoint.
 use super::*;
 
 #[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -18,7 +18,9 @@ pub struct Upgrade {
     pub processed: usize,
     pub skipped: usize,
     #[serde(skip)]
-    cursor: (i64, i64),
+    cursor: Option<(i64, i64)>,
+    #[serde(skip)]
+    format: usize,
     #[serde(skip)]
     epoch: u64,
 }
@@ -74,12 +76,15 @@ impl Engine {
         }
         let mut last = None;
         loop {
-            let cursor = {
+            let (format, cursor) = {
                 let progress = self.upgrade.lock().unwrap();
                 if progress.epoch != epoch {
                     return Ok(());
                 }
-                progress.cursor
+                (progress.format, progress.cursor.unwrap_or((i64::MIN, 0)))
+            };
+            let Some(ext) = ["pdf", "docx", "xlsx", "pptx"].get(format) else {
+                return Ok(());
             };
             // LIMIT applies before testing status, keeping even a fully
             // upgraded library from monopolizing the writer connection.
@@ -90,9 +95,9 @@ impl Engine {
                 .connection()
                 .prepare_cached(
                     "SELECT modified,id,status='Metadata only' FROM files INDEXED BY extension
-                 WHERE ext='pdf' AND (modified,id)>(?,?) ORDER BY modified,id LIMIT 64",
+                 WHERE ext=? AND (modified,id)>(?,?) ORDER BY modified,id LIMIT 64",
                 )?
-                .query_map(cursor, |r| {
+                .query_map((ext, cursor.0, cursor.1), |r| {
                     Ok((
                         (r.get::<_, i64>(0)?, r.get::<_, i64>(1)?),
                         r.get::<_, bool>(2)?,
@@ -100,7 +105,13 @@ impl Engine {
                 })?
                 .collect::<Result<Vec<_>>>()?;
             if batch.is_empty() {
-                return Ok(());
+                let mut progress = self.upgrade.lock().unwrap();
+                if progress.epoch != epoch {
+                    return Ok(());
+                }
+                progress.format += 1;
+                progress.cursor = None;
+                continue;
             }
             for (key, pending) in batch {
                 if pending && last.is_none() {
@@ -112,7 +123,7 @@ impl Engine {
                     if self.upgrade.lock().unwrap().epoch != epoch {
                         return Ok(());
                     }
-                    self.process_pdf(key.1, Some(epoch))?
+                    self.process_document(key.1, Some(epoch))?
                 } else {
                     false
                 };
@@ -121,7 +132,7 @@ impl Engine {
                     if progress.epoch != epoch {
                         return Ok(());
                     }
-                    progress.cursor = key;
+                    progress.cursor = Some(key);
                     if pending {
                         progress.processed += 1;
                         progress.skipped += usize::from(!updated);
@@ -137,16 +148,16 @@ impl Engine {
     }
     pub fn retry_pdf(&self, id: i64) -> Result<()> {
         let _slot = self.indexing.try_lock().map_err(|_| Error::InvalidQuery)?;
-        if !self.process_pdf(id, None)? {
+        if !self.process_document(id, None)? {
             return Err(Error::InvalidQuery);
         }
         Ok(())
     }
-    fn process_pdf(&self, id: i64, upgrade: Option<u64>) -> Result<bool> {
+    fn process_document(&self, id: i64, upgrade: Option<u64>) -> Result<bool> {
         let record=self.db.lock().unwrap().connection().query_row(
             "SELECT f.path,l.root,l.anchor,l.id,l.generation,s.exclusions,s.cap,f.status
              FROM files f JOIN links k ON k.file=f.id JOIN locations l ON k.location=l.id CROSS JOIN settings s
-             WHERE f.id=? AND f.ext='pdf' AND l.enabled AND s.cap>0 ORDER BY length(l.root) DESC LIMIT 1",
+             WHERE f.id=? AND f.ext IN ('pdf','docx','xlsx','pptx') AND l.enabled AND s.cap>0 ORDER BY length(l.root) DESC LIMIT 1",
             [id],|r| Ok((path(r.get(0)?), live::Spec{
                 root:path(r.get(1)?),anchor:r.get(2)?,id:r.get(3)?,epoch:r.get(4)?,
                 rules:r.get(5)?,cap:r.get(6)?,data:self.file.parent().unwrap().to_owned()
@@ -155,7 +166,7 @@ impl Engine {
             return Ok(false);
         };
         if (upgrade.is_some() && old != "Metadata only")
-            || !is_pdf(&p)
+            || !is_document(&p)
             || !spec.available()
             || !spec.accepts(&p)
         {

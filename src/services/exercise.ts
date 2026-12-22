@@ -156,4 +156,25 @@ async function advanced(field: HTMLInputElement) {
         ?.textContent?.includes("No extractable text"),
   );
   await shot("pdf-scan");
+  for (const [ext, phrase, file, place] of [
+    ["docx", "employment agreement", "Employment terms", "Paragraph 2"],
+    ["xlsx", "annual revenue", "Budget forecast", "Sheet Q4 · B17"],
+    [
+      "pptx",
+      "replication strategy",
+      "Architecture overview",
+      "Slide 2 · Speaker notes",
+    ],
+  ]) {
+    input(field, 'content:"' + phrase + '" ext:' + ext);
+    await until(
+      () =>
+        matches(file) &&
+        document.querySelector(".inspector")?.textContent?.includes(place) &&
+        Array.from(document.querySelectorAll(".list mark")).some((m) =>
+          m.textContent?.toLowerCase().includes(phrase),
+        ),
+    );
+    await shot(ext);
+  }
 }

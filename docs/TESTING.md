@@ -37,4 +37,10 @@ Run `pnpm exec vitest run src/app/App.test.tsx` for chips, grouping, hints, keyb
 
 Run `cargo test --locked -p search-core --test pdf --test pdf_interrupt` for real extraction, compressed multi-page Unicode, encrypted and restricted documents, image and mixed pages, malformed streams and input, caps, page spans, filtered searches, upgrades, ownership, live changes, cancellation and replacement during extraction. The integration binaries register the Cargo-built parser entry point. `python3 scripts/benchmarks/pdf_fixture.py` regenerates the original synthetic fixtures. No downloaded fonts or third-party documents are needed.
 
-The native probe adds two PDFs only to the feature run and checks the inspector, highlighted match, page number and image-only state before restoring the original 1,200-file workload. The production worker is tested separately. Windows and macOS installed checks feed the same compressed PDF and image-only document into the installed executable, verify the bundled notices and retain the existing window, shutdown and cleanup tests.
+The native probe adds two PDFs and three Office documents only to the feature run and checks the inspector, highlighted match, page number and image-only state before restoring the original 1,200-file workload. The production worker is tested separately. Windows and macOS installed checks feed the same compressed PDF and image-only document into the installed executable, verify the bundled notices and retain the existing window, shutdown and cleanup tests.
+
+## Office checks
+
+Run `cargo test -p search-core --test office --test pdf_interrupt` for real process, FTS5, upgrade and native event checks and `cargo test -p search-core --lib` for malformed archive, XML and termination checks. Regenerate original synthetic packages with `python3 scripts/benchmarks/office_fixture.py`. The stored pair has equal lengths for timestamp-preserving edit tests.
+
+The desktop feature probe checks three content queries, marks and inspector references before removing these fixtures for resource profiling. The production worker check also runs against the installed Windows and macOS executable with the packaged notices. It checks compressed Word text, sparse cells, hidden value suppression, slide text and notes. No authoring suite, user files or network access are required.

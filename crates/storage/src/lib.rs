@@ -1,6 +1,7 @@
 use rusqlite::{Connection, Error, Result};
 use std::{path::Path, time::Duration};
 
+pub mod office;
 pub mod search;
 pub const VERSION: i64 = 3;
 #[cfg(feature = "probe")]
@@ -132,7 +133,7 @@ impl Database {
         identity: &str,
     ) -> Result<Option<i64>> {
         use rusqlite::OptionalExtension;
-        self.0.prepare_cached("SELECT id FROM files WHERE path=? AND size=? AND stamp=? AND identity=? AND status!='Unreadable' AND NOT (ext='pdf' AND status='Metadata only' AND (SELECT cap FROM settings)>0)")?.query_row(rusqlite::params![key(p),size,stamp,identity],|r|r.get(0)).optional()
+        self.0.prepare_cached("SELECT id FROM files WHERE path=? AND size=? AND stamp=? AND identity=? AND status!='Unreadable' AND NOT (ext IN ('pdf','docx','xlsx','pptx') AND status='Metadata only' AND (SELECT cap FROM settings)>0)")?.query_row(rusqlite::params![key(p),size,stamp,identity],|r|r.get(0)).optional()
     }
 }
 pub fn save(tx: &rusqlite::Transaction<'_>, entry: &Entry) -> Result<i64> {

@@ -8,6 +8,22 @@ use storage::search::Query;
 
 #[test]
 fn cancel_replace_and_delete_while_reading() {
+    interrupt(
+        "pdf",
+        include_bytes!("../../../fixtures/pdf/research.pdf"),
+        include_bytes!("../../../fixtures/pdf/receipt.pdf"),
+        "firstleaf",
+        "receipt",
+    );
+    interrupt(
+        "docx",
+        include_bytes!("../../../fixtures/office/Mercury.docx"),
+        include_bytes!("../../../fixtures/office/Neptune.docx"),
+        "mercury",
+        "neptune",
+    );
+}
+fn interrupt(ext: &str, src: &[u8], swap: &[u8], old: &str, new: &str) {
     pdf::register(env!("CARGO_BIN_EXE_pdf-worker").into());
     #[cfg(windows)]
     let t = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
@@ -15,7 +31,7 @@ fn cancel_replace_and_delete_while_reading() {
     let t = tempfile::tempdir().unwrap();
     let root = t.path().join("papers");
     fs::create_dir(&root).unwrap();
-    let p = root.join("book.pdf");
+    let p = root.join(format!("book.{ext}"));
     let e = Engine::open(&t.path().join("data")).unwrap();
     let id = e.add(&root).unwrap();
     let hits = |s: &str| {
@@ -27,9 +43,14 @@ fn cancel_replace_and_delete_while_reading() {
         .rows
     };
     let large = || {
-        let mut data = include_bytes!("../../../fixtures/pdf/research.pdf").to_vec();
-        data.resize(16 * 1024 * 1024, b' ');
-        data.extend_from_slice(b"%%EOF\n");
+        let mut data = vec![b' '; 16 * 1024 * 1024 - src.len()];
+        if ext == "pdf" {
+            data.splice(..src.len(), src.iter().copied());
+            data.extend_from_slice(b"%%EOF\n");
+        } else {
+            // Keep a valid ZIP central directory after a large prepended stub.
+            data.extend_from_slice(src);
+        }
         fs::write(&p, data).unwrap();
     };
     let during = |action: &dyn Fn()| {
@@ -51,10 +72,10 @@ fn cancel_replace_and_delete_while_reading() {
     assert!(hits("").is_empty());
     e.control(id, Resume).unwrap();
     let tmp = root.join("swap.tmp");
-    fs::write(&tmp, include_bytes!("../../../fixtures/pdf/receipt.pdf")).unwrap();
+    fs::write(&tmp, swap).unwrap();
     during(&|| fs::rename(&tmp, &p).unwrap());
-    assert!(hits("firstleaf").is_empty());
-    assert_eq!(hits("receipt").len(), 1);
+    assert!(hits(old).is_empty());
+    assert_eq!(hits(new).len(), 1);
     large();
     e.control(id, Rescan).unwrap();
     during(&|| fs::remove_file(&p).unwrap());

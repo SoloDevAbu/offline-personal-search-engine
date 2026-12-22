@@ -4,7 +4,7 @@
 - Phase 2 - Opt-in real-time filesystem monitoring and incremental updates (default activation pending resource review)
 - Phase 3 - [Advanced search, filters and deterministic ranking](SEARCH.md)
 - Phase 4 - [Offline PDF text extraction and search](SEARCH.md#pdf-documents)
-- Phase 5 - Office document indexing
+- Phase 5 - [Offline Word, Excel and PowerPoint search](SEARCH.md#office-documents)
 - Phase 6 - Image metadata and color search
 - Phase 7 - Offline OCR
 - Phase 8 - File previews and quick actions

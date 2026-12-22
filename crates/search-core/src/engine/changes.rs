@@ -82,7 +82,7 @@ impl Work<'_> {
         if let Some(id) = known
             && stamp(m) != 0
             && (!force
-                || (is_pdf(p)
+                || (is_document(p)
                     && self.spec.cap > 0
                     && p.canonicalize().ok().as_deref() == Some(p)
                     && {
@@ -91,7 +91,7 @@ impl Work<'_> {
                             [id],
                             |r| r.get::<_, String>(0),
                         )?;
-                        matches_pdf(p, m, &status, self.active)
+                        matches_document(p, m, &status, self.active)
                     }))
         {
             self.batch.push(Item::Known(id))
@@ -101,8 +101,9 @@ impl Work<'_> {
             }
             self.validate()?;
             let mut entry = extract(p, m, self.spec.cap, || !(self.active)());
-            // A direct write may arrive before the PDF trailer has landed.
-            if is_pdf(p) && (entry.status.ends_with("|Failed") || entry.status == "Unreadable") {
+            // A direct write may arrive before the document trailer has landed.
+            if is_document(p) && (entry.status.ends_with("|Failed") || entry.status == "Unreadable")
+            {
                 std::thread::sleep(Duration::from_millis(120));
                 self.validate()?;
                 if stable(p, m) {

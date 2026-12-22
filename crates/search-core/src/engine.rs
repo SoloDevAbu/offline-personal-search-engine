@@ -523,7 +523,7 @@ impl Engine {
                     let mut entry = extract(p, &m, j.cap, stop);
                     // The open handle may have outlived the path. Retry a
                     // replacement once, never publishing the previous bytes.
-                    if is_pdf(p) && entry.status == "Unreadable" && !stable(p, &m) {
+                    if is_document(p) && entry.status == "Unreadable" && !stable(p, &m) {
                         if stop() {
                             return Ok(());
                         }
@@ -600,7 +600,7 @@ impl Engine {
         let mut invalid = Vec::new();
         for (i, item) in batch.iter().enumerate() {
             if let Item::New(entry) = item
-                && is_pdf(&entry.path)
+                && is_document(&entry.path)
                 && !entry.path.symlink_metadata().is_ok_and(|m| {
                     m.is_file()
                         && !unsafe_entry(&m)

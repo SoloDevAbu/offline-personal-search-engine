@@ -255,7 +255,7 @@ export default function App() {
               (pdf.processed > 0 ||
                 !["Ready", "Complete"].includes(pdf.state)) && (
                 <article>
-                  <strong>PDF content upgrade</strong>
+                  <strong>Document content upgrade</strong>
                   <p role="status">
                     {pdf.state} · {pdf.processed} checked · {pdf.skipped}{" "}
                     skipped
@@ -277,7 +277,7 @@ export default function App() {
                           })
                         }
                       >
-                        {pdf.state === "Running" ? "Pause" : "Resume"} PDF
+                        {pdf.state === "Running" ? "Pause" : "Resume"} document
                         upgrade
                       </button>
                       {pdf.state !== "Cancelled" && (
@@ -505,7 +505,7 @@ export default function App() {
         </span>
         {!job && pdf?.state === "Running" && (
           <button onClick={() => show("Indexed Locations")}>
-            PDF upgrade · {pdf.processed} checked
+            Document upgrade · {pdf.processed} checked
           </button>
         )}
         {!job && live && <span>Live updates · {live.live}</span>}

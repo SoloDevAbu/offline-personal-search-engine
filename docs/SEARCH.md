@@ -21,7 +21,7 @@ Use uppercase AND, OR and NOT. Lowercase words remain literal for compatibility.
 ## Fields and visual filters
 
 - `name:"annual report"` restricts matching to filenames. One- and two-character queries use a filename prefix. Longer terms use substring matches.
-- `content:"distributed systems"` searches extracted text with the existing Unicode word tokenizer. Punctuation may separate tokens. No access to original documents is required. Unsupported formats such as Office documents remain metadata-only.
+- `content:"distributed systems"` searches extracted text with the existing Unicode word tokenizer. Punctuation may separate tokens. No access to original documents is required. Legacy DOC, XLS and PPT documents remain metadata-only.
 - `path:"Projects/Client"` searches the parent directory string. Both slash directions work. This never adds a folder or reads an unindexed path.
 - `ext:jpg,png,webp` matches any listed extension without the dot. `type:image,video` matches either category. Other categories are document, audio, archive and other. Independent filters intersect. Use a single comma list or an explicit OR to request alternatives.
 - Use **Advanced → Indexed location** to restrict results by the folder's numeric membership, equivalent to `location:1` for location 1. A file can belong to multiple locations.
@@ -51,3 +51,19 @@ Existing indexed PDFs are upgraded automatically. See **Indexed Locations** to m
 - Protected documents are skipped even if a viewer opens them without prompting. Image-only documents have no extractable text. Mixed documents contribute only their text. OCR is unavailable.
 - Unsupported documents, damaged or unfinished files, input over 32 MiB, resource limits and inaccessible files retain file details where possible. Finish saving, reconnect the drive or replace a damaged original before retrying.
 - Fonts without useful mappings, text drawn as outlines, nested form content, unusual spacing and multi-column layouts can produce missing, joined, reordered or incorrect text. A successful parse cannot guarantee transcription accuracy.
+
+## Office documents
+
+| Format          | Search example                           | Indexed content and match label                                                                                                                             |
+| --------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Word DOCX       | `ext:docx "employment agreement"`        | Paragraph text including headings, lists, table cells and text boxes. Document paragraph ordinal or header, footer, footnote or endnote. No page estimates. |
+| Excel XLSX      | `(invoice OR receipt) ext:xlsx`          | Visible sheet names, shared and inline strings, numbers, booleans and cached formula values. Sheet and cell, for example **Sheet Q4 · B17**.                |
+| PowerPoint PPTX | `content:"distributed systems" ext:pptx` | Titles, bullets, grouped shapes, tables and speaker notes. Slide position in presentation order and a separate notes label.                                 |
+
+Try `content:"project timeline" ext:docx,pptx` or `ext:docx,xlsx,pptx modified:month`. File names and paths retain their own scopes. A result shows one passage. A phrase can cross structural boundaries. In that case the location is omitted. **Open file** opens the original in your associated application.
+
+In **Indexed Locations**, pause, resume or cancel the shared document upgrade. Unfinished files are eligible again on restart. Select **Reindex DOCX**, **Reindex XLSX** or **Reindex PPTX** to retry an available document while indexing is idle. A zero text budget keeps only file details. Partial means a part or string could not be resolved. Truncated means only the initial text fit the budget. Protected, damaged, unsupported or over-limit inputs retain file details when available.
+
+- Word paragraph numbers include empty paragraphs. Section material follows the main text. Visual layout, floating shapes, tracked changes, inherited styles and automatic numbering can differ from the authoring application.
+- Excel uses stored values. Common date and date-time formats use calendar dates. Other formats may show raw numbers. Cached results can be stale. Formulas without cached results contribute no value. Counts refer to visible sheet entries. Hidden slides retain their positions in the presentation count.
+- Legacy DOC, XLS and PPT, macro-enabled formats and embedded objects have no content extraction. Images, charts, masters, animations and visual layout are outside text search. No Office installation is required.

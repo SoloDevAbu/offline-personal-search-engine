@@ -24,7 +24,7 @@
   },
   "bundle": {
     "active": true,
-    "resources": ["PDF-NOTICES.txt"],
+    "resources": ["PDF-NOTICES.txt", "OFFICE-NOTICES.txt"],
     "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"],
     "windows": { "webviewInstallMode": { "type": "offlineInstaller" } }
   }

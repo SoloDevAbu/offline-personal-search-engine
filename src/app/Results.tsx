@@ -440,11 +440,14 @@ export const Results = memo(function Results({
 });
 
 type Action = (action: string, hit: Hit) => Promise<void>;
-const isPdf = (h: Hit) => /\.pdf$/i.test(h.name);
+const format = (h: Hit) =>
+  /\.(pdf|docx|xlsx|pptx)$/i.exec(h.name)?.[1].toUpperCase();
+const legacy = (h: Hit) => /\.(doc|xls|ppt)$/i.exec(h.name)?.[1].toUpperCase();
 function FileIcon({ hit }: { hit: Hit }) {
-  return isPdf(hit) ? (
-    <i className="pdf" aria-hidden="true">
-      PDF
+  const label = format(hit);
+  return label ? (
+    <i className={"pdf " + label} aria-hidden="true">
+      {label}
     </i>
   ) : (
     <i className={hit.category}>
@@ -455,15 +458,17 @@ function FileIcon({ hit }: { hit: Hit }) {
 const pageLabel = (h: Hit) =>
   h.through ? "Pages " + h.page + "–" + h.through : "Page " + h.page;
 const reasons: Record<string, string> = {
-  Protected: "Encrypted PDF. Only file details are searchable.",
+  Protected: "Encrypted document. Only file details are searchable.",
   "No extractable text":
     "No embedded text found. Scanned images are not searched.",
-  Partial: "Some text could not be decoded.",
+  Partial: "Some text could not be decoded or was unavailable.",
   Truncated: "Only the beginning was indexed due to a text or page limit.",
-  Unsupported: "Unsupported PDF structure or font encoding.",
-  "Input too large": "PDF exceeds the 32 MiB input limit.",
-  Failed: "Could not read this PDF. It may be damaged or incomplete.",
+  Unsupported: "Unsupported document structure or text encoding.",
+  "Input too large": "Document exceeds the 32 MiB input limit.",
+  Failed: "Could not read this document. It may be damaged or incomplete.",
   "Parser stopped": "Extraction stopped or exceeded a resource limit.",
+  "Resource limit":
+    "This document exceeds safe processing limits. Only file details are searchable.",
   Unreadable: "The file changed or could not be read.",
   "Metadata only": "Waiting for upgrade or text indexing is disabled.",
 };
@@ -497,11 +502,11 @@ const Row = memo(function Row({
         <small>{highlight(h.parent, match)}</small>
         {h.snippet && (
           <small>
-            {h.page && <b>{pageLabel(h)} · </b>}
+            {(h.location || h.page) && <b>{h.location ?? pageLabel(h)} · </b>}
             {excerpt(h, match)}
           </small>
         )}
-        {isPdf(h) && !h.snippet && h.status !== "Indexed" && (
+        {format(h) && !h.snippet && h.status !== "Indexed" && (
           <small>{h.status}</small>
         )}
       </div>
@@ -526,11 +531,20 @@ const Inspector = memo(function Inspector({
   action: Action;
 }) {
   return (
-    <aside className={isPdf(current) ? "inspector pdf-details" : "inspector"}>
+    <aside className={format(current) ? "inspector pdf-details" : "inspector"}>
       <FileIcon hit={current} />
       <h3>{current.name}</h3>
       {Object.entries({
-        "File type": isPdf(current) ? "PDF document" : current.category,
+        "File type": format(current)
+          ? format(current) + " document"
+          : (legacy(current) ?? current.category),
+        ...(current.units
+          ? {
+              [format(current) === "XLSX" ? "Visible worksheets" : "Slides"]:
+                String(current.units),
+            }
+          : {}),
+        ...(current.location ? { "Content match": current.location } : {}),
         ...(current.pages ? { Pages: String(current.pages) } : {}),
         ...(current.page ? { "Content match": pageLabel(current) } : {}),
         "Full path": current.path,
@@ -544,7 +558,10 @@ const Inspector = memo(function Inspector({
           {value}
         </div>
       ))}
-      {isPdf(current) && reasons[current.status] && (
+      {legacy(current) && (
+        <p>Legacy Office format. Only file details are searchable.</p>
+      )}
+      {format(current) && reasons[current.status] && (
         <p>{reasons[current.status]}</p>
       )}
       {[
@@ -570,13 +587,13 @@ const Inspector = memo(function Inspector({
           {label}
         </button>
       ))}
-      {isPdf(current) &&
+      {format(current) &&
         !["Protected", "Input too large"].includes(current.status) && (
           <button
             disabled={retrying}
             onClick={() => void action("retry", current)}
           >
-            {retrying ? "Indexing PDF…" : "Reindex PDF"}
+            {retrying ? "Indexing…" : "Reindex " + format(current)}
           </button>
         )}
     </aside>
