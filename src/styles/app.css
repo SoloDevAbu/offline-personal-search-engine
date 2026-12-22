@@ -741,3 +741,79 @@ i.pdf:is(.DOCX, .XLSX, .PPTX) {
 .inspector i.pdf:is(.DOCX, .XLSX, .PPTX) {
   font-size: 13px;
 }
+.visual {
+  grid-column: 1/-1;
+  border-block: var(--line);
+  padding: 10px 0;
+}
+.visual summary {
+  color: var(--green);
+  cursor: pointer;
+  font-weight: 600;
+}
+.swatches,
+.color-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.swatches {
+  margin: 12px 0;
+}
+.swatches button[aria-pressed],
+.swatches input[type="color"] {
+  height: 26px;
+  width: 26px;
+  padding: 2px;
+  border-radius: 50%;
+  border: 1px solid #8997a0;
+}
+.swatches [aria-pressed="true"] {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+.visual-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(146px, 1fr));
+  gap: 9px 12px;
+}
+.visual-fields label,
+.visual-fields select {
+  text-transform: capitalize;
+}
+.visual-fields input {
+  accent-color: var(--green);
+}
+.image-line span,
+.color-actions span {
+  width: 13px;
+  height: 13px;
+  display: inline-block;
+  vertical-align: -2px;
+  border-radius: 4px;
+  margin-right: 4px;
+  box-shadow: inset 0 0 0 1px #80808066;
+}
+.photo {
+  display: grid;
+  gap: 6px;
+}
+.photo .color-actions button {
+  margin: 0;
+  font-size: 12px;
+  min-height: 30px;
+  width: auto;
+  padding: 4px 7px;
+  gap: 4px;
+}
+.color-actions button:first-child {
+  flex: 1;
+  justify-content: start;
+}
+.color-actions small {
+  margin-left: auto;
+}
+.photo small:empty {
+  display: none;
+}

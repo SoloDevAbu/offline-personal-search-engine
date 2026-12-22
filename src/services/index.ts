@@ -28,9 +28,32 @@ export interface Snapshot {
   bytes: number;
   theme: string;
   cap: number;
+  images?: boolean;
   exclusions: string;
 }
+export interface Photo {
+  format: string;
+  width: number;
+  height: number;
+  rotation: number;
+  transparent: boolean | null;
+  animated: boolean | null;
+  frames: number | null;
+  space: string | null;
+  make: string | null;
+  model: string | null;
+  taken: number | null;
+  iso: number | null;
+  aperture: number | null;
+  exposure: number | null;
+  focal: number | null;
+  brightness: number | null;
+  saturation: number | null;
+  grayscale: boolean | null;
+  palette: { rgb: number; weight: number }[];
+}
 export interface Hit {
+  image?: Photo;
   id: number;
   path: string;
   name: string;

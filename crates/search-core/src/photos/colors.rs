@@ -142,3 +142,38 @@ pub(super) fn analyze(
     p.palette = palette(bins, total);
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transparent_pixels_do_not_dilute_coverage() {
+        let mut p = Photo::default();
+        let pixels = [255, 0, 0, 255, 0, 0, 255, 85, 0, 255, 0, 0];
+        assert!(analyze(&mut p, &pixels, 3, 1, ColorType::Rgba8));
+        assert_eq!(p.palette.len(), 2);
+        assert_eq!((p.palette[0].rgb, p.palette[0].weight), (0xff0000, 7500));
+        assert_eq!(p.palette[1].weight, 2500);
+        assert_eq!(p.saturation, Some(100));
+        assert_eq!(p.transparent, Some(true));
+        let mut empty = Photo::default();
+        assert!(!analyze(&mut empty, &[0; 4], 1, 1, ColorType::Rgba8));
+        assert!(empty.palette.is_empty());
+    }
+
+    #[test]
+    fn accents_survive_neutral_backgrounds() {
+        let mut data = vec![255; 300];
+        data[..60].fill(0);
+        let mut p = Photo::default();
+        assert!(analyze(&mut p, &data, 100, 1, ColorType::Rgb8));
+        assert_eq!((p.grayscale, p.brightness), (Some(true), Some(80)));
+        data[60..66].copy_from_slice(&[255, 0, 0, 255, 0, 0]);
+        let mut p = Photo::default();
+        assert!(analyze(&mut p, &data, 100, 1, ColorType::Rgb8));
+        assert_eq!(p.grayscale, Some(false));
+        assert_eq!(p.palette[0].weight, 7800);
+        assert_eq!((p.palette[2].rgb, p.palette[2].weight), (0xff0000, 200));
+    }
+}

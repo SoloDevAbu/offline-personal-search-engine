@@ -9,7 +9,48 @@ export const types = [
   "archive",
   "other",
 ];
+const colors = {
+  red: "#ff0000",
+  orange: "#ff8800",
+  yellow: "#ffff00",
+  green: "#00ff00",
+  blue: "#0000ff",
+  purple: "#800080",
+  pink: "#ffa0c0",
+  black: "#000000",
+  gray: "#808080",
+  white: "#ffffff",
+};
+const attributes = {
+  orientation: ["landscape", "portrait", "square"],
+  ratio: ["1:1", "3:2", "4:3", "16:9", "2:3", "3:4", "9:16"],
+  transparent: ["true", "false"],
+  animated: ["true", "false"],
+  brightness: ["dark", "light"],
+  grayscale: ["true", "false"],
+};
+const visual = [
+  "width",
+  "height",
+  "orientation",
+  "ratio",
+  "transparent",
+  "animated",
+  "brightness",
+  "grayscale",
+] as const;
 export const initial = {
+  color: "",
+  dominant: false,
+  tolerance: "12",
+  width: "",
+  height: "",
+  orientation: "",
+  ratio: "",
+  transparent: "",
+  animated: "",
+  brightness: "",
+  grayscale: "",
   scope: "all",
   extensions: "",
   types: [] as string[],
@@ -47,6 +88,9 @@ export function combine(
     a.location && "location:" + a.location,
     range("size", a.min, a.max),
     range(a.date, a.from, a.to),
+    a.color &&
+      (a.dominant ? "dominant:" : "color:") + a.color + "~" + a.tolerance,
+    ...visual.map((k) => a[k] && k + ":" + a[k]),
   ];
   const body = text.trim();
   // Keep the expression intact when appending implicit AND restrictions.
@@ -82,6 +126,11 @@ export function Chips({
           ),
       });
   });
+  if (f.color)
+    add((f.dominant ? "Dominant " : "Color ") + f.color + " ±" + f.tolerance, {
+      color: "",
+    });
+  for (const k of visual) if (f[k]) add(k + ": " + f[k], { [k]: "" });
   if (f.scope !== "all") add(scopes[f.scope], { scope: "all" });
   for (const type of f.types)
     add(type, { types: f.types.filter((x) => x !== type) });
@@ -125,7 +174,7 @@ export function Advanced({
 }) {
   const locations = useContext(Locations);
   const [f, set] = useState(value);
-  const field = (key: keyof Filters) => ({
+  const field = (key: Exclude<keyof Filters, "dominant">) => ({
     value: f[key],
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
       set({ ...f, [key]: e.target.value }),
@@ -205,6 +254,7 @@ export function Advanced({
         <select {...field("date")}>
           <option value="modified">Modified</option>
           <option value="created">Created</option>
+          <option value="taken">Taken</option>
         </select>
       </label>
       <label>
@@ -235,6 +285,83 @@ export function Advanced({
           </label>
         ))}
       </fieldset>
+      <details
+        className="visual"
+        open={!!value.color || visual.some((k) => value[k])}
+      >
+        <summary>Image colors and dimensions</summary>
+        <div className="swatches">
+          {Object.entries(colors).map(([name, hex]) => (
+            <button
+              type="button"
+              key={hex}
+              aria-label={"Choose " + name}
+              title={name}
+              aria-pressed={f.color === hex}
+              style={{ backgroundColor: hex }}
+              onClick={() => set({ ...f, color: hex })}
+            />
+          ))}
+          <input
+            type="color"
+            aria-label="Pick a custom color"
+            value={/^#[0-9a-f]{6}$/i.test(f.color) ? f.color : "#0000ff"}
+            onChange={(e) => set({ ...f, color: e.target.value })}
+          />
+          <button type="button" onClick={() => set({ ...f, color: "" })}>
+            Clear color
+          </button>
+        </div>
+        <div className="visual-fields">
+          <label>
+            Hex color
+            <input
+              placeholder="#FF5733"
+              pattern="#[0-9A-Fa-f]{6}"
+              title="Use # followed by six hex digits"
+              {...field("color")}
+            />
+          </label>
+          <label>
+            Color match
+            <select
+              value={f.dominant ? "dominant" : "any"}
+              onChange={(e) =>
+                set({ ...f, dominant: e.target.value === "dominant" })
+              }
+            >
+              <option value="any">Any palette color</option>
+              <option value="dominant">Dominant only</option>
+            </select>
+          </label>
+          <label>
+            Tolerance · {f.tolerance}
+            <input type="range" min="0" max="30" {...field("tolerance")} />
+          </label>
+          {(["width", "height"] as const).map((k) => (
+            <label key={k}>
+              {k} (px)
+              <input
+                {...field(k)}
+                placeholder=">=1080"
+                pattern="(&gt;=?|&lt;=?)?[0-9]+(\.\.[0-9]+)?"
+                title="Use pixels, a comparison or a range"
+              />
+            </label>
+          ))}
+          {(Object.keys(attributes) as (keyof typeof attributes)[]).map((k) => (
+            <label key={k}>
+              {k === "ratio" ? "Aspect ratio" : k}
+              <select {...field(k)}>
+                <option value="">Any</option>
+                {attributes[k].map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
+      </details>
       <div className="buttons">
         <button type="button" onClick={cancel}>
           Cancel
@@ -264,6 +391,12 @@ export function Help() {
         Use modified: or created: with today, yesterday, week, month or calendar
         dates. Use &lt;, &lt;=, &gt;, &gt;= or .. for ranges.
       </p>
+      <code>color:blue,green orientation:portrait taken:month</code>
+      <p>
+        Use dominant: for the largest color. Add ~0 for exact hex or ~1 through
+        ~30 for wider matches. Dimensions use display orientation.
+      </p>
+      <code>dominant:#FF5733~8 width:&gt;=1920 ratio:16:9</code>
       <code>modified:2026-12-01..2026-12-15</code>
     </section>
   );
