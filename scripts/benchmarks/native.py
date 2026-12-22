@@ -1,4 +1,5 @@
 """Run only the instrumented local release. No user paths or document data."""
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -75,11 +76,14 @@ def run(first):
             rss = cpu = backend = 0
             for proc in [root, *descendants(root)]:
                 try:
-                    resident = proc.memory_info().rss
+                    # On Darwin both values come from the same pidtaskinfo.
+                    # Sample it once per process per tick, never across ticks.
+                    with proc.oneshot() if sys.platform == "darwin" else nullcontext():
+                        resident = proc.memory_info().rss
+                        times = proc.cpu_times()
                     rss += resident
                     if proc.pid == process.pid:
                         backend = resident
-                    times = proc.cpu_times()
                     cpu += times.user + times.system
                 except psutil.NoSuchProcess:
                     continue

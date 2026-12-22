@@ -512,14 +512,31 @@ pub(super) fn compile(
                 .collect(),
         );
         let predicate = plan.predicate(&rest);
-        let rank = if relevance {
-            format!("best+{} DESC,", plan.score(&rest))
+        let score = if relevance {
+            plan.score(&rest)
         } else {
             String::new()
         };
-        format!(
-            "SELECT {columns} FROM (SELECT file,max(quality) best FROM ({rows}) GROUP BY file) colors CROSS JOIN files ON files.id=colors.file WHERE {predicate} ORDER BY {rank}{order}"
-        )
+        if score == "0" {
+            // A required color supplies the entire score. Stream matching IDs
+            // in palette order, breaking ties by stable record ID. LIMIT -1
+            // keeps SQLite from flattening the ordered coroutine. Only visit
+            // file rows until enough have passed the remaining filters.
+            format!(
+                "SELECT {columns} FROM (SELECT file FROM ({rows}) GROUP BY file
+                 ORDER BY max(quality) DESC,file DESC LIMIT -1) colors
+                 CROSS JOIN files ON files.id=colors.file WHERE {predicate}"
+            )
+        } else {
+            let rank = if relevance {
+                format!("best+{score} DESC,")
+            } else {
+                String::new()
+            };
+            format!(
+                "SELECT {columns} FROM (SELECT file,max(quality) best FROM ({rows}) GROUP BY file) colors CROSS JOIN files ON files.id=colors.file WHERE {predicate} ORDER BY {rank}{order}"
+            )
+        }
     } else if relevance
         && !expr.has_color()
         && let Some(group) = alternatives

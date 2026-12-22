@@ -16,5 +16,7 @@ CREATE TABLE swatches(
  bucket INTEGER GENERATED ALWAYS AS (((a+512)/64)*32+(b+512)/64) VIRTUAL,
  PRIMARY KEY(file,slot)
 ) WITHOUT ROWID;
-CREATE INDEX gamut ON swatches(bucket,l,a,b,weight);
+-- Include RGB for exact matches and to prevent a primary-key seek per
+-- candidate on WITHOUT ROWID tables with a generated column.
+CREATE INDEX gamut ON swatches(bucket,l,a,b,weight,rgb);
 PRAGMA user_version=4;

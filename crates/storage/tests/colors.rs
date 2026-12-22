@@ -40,7 +40,7 @@ fn indexed_sphere_and_order_match_brute_force() {
                 path: format!("img{i:04}.png").into(),
                 size: i.into(),
                 created: None,
-                stamp: 1,
+                stamp: (1000 - i64::from(i)) * 1_000_000_000,
                 identity: i.to_string(),
                 category: "image",
                 status: "Indexed".into(),
@@ -66,7 +66,7 @@ fn indexed_sphere_and_order_match_brute_force() {
     let plan = db.explain(&query).unwrap();
     assert!(
         plan.iter()
-            .any(|s| s.contains("gamut") && s.contains("SEARCH")),
+            .any(|s| s.contains("COVERING INDEX gamut") && s.contains("SEARCH")),
         "{plan:?}"
     );
     let mut got = Vec::new();
@@ -79,6 +79,23 @@ fn indexed_sphere_and_order_match_brute_force() {
         query.offset += 60;
     }
     assert_eq!(got, expected.iter().map(|&(_, id)| id).collect::<Vec<_>>());
+    // The top candidates can all fail a selective metadata constraint.
+    // Continue in ranked order until the page is full or candidates run out.
+    let filtered = db
+        .search(&Query {
+            text: "color:#4070b0 size:<200B".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        filtered.rows.iter().map(|h| h.id).collect::<Vec<_>>(),
+        expected
+            .iter()
+            .filter(|(_, id)| *id <= 200)
+            .take(60)
+            .map(|&(_, id)| id)
+            .collect::<Vec<_>>()
+    );
     query.sort = "name".into();
     query.offset = 0;
     assert!(

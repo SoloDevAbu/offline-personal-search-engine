@@ -75,7 +75,7 @@ previous = None
 start = 0
 total_ms = 0
 for size in sizes:
-    key = f"v4-generator4-7919-{sys.platform}-{platform.machine()}-{size}"
+    key = f"v4-generator5-7919-{sys.platform}-{platform.machine()}-{size}"
     immutable = cache / (key+".sqlite")
     metadata = cache / (key+".json")
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
