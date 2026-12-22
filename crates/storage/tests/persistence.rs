@@ -19,7 +19,7 @@ fn migrate_query_reopen() {
             .unwrap(),
         "wal"
     );
-    raw.execute_batch("PRAGMA user_version=5").unwrap();
+    raw.execute_batch("PRAGMA user_version=6").unwrap();
     drop(raw);
     assert!(Database::open(&path).is_err());
     dir.close().unwrap();
@@ -87,7 +87,7 @@ fn migrate_three_preserves_privacy_ownership_and_documents() {
     .unwrap();
     drop(old);
     let db = Database::open(&file).unwrap();
-    assert_eq!(db.version().unwrap(), 4);
+    assert_eq!(db.version().unwrap(), storage::VERSION);
     assert!(db.connection().query_row("SELECT images=0 AND theme='Dark' AND live=2 AND total=1 FROM settings,locations,links WHERE links.file=1",[],|r|r.get::<_,bool>(0)).unwrap());
     assert_eq!(
         db.search(&storage::search::Query {

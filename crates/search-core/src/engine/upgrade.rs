@@ -227,6 +227,7 @@ impl Engine {
         }
         storage::save(&tx, &entry)?;
         tx.commit()?;
+        self.ocr.wake();
         self.bump([
             true,
             !is_photo(&p),

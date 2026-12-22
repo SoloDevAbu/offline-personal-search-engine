@@ -12,6 +12,10 @@ use std::time::Instant;
 pub struct Hit {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<crate::images::Photo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ocr: Option<String>,
+    #[serde(rename = "ocrMatch", skip_serializing_if = "std::ops::Not::not")]
+    pub ocr_match: bool,
     pub id: i64,
     pub path: String,
     pub name: String,
@@ -184,7 +188,10 @@ impl Database {
         let terms = positive.iter().map(|t| t.text.clone()).collect::<Vec<_>>();
         let get = || -> rusqlite::Result<(Vec<Hit>, Vec<String>)> {
             let tx = self.0.unchecked_transaction()?;
-            let ordered = if let Some(plain) = expr.plain() {
+            let active = ocr_active(&tx)?;
+            let ordered = if active {
+                plan::ordered_prefix(&tx, q, &expr, order)?
+            } else if let Some(plain) = expr.plain() {
                 ordered_page(&tx, q, &plain)?
             } else if let parser::Expr::Text(t) = &expr
                 && t.field == Scope::Content
@@ -227,6 +234,8 @@ impl Database {
                 let (pages, units, status) = document_status(&raw);
                 hits.push(Hit {
                     image: None,
+                    ocr: None,
+                    ocr_match: false,
                     id,
                     path: p.to_string_lossy().into_owned(),
                     name: p
@@ -257,7 +266,7 @@ impl Database {
             // Retrieve all snippets in a single page-bounded FTS statement.
             let content = positive
                 .iter()
-                .filter(|t| t.contents())
+                .filter(|t| t.contents() && t.field != Scope::Ocr)
                 .map(|t| quote(&t.text))
                 .collect::<Vec<_>>();
             if !hits.is_empty() && !content.is_empty() {
@@ -332,6 +341,15 @@ impl Database {
                             Some(row.get::<_, String>(1)?.chars().take(300).collect());
                     }
                 }
+            }
+            if active && !hits.is_empty() {
+                let words = positive
+                    .iter()
+                    .filter(|t| t.contents())
+                    .map(|t| quote(&t.text))
+                    .collect::<Vec<_>>();
+                let explicit = positive.iter().any(|t| t.field == Scope::Ocr);
+                recognized_hits(&tx, &mut hits, &words, explicit)?;
             }
             let corrections = if hits.is_empty() && q.offset == 0 {
                 suggest::corrections(&tx, &expr)?
@@ -442,4 +460,49 @@ fn passage(hit: &mut Hit, left: &str, matched: &str, right: &str) {
             .collect(),
     );
     hit.snippet = Some(text.trim().to_owned());
+}
+
+fn ocr_active(db: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    db.prepare_cached("SELECT enabled FROM ocr_config")?
+        .query_row([], |r| r.get(0))
+}
+
+// Restrict highlighting to the current page. Only an excerpt crosses IPC.
+fn recognized_hits(
+    db: &rusqlite::Connection,
+    hits: &mut [Hit],
+    words: &[String],
+    explicit: bool,
+) -> rusqlite::Result<()> {
+    let index = hits
+        .iter()
+        .enumerate()
+        .map(|(i, h)| (h.id, i))
+        .collect::<std::collections::HashMap<_, _>>();
+    let ids = vec!["?"; hits.len()].join(",");
+    let mut stmt = db.prepare_cached(&format!(
+        "SELECT file,status FROM ocr_jobs WHERE file IN ({ids})"
+    ))?;
+    let mut rows = stmt.query(params_from_iter(index.keys()))?;
+    while let Some(row) = rows.next()? {
+        hits[index[&row.get::<_, i64>(0)?]].ocr = Some(row.get(1)?);
+    }
+    if words.is_empty() {
+        return Ok(());
+    }
+    let mut stmt=db.prepare_cached(&format!("SELECT rowid,highlight(recognized,0,char(1),char(2)) FROM recognized WHERE recognized MATCH ? AND rowid IN ({ids})"))?;
+    let mut rows = stmt.query(params_from_iter(
+        std::iter::once(Value::Text(words.join(" OR ")))
+            .chain(index.keys().copied().map(Value::Integer)),
+    ))?;
+    while let Some(row) = rows.next()? {
+        let h = &mut hits[index[&row.get::<_, i64>(0)?]];
+        if h.snippet.is_none() || explicit {
+            h.ocr_match = true;
+            h.page = None;
+            h.through = None;
+            document_excerpt(h, None, &row.get::<_, String>(1)?);
+        }
+    }
+    Ok(())
 }

@@ -1,3 +1,5 @@
+mod recognition;
+pub use recognition::{OcrAction, OcrStatus};
 mod upgrade;
 pub use upgrade::{PdfAction, Upgrade};
 mod changes;
@@ -36,6 +38,7 @@ pub struct Location {
 }
 #[derive(Debug, Serialize)]
 pub struct Snapshot {
+    pub ocr: OcrStatus,
     pub pdf: Upgrade,
     pub sequence: u64,
     pub updates: [u64; 7],
@@ -63,6 +66,7 @@ pub enum Action {
     PauseWatch,
 }
 pub struct Engine {
+    ocr: recognition::Background,
     upgrade: Mutex<Upgrade>,
     db: Mutex<Database>,
     reader: Mutex<Database>,
@@ -97,6 +101,7 @@ impl Engine {
         Ok(Self {
             reader: Mutex::new(Database::reader(&file)?),
             upgrade: Default::default(),
+            ocr: Default::default(),
             file,
             db: Mutex::new(db),
             latest: Arc::default(),
@@ -139,6 +144,7 @@ impl Engine {
             [],
             |r| {
                 Ok(Snapshot {
+                    ocr: recognition::status(c)?,
                     pdf: *self.upgrade.lock().unwrap(),
                     updates: *self.updates.lock().unwrap(),
                     sequence: self.sequence.fetch_add(1, Ordering::Relaxed),
@@ -234,6 +240,10 @@ impl Engine {
         )? {
             tx.execute_batch("DELETE FROM links; UPDATE locations SET live_epoch=live_epoch+1,generation=generation+1,state='Queued',processed=0,changed=0,errors=0 WHERE enabled")?;
         }
+        let stop_ocr = cap == 0 && recognition::status(&tx)?.enabled;
+        if stop_ocr {
+            recognition::disable(&tx)?;
+        }
         if images != old {
             tx.execute_batch("UPDATE locations SET live_epoch=live_epoch+1 WHERE enabled;
              UPDATE locations SET generation=generation+1,state='Queued',processed=0,changed=0,errors=0 WHERE enabled AND state='Indexing'")?;
@@ -246,6 +256,10 @@ impl Engine {
             (theme, cap, rules, images),
         )?;
         tx.commit()?;
+        if stop_ocr {
+            self.ocr.running.store(false, Ordering::Release);
+            self.bump([true, true, true, false, false, false, false]);
+        }
         if images != old {
             let mut progress = self.upgrade.lock().unwrap();
             progress.reset();
@@ -254,6 +268,7 @@ impl Engine {
         drop(lock);
         self.refresh_live()?;
         self.signal();
+        self.ocr.wake();
         Ok(())
     }
     fn signal(&self) {
@@ -297,6 +312,7 @@ impl Engine {
         drop(lock);
         self.refresh_live()?;
         self.signal();
+        self.ocr.wake();
         Ok(())
     }
     pub fn extensions(&self) -> Result<Vec<String>> {
@@ -387,6 +403,7 @@ impl Engine {
         self.stop_live();
         self.db.lock().unwrap().connection().execute("UPDATE locations SET generation=generation+1,state='Interrupted' WHERE state IN ('Queued','Indexing','Cancelling')",[])?;
         self.signal();
+        self.ocr.close();
         self.cancel_search();
         Ok(())
     }
@@ -446,6 +463,7 @@ impl Engine {
                     .execute_batch("DELETE FROM seen")?;
                 self.scan(&job, &notify)
             };
+            self.ocr.wake();
             if let Err(e) = result {
                 self.db.lock().unwrap().connection().execute(
                     "UPDATE locations SET state='Interrupted' WHERE id=? AND generation=?",

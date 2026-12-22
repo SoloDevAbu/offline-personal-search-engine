@@ -11,6 +11,7 @@ pub enum Scope {
     Name,
     Path,
     Content,
+    Ocr,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Term {
@@ -153,11 +154,12 @@ fn atom(key: &str, value: &str, quoted: bool, scope: Scope) -> Result<Expr, Stri
         return Err("Add a value after the field or inside the quotes".into());
     }
     let filter = match key {
-        "" | "name" | "path" | "content" => {
+        "" | "name" | "path" | "content" | "ocr" => {
             let field = match key {
                 "name" => Scope::Name,
                 "path" => Scope::Path,
                 "content" => Scope::Content,
+                "ocr" => Scope::Ocr,
                 _ => scope,
             };
             let text = if field == Scope::Path {

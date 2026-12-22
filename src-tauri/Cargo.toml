@@ -16,6 +16,7 @@ webkit2gtk = { version = "3", features = ["v2_16"] }
 
 [target.'cfg(not(target_os="linux"))'.dependencies]
 rfd = { version = "0.16", default-features = false }
+arboard = { version = "=3.7.0", default-features = false }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

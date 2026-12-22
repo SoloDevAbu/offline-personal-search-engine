@@ -128,7 +128,7 @@ impl Work<'_> {
                 }
             }
             self.unreadable |= entry.status == "Unreadable";
-            if let Some(id)=known && self.engine.db.lock().unwrap().connection().prepare_cached(
+            if !(force && is_photo(p) && !self.spec.images) && let Some(id)=known && self.engine.db.lock().unwrap().connection().prepare_cached(
                 "SELECT status=? AND (SELECT body FROM docs WHERE rowid=?) IS ? FROM files WHERE id=?")?.query_row(params![entry.status,id,&entry.text,id], |r|r.get::<_,bool>(0))? {
                 self.batch.push(Item::Known(id));
             } else {
@@ -216,6 +216,9 @@ impl Work<'_> {
         }
         tx.commit()?;
         self.engine.bump(changed);
+        if changed[1] || changed[2] {
+            self.engine.ocr.wake();
+        }
         drop(lock);
         self.bytes = 0;
         self.started = Instant::now();
