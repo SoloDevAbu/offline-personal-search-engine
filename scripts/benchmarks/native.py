@@ -54,7 +54,7 @@ def run(first):
                 Path("reports/interaction.json").write_text(json.dumps({"inputToPaintMs":elapsed,"frameMs":frame}))
             elif line.startswith("SHOT ") and sys.platform=="linux":
                 name = line.split()[1]
-                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan","docx","xlsx","pptx","colors","camera"}:
+                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan","docx","xlsx","pptx","colors","camera","ocr","scanned","consent"}:
                     capture(name)
             elif line.startswith("READY "):
                 events.put((time.monotonic(), *map(float, line.split()[1:])))
@@ -134,6 +134,9 @@ with tempfile.TemporaryDirectory(dir=Path("reports").resolve() if os.name == "nt
         pictures={"Coastal tiles.png":"tiles.png","Morning study.jpg":"rotated.jpg","Glaze.png":"gradient.png","Sea glass.png":"alpha.png","Indigo.png":"near.png"}
         for name,source in pictures.items():
             (fixture/name).write_bytes(Path("fixtures/images",source).read_bytes())
+        extra={"Browser confirmation.png":"light.png","Quarterly statement.pdf":"mixed.pdf"}
+        for name,source in extra.items():
+            (fixture/name).write_bytes(Path("fixtures/ocr",source).read_bytes())
         os.environ["OFFLINE_SEARCH_FIXTURE"]=str(fixture)
         Path("reports/interaction.json").unlink(missing_ok=True)
         usage=run(False)
@@ -144,6 +147,6 @@ with tempfile.TemporaryDirectory(dir=Path("reports").resolve() if os.name == "nt
         if len(runs) == 4:
             for name in ("Local indexing handbook","Scanned worksheet"):
                 (fixture/(name+".pdf")).unlink()
-            for name in [*office,*pictures]:
+            for name in [*office,*pictures,*extra]:
                 (fixture/name).unlink()
             profile(sys.argv[1], data, fixture)

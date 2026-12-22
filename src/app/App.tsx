@@ -1,3 +1,4 @@
+import { OcrSettings } from "./OcrSettings";
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -472,6 +473,13 @@ export default function App() {
                   </button>
                 </div>
               </form>
+            )}
+            {state?.ocr && (
+              <OcrSettings
+                state={state}
+                send={(request) => void command("ocr_control", { request })}
+                busy={waiting}
+              />
             )}
             <h3>System readiness</h3>
             <p>

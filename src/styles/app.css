@@ -817,3 +817,39 @@ i.pdf:is(.DOCX, .XLSX, .PPTX) {
 .photo small:empty {
   display: none;
 }
+
+.ocr-settings fieldset {
+  border: var(--line);
+  margin: 12px 0;
+  border-radius: 8px;
+  min-width: 0;
+}
+.ocr-settings label {
+  justify-content: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  margin: 6px 0;
+}
+.ocr-settings input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.ocr-settings .buttons {
+  flex-wrap: wrap;
+}
+.ocr-details {
+  display: grid;
+  gap: 6px;
+  margin: 14px 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.ocr-details p {
+  margin: 0;
+}
+.ocr-details button {
+  white-space: normal;
+}

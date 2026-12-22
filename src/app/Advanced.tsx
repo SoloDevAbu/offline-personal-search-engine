@@ -66,6 +66,7 @@ const scopes: Record<string, string> = {
   all: "Everything",
   name: "Filenames",
   content: "File contents",
+  ocr: "Recognized text (OCR)",
   path: "Folder paths",
 };
 
@@ -381,8 +382,8 @@ export function Help() {
       </p>
       <code>(invoice OR receipt) -draft ext:pdf,txt</code>
       <p>
-        Choose a field with name:, content: or path:. Explicit fields override
-        the scope. Visual filters narrow the whole expression.
+        Choose a field with name:, content:, ocr: or path:. Explicit fields
+        override the scope. Visual filters narrow the whole expression.
       </p>
       <code>
         name:"annual report" path:Projects type:document size:1MB..50MB
@@ -391,6 +392,8 @@ export function Help() {
         Use modified: or created: with today, yesterday, week, month or calendar
         dates. Use &lt;, &lt;=, &gt;, &gt;= or .. for ranges.
       </p>
+      <code>ocr:"payment successful" color:blue</code>
+      <p>Enable offline OCR in Settings to search recognized English text.</p>
       <code>color:blue,green orientation:portrait taken:month</code>
       <p>
         Use dominant: for the largest color. Add ~0 for exact hex or ~1 through

@@ -503,3 +503,38 @@ it("copies a named palette color and applies a similarity filter", async () => {
   await u.click(screen.getByLabelText("Search for Blue #0000FF"));
   await screen.findByRole("button", { name: "Remove Color #0000FF ±12" });
 });
+it("requires affirmative OCR consent for selected folders and media", async () => {
+  const u = userEvent.setup();
+  render(<App />);
+  await u.click(screen.getByRole("button", { name: "Settings" }));
+  act(() =>
+    send({
+      ...indexed,
+      sequence: 10,
+      ocr: {
+        enabled: false,
+        state: "Off",
+        completed: 0,
+        pending: 0,
+        discovering: false,
+        roots: [],
+        raster: true,
+        scans: false,
+      },
+    }),
+  );
+  const submit = screen.getByRole("button", {
+    name: "Enable OCR and index text",
+  });
+  await u.click(submit);
+  expect(screen.getByRole("alert").textContent).toContain(
+    "one indexed location",
+  );
+  expect(invoke).not.toHaveBeenCalledWith("ocr_control", expect.anything());
+  await u.click(screen.getByLabelText("/fixture"));
+  await u.click(screen.getByLabelText("Scanned PDF pages"));
+  await u.click(submit);
+  expect(invoke).toHaveBeenCalledWith("ocr_control", {
+    request: { action: "Enable", roots: [1], raster: true, scans: true },
+  });
+});

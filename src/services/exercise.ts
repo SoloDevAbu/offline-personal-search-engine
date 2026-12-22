@@ -203,4 +203,35 @@ async function advanced(field: HTMLInputElement) {
       document.querySelector(".count")?.textContent?.includes("results ·"),
   );
   await shot("colors");
+  click("Settings");
+  await until(() => document.querySelector(".ocr-settings input[name=root]"));
+  const panel = document.querySelector<HTMLElement>(".ocr-settings")!;
+  for (const key of ["root", "scans"])
+    panel.querySelector<HTMLInputElement>("input[name=" + key + "]")!.click();
+  panel.querySelector<HTMLButtonElement>(".primary")!.click();
+  await until(() => panel.textContent?.includes("Ready · model on demand"));
+  panel.scrollIntoView({ block: "center" });
+  await shot("consent");
+  click("All Files");
+  await until(
+    () => document.querySelector(".list") || document.querySelector(".count"),
+  );
+  const search = document.querySelector<HTMLInputElement>(".search input")!;
+  input(search, 'ocr:"GitHub Actions" color:blue');
+  await until(
+    () =>
+      matches("Browser confirmation") &&
+      document
+        .querySelector(".ocr-details mark")
+        ?.textContent?.includes("GitHub"),
+  );
+  await shot("ocr");
+  input(search, 'ocr:"payment received" ext:pdf');
+  await until(
+    () =>
+      matches("Quarterly statement") &&
+      document.querySelector(".ocr-details")?.textContent?.includes("Page 2"),
+  );
+  await shot("scanned");
+  await invoke("ocr_control", { request: { action: "Disable" } });
 }
