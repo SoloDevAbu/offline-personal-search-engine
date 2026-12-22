@@ -106,6 +106,8 @@ for (const tier of search?.tiers ?? []) {
       );
   }
 }
+row("OCR accuracy", read("ocr-accuracy"));
+row("OCR", read("ocr"));
 row("Monitoring", read("monitor"));
 for (const [group, metrics] of Object.entries(read("pdf") ?? {}))
   if (typeof metrics === "object") row("PDF " + group, metrics);

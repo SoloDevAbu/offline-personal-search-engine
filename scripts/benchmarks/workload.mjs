@@ -13,6 +13,8 @@ run(
   "monitor",
   "--example",
   "pdf",
+  "--example",
+  "ocr",
 );
 run(
   process.platform === "win32" ? "python" : "python3",
@@ -27,5 +29,10 @@ run(
 run(
   process.platform === "win32" ? "python" : "python3",
   "scripts/benchmarks/pdf.py",
+  process.argv[2],
+);
+run(
+  process.platform === "win32" ? "python" : "python3",
+  "scripts/benchmarks/ocr.py",
   process.argv[2],
 );
