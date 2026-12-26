@@ -135,7 +135,15 @@ impl Engine {
                 }),
             })
             .map_err(|_| Error::InvalidQuery)?;
+        self.start_recognition()?;
         self.refresh_live()
+    }
+    pub(super) fn notify_ocr(&self) {
+        if let Some(live) = self.live.get()
+            && let Ok(s) = self.snapshot()
+        {
+            (live.shared.notify)(s)
+        }
     }
     pub fn live_metrics(&self) -> LiveMetrics {
         self.live

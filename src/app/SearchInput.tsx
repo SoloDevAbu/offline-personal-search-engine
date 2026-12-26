@@ -8,6 +8,7 @@ const fields = [
   "type:",
   "path:",
   "content:",
+  "ocr:",
   "modified:",
   "created:",
   "size:",

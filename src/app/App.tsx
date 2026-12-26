@@ -1,3 +1,4 @@
+import { OcrSettings } from "./OcrSettings";
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -80,7 +81,7 @@ export default function App() {
     try {
       const { data, ipc } = await check();
       setInfo(data);
-      if (data.fts5 && data.sqlite === 4) capture(ipc);
+      if (data.fts5 && data.sqlite === 5) capture(ipc);
     } catch (e) {
       fail(
         ["Directory", "SQLite", "Fts5", "Shutdown"].includes(String(e))
@@ -473,6 +474,13 @@ export default function App() {
                 </div>
               </form>
             )}
+            {state?.ocr && (
+              <OcrSettings
+                state={state}
+                send={(request) => void command("ocr_control", { request })}
+                busy={waiting}
+              />
+            )}
             <h3>System readiness</h3>
             <p>
               Offline Personal Search Engine{" "}
@@ -483,7 +491,7 @@ export default function App() {
               <div className="health" key={label}>
                 {label}
                 <b>
-                  {[true, !!info, info?.sqlite === 4, info?.fts5][i]
+                  {[true, !!info, info?.sqlite === 5, info?.fts5][i]
                     ? "✓ Ready"
                     : checking
                       ? "Checking…"

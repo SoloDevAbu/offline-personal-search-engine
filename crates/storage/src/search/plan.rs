@@ -4,6 +4,7 @@ use rusqlite::{Connection, types::Value};
 #[derive(Default)]
 pub(super) struct Plan {
     pub(super) by_file: bool,
+    recognized: bool,
     pub sql: String,
     pub args: Vec<Value>,
 }
@@ -64,10 +65,18 @@ impl Plan {
         if !t.contents() {
             return "0".into();
         }
-        format!(
-            "EXISTS(SELECT 1 FROM docs WHERE rowid=files.id AND docs MATCH {})",
-            self.bind(quote(&t.text))
-        )
+        let q = self.bind(quote(&t.text));
+        let native = format!("EXISTS(SELECT 1 FROM docs WHERE rowid=files.id AND docs MATCH {q})");
+        let ocr = format!(
+            "EXISTS(SELECT 1 FROM recognized WHERE rowid=files.id AND recognized MATCH {q})"
+        );
+        if t.field == Scope::Ocr {
+            ocr
+        } else if self.recognized {
+            format!("({native} OR {ocr})")
+        } else {
+            native
+        }
     }
     pub(super) fn predicate(&mut self, e: &Expr) -> String {
         match e {
@@ -139,7 +148,14 @@ impl Plan {
                 }
                 if t.contents() {
                     let q = self.bind(quote(&t.text));
-                    sources.push(format!("SELECT rowid FROM docs WHERE docs MATCH {q}"))
+                    if t.field != Scope::Ocr {
+                        sources.push(format!("SELECT rowid FROM docs WHERE docs MATCH {q}"))
+                    }
+                    if self.recognized || t.field == Scope::Ocr {
+                        sources.push(format!(
+                            "SELECT rowid FROM recognized WHERE recognized MATCH {q}"
+                        ))
+                    }
                 }
                 if sources.is_empty() {
                     return Some("SELECT NULL WHERE 0".into());
@@ -189,6 +205,9 @@ impl Plan {
             }
             Expr::Meta(Filter::Colors(c)) => self.quality(c),
             Expr::Text(t) => {
+                if t.field == Scope::Ocr {
+                    return "2".into();
+                }
                 if !t.filename() {
                     return if t.contents() { "4" } else { "1" }.into();
                 }
@@ -213,6 +232,7 @@ impl Plan {
         };
         let mut suppress = String::new();
         let mut bodies = vec![];
+        let mut ocr = vec![];
         let mut parents = vec![];
         for t in terms {
             if t.filename() {
@@ -261,7 +281,12 @@ impl Plan {
                 }
             }
             if t.contents() {
-                bodies.push(quote(&t.text))
+                if t.field != Scope::Ocr {
+                    bodies.push(quote(&t.text))
+                }
+                if self.recognized || t.field == Scope::Ocr {
+                    ocr.push(quote(&t.text))
+                }
             }
             if t.parent() {
                 if t.short() {
@@ -294,6 +319,18 @@ impl Plan {
                 " AND NOT EXISTS(SELECT 1 FROM docs WHERE rowid=files.id AND docs MATCH {q})"
             );
         }
+        if !ocr.is_empty() {
+            let q = self.bind(ocr.join(" OR "));
+            push(
+                5,
+                format!(
+                    "SELECT files.id FROM recognized CROSS JOIN files ON files.id=recognized.rowid WHERE recognized MATCH {q}{suppress}{extra} ORDER BY recognized.rowid DESC"
+                ),
+            );
+            suppress += &format!(
+                " AND NOT EXISTS(SELECT 1 FROM recognized WHERE rowid=files.id AND recognized MATCH {q})"
+            );
+        }
         if !parents.is_empty() {
             let q = self.bind(parents.join(" OR "));
             push(
@@ -321,7 +358,7 @@ impl Term {
         self.text.chars().count() < 3
     }
     pub fn contents(&self) -> bool {
-        matches!(self.field, Scope::All | Scope::Content)
+        matches!(self.field, Scope::All | Scope::Content | Scope::Ocr)
             && self.text.chars().any(char::is_alphanumeric)
     }
     pub fn filename(&self) -> bool {
@@ -442,7 +479,10 @@ pub(super) fn ordered_prefix(
     if e.has_color() {
         return Ok(None);
     }
-    let mut plan = Plan::default();
+    let mut plan = Plan {
+        recognized: super::ocr_active(db)?,
+        ..Default::default()
+    };
     let predicate = plan.predicate(e);
     let needed = PAGE + 1 + q.offset as usize;
     let sql = format!(
@@ -461,7 +501,10 @@ pub(super) fn compile(
     expr: &Expr,
     order: &str,
 ) -> rusqlite::Result<Plan> {
-    let mut plan = Plan::default();
+    let mut plan = Plan {
+        recognized: super::ocr_active(db)?,
+        ..Default::default()
+    };
     let relevance = matches!(q.sort.as_str(), "" | "relevance");
     let mut leaves = vec![];
     expr.conjuncts(&mut leaves);

@@ -32,6 +32,37 @@ def capture(name="native"):
         raise RuntimeError("Empty screenshot")
 
 
+def read_tree(process, root):
+    # The root can exit between poll() and children(). Windows can also
+    # deny a process handle during teardown. Never accept a partial tree
+    # on access denial or substitute a zero sample for a lost root.
+    for attempt in range(3):
+        try:
+            rss = cpu = backend = 0
+            for proc in [root, *descendants(root)]:
+                try:
+                    # On Darwin both values come from the same pidtaskinfo.
+                    # Sample it once per process per tick, never across ticks.
+                    with proc.oneshot() if sys.platform == "darwin" else nullcontext():
+                        resident = proc.memory_info().rss
+                        times = proc.cpu_times()
+                    rss += resident
+                    if proc.pid == process.pid:
+                        backend = resident
+                    cpu += times.user + times.system
+                except psutil.NoSuchProcess:
+                    if proc.pid == root.pid:
+                        raise
+                    continue
+            return rss, cpu, backend
+        except (psutil.AccessDenied, psutil.NoSuchProcess):
+            if process.poll() is not None:
+                return None
+            if attempt == 2:
+                raise
+            time.sleep(.005)
+
+
 def run(first):
     env = dict(os.environ, HTTP_PROXY="http://127.0.0.1:1", HTTPS_PROXY="http://127.0.0.1:1")
     start = time.monotonic()
@@ -54,7 +85,7 @@ def run(first):
                 Path("reports/interaction.json").write_text(json.dumps({"inputToPaintMs":elapsed,"frameMs":frame}))
             elif line.startswith("SHOT ") and sys.platform=="linux":
                 name = line.split()[1]
-                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan","docx","xlsx","pptx","colors","camera"}:
+                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan","docx","xlsx","pptx","colors","camera","ocr","scanned","consent"}:
                     capture(name)
             elif line.startswith("READY "):
                 events.put((time.monotonic(), *map(float, line.split()[1:])))
@@ -73,20 +104,10 @@ def run(first):
                 ready, ipc, render = events.get()
                 if first and (sys.platform == "linux" or os.getenv("CAPTURE_TEST_DESKTOP") == "1"):
                     capture()
-            rss = cpu = backend = 0
-            for proc in [root, *descendants(root)]:
-                try:
-                    # On Darwin both values come from the same pidtaskinfo.
-                    # Sample it once per process per tick, never across ticks.
-                    with proc.oneshot() if sys.platform == "darwin" else nullcontext():
-                        resident = proc.memory_info().rss
-                        times = proc.cpu_times()
-                    rss += resident
-                    if proc.pid == process.pid:
-                        backend = resident
-                    cpu += times.user + times.system
-                except psutil.NoSuchProcess:
-                    continue
+            sample = read_tree(process, root)
+            if sample is None:
+                break
+            rss, cpu, backend = sample
             peak = max(peak, rss)
             if ready and 1.5 < now - ready < 5.5:
                 idle.append((now, cpu, rss, backend))
@@ -109,41 +130,57 @@ def run(first):
             process.wait()
 
 
-# Windows TEMP usually lives under AppData, which the engine rejects.
-with tempfile.TemporaryDirectory(dir=Path("reports").resolve() if os.name == "nt" else None) as data:
-    os.environ["XDG_DATA_HOME"] = data
-    os.environ["PROBE_DB"] = str(Path(data)/"startup")
-    runs = [run(i == 0) for i in range(int(sys.argv[2]))]
-    # Keep measured starts even if a later feature or soak check fails.
-    Path("reports/launches.json").write_text(json.dumps(runs))
-    if len(runs) == 4 or os.getenv("TEST_INTERFACE"):
-        os.environ["PROBE_DB"] = str(Path(data)/"feature")
-        fixture = Path(data)/"Field notes"
-        populate(fixture)
-        for source, name in [("research","Local indexing handbook"), ("scan","Scanned worksheet")]:
-            (fixture/(name+".pdf")).write_bytes(Path(f"fixtures/pdf/{source}.pdf").read_bytes())
-        from office_fixture import archive, package
-        office = {"Employment terms.docx":"docx","Budget forecast.xlsx":"xlsx","Architecture overview.pptx":"pptx"}
-        for name,kind in office.items():
-            parts=package(kind)
-            if kind=="pptx":
-                # Keep the historical "distributed systems" ranking fixture unchanged.
-                path="ppt/slides/slide1.xml"
-                parts[path]=parts[path].replace("Distributed systems","Resilient storage")
-            (fixture/name).write_bytes(archive(parts))
-        pictures={"Coastal tiles.png":"tiles.png","Morning study.jpg":"rotated.jpg","Glaze.png":"gradient.png","Sea glass.png":"alpha.png","Indigo.png":"near.png"}
-        for name,source in pictures.items():
-            (fixture/name).write_bytes(Path("fixtures/images",source).read_bytes())
-        os.environ["OFFLINE_SEARCH_FIXTURE"]=str(fixture)
-        Path("reports/interaction.json").unlink(missing_ok=True)
-        usage=run(False)
-        if not Path("reports/interaction.json").exists():
-            raise RuntimeError("Native interaction failed")
-        report=Path("reports/interaction.json")
-        report.write_text(json.dumps({**json.loads(report.read_text()),"functionalRun":usage}))
-        if len(runs) == 4:
-            for name in ("Local indexing handbook","Scanned worksheet"):
-                (fixture/(name+".pdf")).unlink()
-            for name in [*office,*pictures]:
-                (fixture/name).unlink()
-            profile(sys.argv[1], data, fixture)
+def main():
+    # Windows TEMP usually lives under AppData, which the engine rejects.
+    with tempfile.TemporaryDirectory(dir=Path("reports").resolve() if os.name == "nt" else None) as data:
+        os.environ["XDG_DATA_HOME"] = data
+        os.environ["PROBE_DB"] = str(Path(data)/"startup")
+        runs = [run(i == 0) for i in range(int(sys.argv[2]))]
+        # Keep measured starts even if a later feature or soak check fails.
+        Path("reports/launches.json").write_text(json.dumps(runs))
+        if len(runs) == 4 or os.getenv("TEST_INTERFACE"):
+            os.environ["PROBE_DB"] = str(Path(data)/"feature")
+            fixture = Path(data)/"Field notes"
+            populate(fixture)
+            for source, name in [("research","Local indexing handbook"), ("scan","Scanned worksheet")]:
+                (fixture/(name+".pdf")).write_bytes(Path(f"fixtures/pdf/{source}.pdf").read_bytes())
+            from office_fixture import archive, package
+            office = {"Employment terms.docx":"docx","Budget forecast.xlsx":"xlsx","Architecture overview.pptx":"pptx"}
+            for name,kind in office.items():
+                parts=package(kind)
+                if kind=="pptx":
+                    # Keep the historical "distributed systems" ranking fixture unchanged.
+                    path="ppt/slides/slide1.xml"
+                    parts[path]=parts[path].replace("Distributed systems","Resilient storage")
+                (fixture/name).write_bytes(archive(parts))
+            pictures={"Coastal tiles.png":"tiles.png","Morning study.jpg":"rotated.jpg","Glaze.png":"gradient.png","Sea glass.png":"alpha.png","Indigo.png":"near.png"}
+            for name,source in pictures.items():
+                (fixture/name).write_bytes(Path("fixtures/images",source).read_bytes())
+            extra={"Browser confirmation.png":"light.png","Quarterly statement.pdf":"mixed.pdf"}
+            for name,source in extra.items():
+                (fixture/name).write_bytes(Path("fixtures/ocr",source).read_bytes())
+            os.environ["OFFLINE_SEARCH_FIXTURE"]=str(fixture)
+            Path("reports/interaction.json").unlink(missing_ok=True)
+            usage=run(False)
+            if not Path("reports/interaction.json").exists():
+                raise RuntimeError("Native interaction failed")
+            report=Path("reports/interaction.json")
+            report.write_text(json.dumps({**json.loads(report.read_text()),"functionalRun":usage}))
+            if len(runs) == 4:
+                for name in ("Local indexing handbook","Scanned worksheet"):
+                    (fixture/(name+".pdf")).unlink()
+                for name in [*office,*pictures,*extra]:
+                    (fixture/name).unlink()
+                profile(sys.argv[1], data, fixture)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        # Surface a safe breadcrumb even when the CI log service is unavailable.
+        import traceback
+        locations = [str(frame.lineno) for frame in traceback.extract_tb(error.__traceback__)
+                     if frame.filename == __file__]
+        print("NativeProbeError:", type(error).__name__, "lines", "/".join(locations), flush=True)
+        raise

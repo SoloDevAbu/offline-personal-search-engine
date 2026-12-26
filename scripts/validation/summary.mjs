@@ -36,6 +36,7 @@ if (installer)
       (installer.installed ? "PASSED" : "FAILED"),
   );
 const full = read("full");
+if (!full) row("Before desktop probe", read("prelaunch"));
 if (full) {
   row(full.key, full.metrics);
   row("Host", full.hardware);
@@ -106,6 +107,8 @@ for (const tier of search?.tiers ?? []) {
       );
   }
 }
+row("OCR accuracy", read("ocr-accuracy"));
+row("OCR", read("ocr"));
 row("Monitoring", read("monitor"));
 for (const [group, metrics] of Object.entries(read("pdf") ?? {}))
   if (typeof metrics === "object") row("PDF " + group, metrics);

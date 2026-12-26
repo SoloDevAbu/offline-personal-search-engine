@@ -1,6 +1,7 @@
 // Feed original compressed fixtures to the production worker without any
 // test-only IPC or file-path arguments in the installed application.
 import assert from "node:assert/strict";
+import { verifyOcr } from "./ocr.mjs";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -11,6 +12,7 @@ if (resources) {
     "PDF-NOTICES.txt",
     "OFFICE-NOTICES.txt",
     "IMAGE-NOTICES.txt",
+    "OCR-NOTICES.txt",
   ])
     assert.deepEqual(
       fs.readFileSync(path.join(resources, notice)),
@@ -96,3 +98,4 @@ assert.deepEqual(tiles.palette, [
 assert.equal(portrait.width, 90);
 assert.equal(portrait.model, "Synthetic 6");
 assert.equal(motion.frames, 2);
+verifyOcr(binary, resources);

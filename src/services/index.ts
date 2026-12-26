@@ -21,6 +21,16 @@ export interface Location {
 }
 export interface Snapshot {
   sequence: number;
+  ocr?: {
+    enabled: boolean;
+    raster: boolean;
+    scans: boolean;
+    roots: number[];
+    state: string;
+    discovering: boolean;
+    pending: number;
+    completed: number;
+  };
   pdf?: { state: string; processed: number; skipped: number };
   updates?: number[];
   locations: Location[];
@@ -54,6 +64,8 @@ export interface Photo {
 }
 export interface Hit {
   image?: Photo;
+  ocr?: string;
+  ocrMatch?: boolean;
   id: number;
   path: string;
   name: string;

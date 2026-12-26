@@ -11,3 +11,4 @@
 *.bmp binary
 *.tiff binary
 *.gif binary
+*.traineddata binary

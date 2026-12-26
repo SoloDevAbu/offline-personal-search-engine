@@ -12,6 +12,7 @@ encoding_rs = "0.8"
 rusqlite = "0.37"
 notify = "=9.0.1"
 lopdf = { version = "=0.48.0", default-features = false }
+tesseroxide = "=0.1.0"
 cap = "=0.1.2"
 sha2 = "0.11"
 zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2"] }

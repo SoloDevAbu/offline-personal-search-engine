@@ -19,7 +19,7 @@ fn migrate_query_reopen() {
             .unwrap(),
         "wal"
     );
-    raw.execute_batch("PRAGMA user_version=5").unwrap();
+    raw.execute_batch("PRAGMA user_version=6").unwrap();
     drop(raw);
     assert!(Database::open(&path).is_err());
     dir.close().unwrap();
@@ -87,7 +87,7 @@ fn migrate_three_preserves_privacy_ownership_and_documents() {
     .unwrap();
     drop(old);
     let db = Database::open(&file).unwrap();
-    assert_eq!(db.version().unwrap(), 4);
+    assert_eq!(db.version().unwrap(), storage::VERSION);
     assert!(db.connection().query_row("SELECT images=0 AND theme='Dark' AND live=2 AND total=1 FROM settings,locations,links WHERE links.file=1",[],|r|r.get::<_,bool>(0)).unwrap());
     assert_eq!(
         db.search(&storage::search::Query {
@@ -99,4 +99,30 @@ fn migrate_three_preserves_privacy_ownership_and_documents() {
         .len(),
         1
     );
+}
+
+#[test]
+fn schema_four_keeps_palettes_and_has_no_ocr_consent() {
+    let t = tempfile::tempdir().unwrap();
+    let path = t.path().join("v4.sqlite");
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    for sql in [
+        include_str!("../src/schema.sql"),
+        include_str!("../src/live.sql"),
+        include_str!("../src/images.sql"),
+    ] {
+        raw.execute_batch(sql).unwrap();
+    }
+    raw.execute_batch(
+        "INSERT INTO locations(root,anchor) VALUES(x'01','drive');
+      INSERT INTO files(path,name,parent,ext,category,size,modified,stamp,identity,indexed,status)
+      VALUES(x'61','icon.png','test','png','image',4,1,1,'abc',1,'Indexed');
+      INSERT INTO links VALUES(1,1);
+      INSERT INTO images(file,format,width,height,rotation) VALUES(1,'PNG',4,4,0);
+      INSERT INTO swatches VALUES(1,0,255,10000,0,0,0);",
+    )
+    .unwrap();
+    drop(raw);
+    let db = Database::open(&path).unwrap();
+    assert!(db.connection().query_row("SELECT rgb=255 AND enabled=0 AND cursor IS NULL AND pending=0 AND NOT EXISTS(SELECT 1 FROM ocr_roots) FROM ocr_config,swatches",[],|r|r.get::<_,bool>(0)).unwrap());
 }

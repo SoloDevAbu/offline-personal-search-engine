@@ -61,3 +61,6 @@ pub use engine::*;
 mod office;
 pub mod pdf;
 mod photos;
+
+pub mod ocr;
+mod process;

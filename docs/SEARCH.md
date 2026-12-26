@@ -48,7 +48,7 @@ Results show one matching excerpt and its physical page or page span when availa
 Existing indexed PDFs are upgraded automatically. See **Indexed Locations** to monitor, pause, resume or cancel the upgrade for this session. The next launch checks unfinished records. Setting the extraction cap to zero keeps only metadata. Changing it clears the current index and queues fresh scans, as for plain text.
 
 - Indexed means embedded text was read. Partial means some streams or fonts could not be decoded. Truncated means a text or page limit stopped extraction.
-- Protected documents are skipped even if a viewer opens them without prompting. Image-only documents have no extractable text. Mixed documents contribute only their text. OCR is unavailable.
+- Protected documents are skipped even if a viewer opens them without prompting. Image-only pages have no embedded text. You can opt into [offline OCR](#offline-ocr) for eligible scans.
 - Unsupported documents, damaged or unfinished files, input over 32 MiB, resource limits and inaccessible files retain file details where possible. Finish saving, reconnect the drive or replace a damaged original before retrying.
 - Fonts without useful mappings, text drawn as outlines, nested form content, unusual spacing and multi-column layouts can produce missing, joined, reordered or incorrect text. A successful parse cannot guarantee transcription accuracy.
 
@@ -94,3 +94,23 @@ Color tolerance defaults to 12. Values 1 through 30 represent hundredths of OKLa
 | HEIC, HEIF, AVIF and unsupported inputs   | Filesystem details only                                                                                                                                                     |
 
 EXIF capture day uses the camera's recorded calendar date without timezone conversion. Only supported tags are shown. Missing EXIF, large images, damaged files and fully transparent images can leave some details unavailable. Use **Reindex image** on an eligible result to retry. Existing images upgrade in the background, with shared pause and cancel controls in **Indexed Locations**.
+
+## Offline OCR
+
+In **Settings → Offline text recognition (OCR)** choose the indexed folders and formats, then **Enable OCR and index text**. A positive text limit is required. Both new installations and existing indexes start with OCR off. You can enable screenshots and images, PDF scans or both. English recognition uses a model distributed with the app. It works without a network connection or an installed OCR engine.
+
+| Query                                         | Purpose                                         |
+| --------------------------------------------- | ----------------------------------------------- |
+| `ocr:"payment successful"`                    | A recognized phrase                             |
+| `ocr:"GitHub Actions" color:blue`             | Combine screenshot text with an indexed palette |
+| `ocr:invoice ext:pdf`                         | Find text read from a scan                      |
+| `ocr:error ext:png`                           | PNG errors                                      |
+| `ocr:dashboard width:>=1920`                  | Wide screenshots                                |
+| `(ocr:invoice OR ocr:receipt) modified:month` | Either word and the existing date filter        |
+
+**Recognized text (OCR)** in Advanced applies the same scope. Ordinary searches and `content:` also find OCR text. Filename and path scopes remain independent. Palette and pixel filters require image analysis. An **OCR** label identifies a recognized excerpt. Physical PDF page numbers can differ from printed page labels. Check the original before relying on names, amounts, punctuation or code.
+
+- PNG, JPEG, WebP, BMP, TIFF and GIF use the first decodable canvas. A transparent background is composited over white. Very small, stylized, rotated without orientation metadata, handwritten or multi-column text may be missed.
+- PDF pages with embedded alphanumeric text keep the native extraction. OCR can read simple, upright single-image pages within the first 32 pages. Image layers sharing a page with native text, protected documents, forms, masks, annotations, tiles and unsupported encodings such as CCITT and JBIG2 are skipped. Some scans will be unavailable.
+- **No text** means no sufficiently confident words were found. **Partial** means some pages could not be read. **Truncated** indicates a page or text limit. **Embedded text** means native text covers the pages. A failed or oversized input keeps its ordinary index entry.
+- **Pause OCR** preserves the queue. **Cancel OCR** discards pending work and keeps completed results. **Resume OCR** rechecks unfinished work. **Retry recognition** replaces that file's previous reading. **Copy recognized text** copies its bounded recognized portion to the system clipboard. **Disable and remove OCR text** clears consent and removes OCR results from search. Regular file indexing and live monitoring have separate controls.

@@ -30,7 +30,8 @@ static HEAP: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::System, us
 pub fn init() {
     let flag = std::env::args_os().nth(1);
     let images = flag.as_deref() == Some(crate::photos::FLAG.as_ref());
-    if images || flag.as_deref() == Some(FLAG.as_ref()) {
+    let ocr = flag.as_deref() == Some(crate::ocr::FLAG.as_ref());
+    if ocr || images || flag.as_deref() == Some(FLAG.as_ref()) {
         std::panic::set_hook(Box::new(|_| {}));
         if HEAP.set_limit(192 * MIB).is_err() {
             std::process::exit(2);
@@ -48,10 +49,24 @@ pub fn init() {
         }
         // Also bound an orphan if the parent exits during parsing.
         thread::spawn(move || {
-            thread::sleep(Duration::from_secs(if images { 10 } else { 6 }));
+            thread::sleep(Duration::from_secs(if ocr {
+                65
+            } else if images {
+                10
+            } else {
+                6
+            }));
             std::process::exit(2);
         });
-        let result = if images {
+        let result = if ocr {
+            thread::Builder::new()
+                .stack_size(8 << 20)
+                .spawn(crate::ocr::worker)
+                .and_then(|job| {
+                    job.join()
+                        .unwrap_or_else(|_| Err(std::io::ErrorKind::InvalidData.into()))
+                })
+        } else if images {
             crate::photos::worker()
         } else {
             worker()

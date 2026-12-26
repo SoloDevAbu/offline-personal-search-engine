@@ -505,9 +505,10 @@ const Row = memo(function Row({
       <div>
         <strong>{highlight(h.name, match)}</strong>
         <small>{highlight(h.parent, match)}</small>
-        {h.image && <ImageLine p={h.image} />}
+        {h.image && !h.snippet && <ImageLine p={h.image} />}
         {h.snippet && (
           <small>
+            {h.ocrMatch && <b>OCR · </b>}
             {(h.location || h.page) && <b>{h.location ?? pageLabel(h)} · </b>}
             {excerpt(h, match)}
           </small>
@@ -542,6 +543,9 @@ const Inspector = memo(function Inspector({
     <aside className={format(current) ? "inspector pdf-details" : "inspector"}>
       <FileIcon hit={current} />
       <h3>{current.name}</h3>
+      {current.ocr && (
+        <Recognition key={current.id + ":" + current.ocr} hit={current} />
+      )}
       {current.image && (
         <ImageInfo key={current.id} p={current.image} search={searchColor} />
       )}
@@ -630,3 +634,43 @@ const imageReasons: Record<string, string> = {
   Failed: "Unrecognized or incomplete image.",
   "Parser stopped": "Analysis stopped or reached a resource limit.",
 };
+
+function Recognition({ hit }: { hit: Hit }) {
+  const [feedback, set] = useState("");
+  const copy = async () => {
+    try {
+      await invoke("copy_recognized", { id: hit.id });
+      set("Recognized text copied");
+    } catch (e) {
+      set(message(e));
+    }
+  };
+  const retry = async () => {
+    try {
+      await invoke("ocr_control", { request: { action: "Retry", id: hit.id } });
+      set("Recognition queued");
+    } catch (e) {
+      set(message(e));
+    }
+  };
+  return (
+    <section className="ocr-details" aria-label="Recognition">
+      <b>
+        OCR · {hit.ocr}
+        {hit.ocrMatch && hit.page ? " · " + pageLabel(hit) : ""}
+      </b>
+      {hit.ocr === "No text" && <small>No English text detected.</small>}
+      {hit.ocr === "Unsupported layout" && (
+        <small>This page cannot be read as a single scan.</small>
+      )}
+      {hit.ocrMatch && <p>{excerpt(hit, null)}</p>}
+      {["Recognized", "Partial", "Truncated"].includes(hit.ocr ?? "") && (
+        <button onClick={copy}>Copy recognized text</button>
+      )}
+      {hit.ocr !== "Pending" && hit.ocr !== "Protected" && (
+        <button onClick={retry}>Retry recognition</button>
+      )}
+      <small role="status">{feedback}</small>
+    </section>
+  );
+}

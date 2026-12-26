@@ -42,6 +42,56 @@ fn upgrade(app: &tauri::AppHandle) {
     });
 }
 #[tauri::command]
+async fn ocr_control(
+    app: tauri::AppHandle,
+    request: search_core::OcrAction,
+) -> CommandResult<Snapshot> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let e = app.state::<Index>();
+        e.ocr_control(request)
+            .map_err(|_| "Check the text budget, enabled folders and OCR choices.")?;
+        let snap = e.snapshot().map_err(|_| "Cannot read index")?;
+        if let Some(channel) = app.state::<Updates>().lock().unwrap().as_ref() {
+            let _ = channel.send(e.snapshot().map_err(|_| "Cannot read index")?);
+        }
+        Ok(snap)
+    })
+    .await
+    .map_err(|_| "OCR settings task failed")?
+}
+
+#[tauri::command]
+async fn copy_recognized(app: tauri::AppHandle, id: i64) -> CommandResult<()> {
+    let engine = app.state::<Index>().inner().clone();
+    let text = tauri::async_runtime::spawn_blocking(move || engine.recognized_for_copy(id))
+        .await
+        .map_err(|_| "Copy failed")?
+        .map_err(|_| "Recognized text unavailable")?;
+    let (tx, rx) = tauri::async_runtime::channel(1);
+    app.run_on_main_thread(move || {
+        #[cfg(target_os = "linux")]
+        let ok = {
+            let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
+            clipboard.set_text(&text);
+            clipboard.store();
+            true
+        };
+        #[cfg(not(target_os = "linux"))]
+        let ok = arboard::Clipboard::new()
+            .and_then(|mut c| c.set_text(text))
+            .is_ok();
+        let _ = tx.try_send(ok);
+    })
+    .map_err(|_| "Clipboard unavailable")?;
+    let mut rx = rx;
+    if rx.recv().await == Some(true) {
+        Ok(())
+    } else {
+        Err("Clipboard unavailable".into())
+    }
+}
+
+#[tauri::command]
 async fn pdf_control(
     app: tauri::AppHandle,
     action: search_core::PdfAction,
@@ -466,6 +516,8 @@ pub fn run() {
         diagnostics,
         connect,
         pdf_control,
+        ocr_control,
+        copy_recognized,
         retry_pdf,
         manage,
         preferences,
@@ -486,6 +538,8 @@ pub fn run() {
         diagnostics,
         connect,
         pdf_control,
+        ocr_control,
+        copy_recognized,
         retry_pdf,
         manage,
         preferences,
