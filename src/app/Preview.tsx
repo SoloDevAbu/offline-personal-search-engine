@@ -83,7 +83,7 @@ export function Preview({
       ) : view.kind === "image" ? (
         <Picture frame={view} zoom={zoom} scale={scale} />
       ) : view.kind === "media" ? (
-        <Player stream={view} />
+        <Player stream={view} small={hit.size <= 1 << 20} />
       ) : (
         <Reader doc={view} location={location} match={match} jump={jump} />
       )}
@@ -188,7 +188,7 @@ function Picture({
   );
 }
 
-function Player({ stream }: { stream: Stream }) {
+function Player({ stream, small }: { stream: Stream; small: boolean }) {
   const [failed, fail] = useState(false);
   const [fill, toggle] = useState(false);
   const [info, describe] = useState("");
@@ -199,33 +199,39 @@ function Player({ stream }: { stream: Stream }) {
     if (!media) return;
     let url: string | undefined;
     let active = true;
-    const fallback = () => {
-      if (!active) return;
-      if (url) {
-        fail(true);
-        return;
-      }
-      invoke<ArrayBuffer>("read_clip", { token: stream.token })
+    // WebKit may leave custom scheme requests pending indefinitely. Use a
+    // revocable single-chunk URL for short clips and ranges for longer media.
+    const deadline = setTimeout(() => {
+      if (!media.readyState) fail(true);
+    }, 5000);
+    if (small) {
+      invoke<ArrayBuffer | number[]>("read_clip", { token: stream.token })
         .then((data) => {
           if (!active) return;
-          url = URL.createObjectURL(new Blob([data], { type: stream.mime }));
+          url = URL.createObjectURL(
+            new Blob([Array.isArray(data) ? Uint8Array.from(data) : data], {
+              type: stream.mime,
+            }),
+          );
           media.src = url;
+          media.load();
         })
         .catch(() => {
           if (active) fail(true);
         });
-    };
-    media.addEventListener("error", fallback);
-    media.src = convertFileSrc(stream.token, "localmedia");
+    } else {
+      media.src = convertFileSrc(stream.token, "localmedia");
+      media.load();
+    }
     return () => {
+      clearTimeout(deadline);
       active = false;
-      media.removeEventListener("error", fallback);
       media.pause();
       media.removeAttribute("src");
       media.load();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [stream.token, stream.mime]);
+  }, [stream.token, stream.mime, small]);
   const Tag = video ? "video" : "audio";
   return (
     <>
@@ -235,7 +241,9 @@ function Player({ stream }: { stream: Stream }) {
         controls
         preload="metadata"
         style={{ objectFit: fill ? "cover" : "contain" }}
+        onError={() => fail(true)}
         onLoadedMetadata={(e) => {
+          fail(false);
           const m = e.currentTarget;
           describe(
             (video

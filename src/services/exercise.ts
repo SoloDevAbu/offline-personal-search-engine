@@ -208,6 +208,7 @@ async function advanced(field: HTMLInputElement) {
   await shot("camera");
   document.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click();
   await until(() => document.querySelector("canvas")?.clientWidth === 180);
+  await invoke("frame", { label: "zoomed" });
   input(field, "type:image dominant:blue");
   await until(() => document.querySelector(".color-actions button"));
   await until(
@@ -291,15 +292,20 @@ async function advanced(field: HTMLInputElement) {
     input(search, "ext:" + ext);
     await until(() => document.querySelector(".viewer " + kind));
     const media = document.querySelector<HTMLMediaElement>(".viewer " + kind)!;
+    await invoke("frame", {
+      label: kind === "audio" ? "mediaAudio" : "mediaVideo",
+    });
     await until(
       () => media.readyState >= 1 || document.querySelector(".viewer p"),
     );
     if (!media.paused || media.autoplay) throw Error("Unexpected playback");
     if (media.readyState >= 1 && kind === "video") {
+      await invoke("frame", { label: "videoPlay" });
       media.muted = true;
       await media
         .play()
         .then(async () => {
+          await invoke("frame", { label: "videoProgress" });
           await until(() => media.currentTime > 0);
           media.pause();
         })
@@ -309,7 +315,11 @@ async function advanced(field: HTMLInputElement) {
     }
     if (!media.paused || media.autoplay) throw Error("Unexpected playback");
     codecs.push(
-      media.error ? "unsupported" : media.currentTime > 0 ? "played" : "ready",
+      !media.readyState || media.error
+        ? "unsupported"
+        : media.currentTime > 0
+          ? "played"
+          : "ready",
     );
     await shot(kind);
     input(search, "name:morning");
@@ -319,4 +329,5 @@ async function advanced(field: HTMLInputElement) {
     label: "previewTiming " + first + " " + codecs.join(" "),
   });
   await invoke("ocr_control", { request: { action: "Disable" } });
+  await invoke("frame", { label: "previewEnd" });
 }

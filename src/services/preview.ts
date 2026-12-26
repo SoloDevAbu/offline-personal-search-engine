@@ -31,12 +31,23 @@ export async function loadPreview(query: {
   location?: string;
   matched?: string;
 }): Promise<View> {
-  const view = await invoke<ArrayBuffer | DocumentView | Stream>(
+  const reply = await invoke<ArrayBuffer | number[] | DocumentView | Stream>(
     "load_preview",
     { query },
   );
+  // Tauri's macOS postMessage transport serializes a raw response as bytes
+  // if its custom IPC protocol has failed. Validate the same framing either way.
+  const view = Array.isArray(reply) ? Uint8Array.from(reply).buffer : reply;
   if (view instanceof ArrayBuffer) {
+    if (view.byteLength < 16) throw "Invalid preview frame.";
     const [width, height, w, h] = new Uint32Array(view, 0, 4);
+    if (
+      !width ||
+      !height ||
+      Math.max(width, height) > query.edge ||
+      view.byteLength !== 16 + 4 * width * height
+    )
+      throw "Invalid preview frame.";
     return {
       kind: "image",
       width,

@@ -70,7 +70,9 @@ def run(first):
     events = queue.Queue()
     software = threading.Event()
 
+    last_stage = "launch"
     def read():
+        nonlocal last_stage
         for line in process.stdout:
             if line.startswith("SOFTWARE_PAINT"):
                 software.set()
@@ -86,10 +88,14 @@ def run(first):
             elif line.startswith("SHOT metrics "):
                 elapsed, frame = map(float,line.split()[2:])
                 Path("reports/interaction.json").write_text(json.dumps({"inputToPaintMs":elapsed,"frameMs":frame}))
-            elif line.startswith("SHOT ") and sys.platform=="linux":
+            elif line.startswith("SHOT "):
                 name = line.split()[1]
                 if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan","docx","xlsx","pptx","colors","camera","ocr","scanned","consent","plain","enlarged","audio","video","actions"}:
-                    capture(name)
+                    last_stage = name
+                    if sys.platform=="linux":
+                        capture(name)
+                elif name in {"zoomed","mediaAudio","mediaVideo","videoPlay","videoProgress","previewEnd"}:
+                    last_stage = name
             elif line.startswith("READY "):
                 events.put((time.monotonic(), *map(float, line.split()[1:])))
 
@@ -102,7 +108,7 @@ def run(first):
         while process.poll() is None:
             now = time.monotonic()
             if now - start > 30:
-                raise TimeoutError("No clean desktop shutdown")
+                raise TimeoutError("No clean desktop shutdown after "+last_stage)
             if ready is None and not events.empty():
                 ready, ipc, render = events.get()
                 if first and (sys.platform == "linux" or os.getenv("CAPTURE_TEST_DESKTOP") == "1"):
