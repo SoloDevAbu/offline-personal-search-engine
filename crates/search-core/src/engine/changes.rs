@@ -225,7 +225,9 @@ impl Work<'_> {
                         }
                         invalidate(&mut changed, entry.category);
                         self.changes += 1;
-                        storage::save(&tx, &entry)?
+                        let id = storage::save(&tx, &entry)?;
+                        self.engine.previews.changed(id);
+                        id
                     }
                 };
                 // Membership alone can change a location-filtered result.
@@ -277,6 +279,7 @@ impl Work<'_> {
                     tx.prepare_cached("DELETE FROM links WHERE location=? AND file=?")?;
                 for (id, category) in rows {
                     remove.execute((self.spec.id, id))?;
+                    self.engine.previews.changed(id);
                     invalidate(&mut changed, &category);
                 }
                 count += n;
@@ -297,9 +300,6 @@ impl Work<'_> {
 }
 impl Engine {
     pub(super) fn bump(&self, changed: [bool; 7]) {
-        if changed[2] {
-            self.previews.clear()
-        }
         let mut rev = self.updates.lock().unwrap();
         for (n, affected) in rev.iter_mut().zip(changed) {
             *n += u64::from(affected)

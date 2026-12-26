@@ -43,6 +43,8 @@ pub enum Preview {
 #[derive(Default)]
 pub(super) struct Service {
     serial: AtomicU64,
+    selected: std::sync::atomic::AtomicI64,
+    pub(super) version: AtomicU64,
     slot: Mutex<()>,
     cache: Mutex<VecDeque<Cached>>,
     media: Mutex<Option<media::Lease>>,
@@ -66,6 +68,24 @@ pub(super) struct Source {
 impl Service {
     pub(super) fn clear(&self) {
         self.cache.lock().unwrap().clear();
+    }
+    // Called under the existing writer lock. Publish a scalar in the sequenced
+    // snapshot instead of sending file IDs or refreshing on unrelated writes.
+    pub(super) fn changed(&self, id: i64) {
+        if self.selected.load(Ordering::Acquire) == id {
+            let mut lease = self.media.lock().unwrap();
+            if self.selected.load(Ordering::Acquire) == id {
+                self.version.fetch_add(1, Ordering::Release);
+                *lease = None;
+            }
+        }
+        self.cache.lock().unwrap().retain(|c| c.key.id != id);
+    }
+    pub(super) fn revoke(&self) {
+        let mut lease = self.media.lock().unwrap();
+        self.version.fetch_add(1, Ordering::Release);
+        *lease = None;
+        self.clear();
     }
     fn remember(&self, key: Source, edge: u32, frame: &[u8]) {
         if frame.len() > CACHE || !key.status.starts_with("IMG1|") {
@@ -137,6 +157,7 @@ impl Engine {
         let mut lease = service.media.lock().unwrap();
         if service.serial.fetch_max(end, Ordering::AcqRel) <= end {
             *lease = None;
+            service.selected.store(0, Ordering::Release);
             if clear {
                 service.clear();
             }
@@ -151,8 +172,13 @@ impl Engine {
                 return Err(CANCELLED);
             }
             *lease = None;
+            service.selected.store(q.id, Ordering::Release);
         }
-        let stop = || service.serial.load(Ordering::Acquire) != serial;
+        let version = service.version.load(Ordering::Acquire);
+        let stop = || {
+            service.serial.load(Ordering::Acquire) != serial
+                || service.version.load(Ordering::Acquire) != version
+        };
         // Later selections cancel a blocked decoder before waiting for the slot.
         let _slot = service.slot.lock().unwrap();
         if stop() {

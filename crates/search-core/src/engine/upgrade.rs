@@ -231,6 +231,7 @@ impl Engine {
         self.ocr.wake();
         let mut changed = [false; 7];
         super::changes::invalidate(&mut changed, entry.category);
+        self.previews.changed(id);
         self.bump(changed);
         Ok(true)
     }

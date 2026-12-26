@@ -142,6 +142,6 @@ test("desktop allows local resources and no plugin permissions", () => {
   assert.deepEqual(Object.keys(security), ["csp"]);
   assert.equal(
     security.csp,
-    "default-src 'none'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self'; img-src 'self'; media-src localmedia://localhost http://localmedia.localhost; base-uri 'none'; object-src 'none'",
+    "default-src 'none'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self'; img-src 'self'; media-src blob: localmedia://localhost http://localmedia.localhost; base-uri 'none'; object-src 'none'",
   );
 });

@@ -29,6 +29,32 @@ pub fn close_preview(index: tauri::State<'_, Index>, request: u64, clear: bool) 
     index.close_preview(request, clear)
 }
 
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
+// Some WebKit media pipelines cannot issue requests to custom protocols.
+// A short clip can use one binary response, never a JSON array of samples.
+#[tauri::command]
+pub async fn read_clip(
+    app: tauri::AppHandle,
+    token: String,
+) -> CommandResult<tauri::ipc::Response> {
+    let engine = app.state::<Index>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if ACTIVE.fetch_add(1, Ordering::Relaxed) >= 4 {
+            ACTIVE.fetch_sub(1, Ordering::Relaxed);
+            return Err("Media busy".into());
+        }
+        let response = engine.media_chunk(&token, None, false);
+        ACTIVE.fetch_sub(1, Ordering::Relaxed);
+        let chunk = response?;
+        if chunk.size != chunk.data.len() as u64 {
+            return Err("Range playback required".into());
+        }
+        Ok(tauri::ipc::Response::new(chunk.data))
+    })
+    .await
+    .map_err(|_| "Playback unavailable")?
+}
 type Reply = Response<Vec<u8>>;
 fn error(status: u16) -> Reply {
     Response::builder()
@@ -84,7 +110,6 @@ pub fn serve(
     req: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
-    static ACTIVE: AtomicUsize = AtomicUsize::new(0);
     let Some(index) = ctx.app_handle().try_state::<Index>() else {
         return responder.respond(error(403));
     };

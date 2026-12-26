@@ -42,6 +42,7 @@ pub struct Location {
 pub struct Snapshot {
     pub ocr: OcrStatus,
     pub pdf: Upgrade,
+    pub preview: u64,
     pub sequence: u64,
     pub updates: [u64; 7],
     pub locations: Vec<Location>,
@@ -151,6 +152,7 @@ impl Engine {
                     ocr: recognition::status(c)?,
                     pdf: *self.upgrade.lock().unwrap(),
                     updates: *self.updates.lock().unwrap(),
+                    preview: self.previews.version.load(Ordering::Acquire),
                     sequence: self.sequence.fetch_add(1, Ordering::Relaxed),
                     locations,
                     bytes,
@@ -276,7 +278,7 @@ impl Engine {
         Ok(())
     }
     fn signal(&self) {
-        self.previews.clear();
+        self.previews.revoke();
         self.revision.fetch_add(1, Ordering::Release);
     }
     pub fn control(&self, id: i64, op: Action) -> Result<()> {
@@ -657,7 +659,11 @@ impl Engine {
                     continue;
                 }
                 let id = match item {
-                    Item::New(e) => storage::save(&tx, e)?,
+                    Item::New(e) => {
+                        let id = storage::save(&tx, e)?;
+                        self.previews.changed(id);
+                        id
+                    }
                     Item::Known(id) => *id,
                 };
                 link.execute((j.id, id))?;

@@ -21,6 +21,7 @@ export interface Location {
 }
 export interface Snapshot {
   sequence: number;
+  preview?: number;
   ocr?: {
     enabled: boolean;
     raster: boolean;
