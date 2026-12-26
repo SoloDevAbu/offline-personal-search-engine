@@ -82,6 +82,8 @@ export function measure(kind) {
       "target/release/offline-search" + (platform === "win32" ? ".exe" : "");
     if (kind === "full") {
       record("exeBytes", [fs.statSync(bin).size]);
+      // Preserve production measurements even if the later instrumented run fails.
+      fs.writeFileSync("reports/prelaunch.json", JSON.stringify(metrics));
     }
     // Keep the test callback out of dist. Cargo tracks TAURI_CONFIG as a build input.
     pnpm(

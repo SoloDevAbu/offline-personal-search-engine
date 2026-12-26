@@ -36,6 +36,7 @@ if (installer)
       (installer.installed ? "PASSED" : "FAILED"),
   );
 const full = read("full");
+if (!full) row("Before desktop probe", read("prelaunch"));
 if (full) {
   row(full.key, full.metrics);
   row("Host", full.hardware);
