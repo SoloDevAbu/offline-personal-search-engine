@@ -669,6 +669,15 @@ export const Results = memo(function Results({
 type Action = (action: string, hit: Hit) => Promise<void>;
 const format = (h: Hit) =>
   /\.(pdf|docx|xlsx|pptx)$/i.exec(h.name)?.[1].toUpperCase();
+function canReindex(hit: Hit) {
+  return (
+    !["Protected", "Input too large"].includes(hit.status) &&
+    !(
+      (format(hit) || hit.category === "image") &&
+      hit.status === "Metadata only"
+    )
+  );
+}
 const legacy = (h: Hit) => /\.(doc|xls|ppt)$/i.exec(h.name)?.[1].toUpperCase();
 function FileIcon({ hit }: { hit: Hit }) {
   const label = format(hit);
@@ -858,7 +867,7 @@ const Inspector = memo(function Inspector({
           {imageReasons[current.status] ?? "Image details are unavailable."}
         </p>
       )}
-      {!["Protected", "Input too large"].includes(current.status) && (
+      {canReindex(current) && (
         <button
           disabled={retrying}
           onClick={() => void action("retry", current)}
@@ -974,9 +983,7 @@ function Toolbar({
               )
                 ? [["ocr", "", "Copy recognized text"]]
                 : []),
-              ...(!["Protected", "Input too large"].includes(current.status)
-                ? [["retry", "", "Reindex file"]]
-                : []),
+              ...(canReindex(current) ? [["retry", "", "Reindex file"]] : []),
             ]
           : []),
       ].map(([name, icon, label]) => (

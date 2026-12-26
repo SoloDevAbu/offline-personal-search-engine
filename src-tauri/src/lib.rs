@@ -111,7 +111,7 @@ async fn pdf_control(
 async fn retry_pdf(app: tauri::AppHandle, id: i64) -> CommandResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let engine = app.state::<Index>();
-        engine.retry_pdf(id).map_err(
+        engine.reindex_file(id).map_err(
             |_| "Check that the file is available, indexing is enabled and the indexer is idle.",
         )?;
         let snapshot = engine.snapshot().map_err(|_| "Cannot read index")?;

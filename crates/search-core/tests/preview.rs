@@ -128,6 +128,13 @@ fn documents_and_revocable_scans() {
     assert_eq!(page(6)[0].label, "OCR");
     e.ocr_control(OcrAction::Disable).unwrap();
     assert!(page(7).is_empty());
+    let note = request(&e, "ext:md", 8).id;
+    fs::write(root.join("sample.md"), "amended").unwrap();
+    e.reindex_file(note).unwrap();
+    assert_eq!(hits(&e, "amended")[0].id, note);
+    assert!(hits(&e, "needle").is_empty());
+    e.configure_images("System", 262144, "", Some(false))
+        .unwrap();
     e.configure("System", 0, "").unwrap();
     e.drain(|_| {}).unwrap();
     assert!(e.preview(request(&e, "ext:md", 8)).is_err());
@@ -185,6 +192,9 @@ fn isolated_pixels_cache_and_cancellation() {
     fs::write(root.join("alpha.png"), b"x").unwrap();
     assert!(e.preview(q).is_err());
     let q = request(&e, "rotated", 14);
+    e.configure_images("System", 262144, "", Some(false))
+        .unwrap();
+    assert!(e.reindex_file(q.id).is_err());
     e.control(id, Action::Disable).unwrap();
     assert!(e.preview(q).is_err());
     assert_eq!(e.preview_cache(), (0, 0));
