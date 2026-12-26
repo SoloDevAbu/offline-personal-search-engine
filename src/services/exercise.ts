@@ -146,7 +146,18 @@ async function advanced(field: HTMLInputElement) {
         ?.textContent?.includes("database architecture") &&
       document.querySelector(".inspector")?.textContent?.includes("Page 2"),
   );
+  await until(
+    () =>
+      document.querySelector(".viewer .passages mark") &&
+      document.querySelector(".viewer")?.textContent?.includes("Page 2 of 4"),
+  );
   await shot("pdf");
+  document
+    .querySelector<HTMLButtonElement>('[aria-label="Next page"]')!
+    .click();
+  await until(() =>
+    document.querySelector(".viewer")?.textContent?.includes("Page 3 of 4"),
+  );
   input(field, "name:scanned ext:pdf");
   await until(
     () =>
@@ -175,6 +186,11 @@ async function advanced(field: HTMLInputElement) {
           m.textContent?.toLowerCase().includes(phrase),
         ),
     );
+    await until(
+      () =>
+        document.querySelector(".passages")?.textContent?.includes(place) &&
+        document.querySelector(".passages mark"),
+    );
     await shot(ext);
   }
 
@@ -184,7 +200,14 @@ async function advanced(field: HTMLInputElement) {
       matches("Morning study") &&
       document.querySelector(".photo")?.textContent?.includes("90 × 160"),
   );
+  await until(
+    () =>
+      document.querySelector("canvas")?.width === 90 &&
+      document.querySelector("canvas")?.height === 160,
+  );
   await shot("camera");
+  document.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click();
+  await until(() => document.querySelector("canvas")?.clientWidth === 180);
   input(field, "type:image dominant:blue");
   await until(() => document.querySelector(".color-actions button"));
   await until(
@@ -225,13 +248,75 @@ async function advanced(field: HTMLInputElement) {
         .querySelector(".ocr-details mark")
         ?.textContent?.includes("GitHub"),
   );
+  await until(() => document.querySelector("canvas"));
   await shot("ocr");
+  const results = document.querySelector<HTMLElement>(".list")!;
+  results.focus();
+  results.dispatchEvent(
+    new KeyboardEvent("keydown", { key: " ", bubbles: true }),
+  );
+  await until(() => document.querySelector(".quick-look[open] canvas"));
+  await shot("enlarged");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  await until(() => !document.querySelector(".quick-look"));
   input(search, 'ocr:"payment received" ext:pdf');
   await until(
     () =>
       matches("Quarterly statement") &&
       document.querySelector(".ocr-details")?.textContent?.includes("Page 2"),
   );
+  await until(
+    () =>
+      document.querySelector(".passages mark") &&
+      document.querySelector(".passages small")?.textContent === "OCR",
+  );
   await shot("scanned");
+  const start = performance.now();
+  input(search, 'content:"distributed systems" ext:md');
+  await until(() => document.querySelector(".passages code mark"));
+  await paint();
+  const first = performance.now() - start;
+  await shot("plain");
+  document
+    .querySelector<HTMLButtonElement>('[aria-label="Quick actions"]')!
+    .click();
+  await until(() => document.querySelector(".file-menu[open]"));
+  await shot("actions");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  const codecs = [];
+  for (const [kind, ext] of [
+    ["audio", "wav"],
+    ["video", "webm"],
+  ]) {
+    input(search, "ext:" + ext);
+    await until(() => document.querySelector(".viewer " + kind));
+    const media = document.querySelector<HTMLMediaElement>(".viewer " + kind)!;
+    await until(
+      () => media.readyState >= 1 || document.querySelector(".viewer p"),
+    );
+    if (!media.paused || media.autoplay) throw Error("Unexpected playback");
+    if (media.readyState >= 1 && kind === "video") {
+      media.muted = true;
+      await media
+        .play()
+        .then(async () => {
+          await until(() => media.currentTime > 0);
+          media.pause();
+        })
+        .catch((e) => {
+          if (e.name !== "NotAllowedError") throw e;
+        });
+    }
+    if (!media.paused || media.autoplay) throw Error("Unexpected playback");
+    codecs.push(
+      media.error ? "unsupported" : media.currentTime > 0 ? "played" : "ready",
+    );
+    await shot(kind);
+    input(search, "name:morning");
+    await until(() => !media.hasAttribute("src") && media.paused);
+  }
+  await invoke("frame", {
+    label: "previewTiming " + first + " " + codecs.join(" "),
+  });
   await invoke("ocr_control", { request: { action: "Disable" } });
 }

@@ -1,3 +1,4 @@
+mod preview;
 use search_core::{Action, Diagnostics, Engine, Failure, Snapshot};
 use std::{
     path::PathBuf,
@@ -110,7 +111,7 @@ async fn pdf_control(
 async fn retry_pdf(app: tauri::AppHandle, id: i64) -> CommandResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let engine = app.state::<Index>();
-        engine.retry_pdf(id).map_err(
+        engine.reindex_file(id).map_err(
             |_| "Check that the file is available, indexing is enabled and the indexer is idle.",
         )?;
         let snapshot = engine.snapshot().map_err(|_| "Cannot read index")?;
@@ -285,11 +286,15 @@ fn operate(index: &Engine, id: i64, action: &str) -> CommandResult<String> {
     let p = index
         .authorized(id)
         .map_err(|_| "File changed or unavailable. Rescan this folder.")?;
-    if action == "copy" {
-        return p
-            .to_str()
-            .map(str::to_owned)
-            .ok_or("Path cannot be represented as text".into());
+    if matches!(action, "copy" | "copyName" | "copyParent") {
+        return match action {
+            "copyName" => p.file_name(),
+            "copyParent" => p.parent().map(|p| p.as_os_str()),
+            _ => Some(p.as_os_str()),
+        }
+        .and_then(|v| v.to_str())
+        .map(str::to_owned)
+        .ok_or("Path cannot be represented as text".into());
     }
     let reveal = action == "reveal";
     if !reveal {
@@ -469,6 +474,7 @@ fn software_paint(dri: &std::path::Path) -> bool {
 
 pub fn run() {
     let builder = tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("localmedia", preview::serve)
         .setup(|app| {
             // Without a GPU the accelerated compositor can spin several
             // software raster threads for seconds after each scroll.
@@ -517,6 +523,9 @@ pub fn run() {
         connect,
         pdf_control,
         ocr_control,
+        preview::load_preview,
+        preview::read_clip,
+        preview::close_preview,
         copy_recognized,
         retry_pdf,
         manage,
@@ -539,6 +548,9 @@ pub fn run() {
         connect,
         pdf_control,
         ocr_control,
+        preview::load_preview,
+        preview::read_clip,
+        preview::close_preview,
         copy_recognized,
         retry_pdf,
         manage,

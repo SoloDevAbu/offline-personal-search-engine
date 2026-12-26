@@ -19,6 +19,8 @@ import {
 } from "./Advanced";
 import type { Hint } from "./SearchInput";
 import { ImageLine, ImageInfo } from "./ImageInfo";
+import { Preview } from "./Preview";
+import { closePreview, nextRequest } from "../services/preview";
 import { Icon } from "./icons";
 
 // Keep the installed listener stable and publish only committed state.
@@ -63,13 +65,17 @@ export const Results = memo(function Results({
   text,
   category,
   suggest,
+  searchFor,
   revision,
+  previewRevision,
   platform,
 }: {
   text: string;
   category: string;
+  searchFor: (q: string) => void;
   suggest: (h?: Hint) => void;
   revision: string;
+  previewRevision?: number;
   platform?: string;
 }) {
   if (import.meta.env.MODE === "probe") performance.mark("render");
@@ -79,6 +85,18 @@ export const Results = memo(function Results({
   const [offset, setOffset] = useState(0);
   const [sort, setSort] = useState("relevance");
   const [filter, setFilter] = useState(["", "", ""]);
+  const [shown, show] = useState(
+    () => localStorage.getItem("preview") !== "off",
+  );
+  const [large, enlarge] = useState(false);
+  const [menu, actions] = useState<{
+    x: number;
+    y: number;
+    id: number;
+    selection: string;
+  }>();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const popup = useRef<HTMLDialogElement>(null);
   const [selected, select] = useState(0);
   // A burst can contain several key events before React commits a frame.
   // Keep the logical cursor synchronous with clicks and keyboard movement.
@@ -115,6 +133,52 @@ export const Results = memo(function Results({
     return () => document.removeEventListener("keydown", close);
   }, [panel]);
   const current = page?.rows[selected];
+  const navigation = useMemo<{ part?: number }>(
+    () => ({}),
+    [current?.id, query, scope],
+  );
+  const present = !!current && (shown || large);
+  useEffect(() => {
+    if (!present) return;
+    return () => closePreview(nextRequest(), true);
+  }, [present]);
+  useLayoutEffect(() => {
+    if (!current) {
+      enlarge(false);
+      actions(undefined);
+      return;
+    }
+    if (large && !dialog.current?.open) {
+      dialog.current?.showModal?.();
+      dialog.current?.querySelector<HTMLElement>("aside")?.focus();
+    }
+    if (menu && menu.id !== current.id) actions(undefined);
+    else if (menu && !popup.current?.open) popup.current?.showModal?.();
+  }, [large, menu, current]);
+  useEffect(() => {
+    const escape = (e: KeyboardEvent) => {
+      if (!large && !menu) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (menu) actions(undefined);
+        else {
+          enlarge(false);
+          list.current?.focus();
+        }
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        ["k", "f"].includes(e.key.toLowerCase())
+      ) {
+        popup.current?.close();
+        dialog.current?.close();
+        actions(undefined);
+        enlarge(false);
+      }
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, [large, menu]);
   const match = useMemo(() => pattern(page?.terms ?? []), [page?.terms]);
   const displayed = useRef("");
   const lastInput = useRef(-Infinity);
@@ -202,6 +266,39 @@ export const Results = memo(function Results({
   const action = useLatestCallback(async (action: string, hit?: Hit) => {
     if (!hit || busy) return;
     try {
+      if (action === "folder" || action === "extension") {
+        change(initial, ["", "", ""]);
+        enlarge(false);
+        searchFor(
+          action === "folder"
+            ? 'path:"' +
+                hit.parent.replaceAll("\\", "/").replaceAll('"', '\\"') +
+                '"'
+            : "ext:" + hit.name.split(".").pop(),
+        );
+        return;
+      }
+      if (action === "similar" || action === "hex") {
+        const color = hit.image?.palette[0];
+        if (!color) return;
+        const hex = "#" + color.rgb.toString(16).padStart(6, "0").toUpperCase();
+        if (action === "hex") await navigator.clipboard.writeText(hex);
+        else {
+          enlarge(false);
+          searchColor(hex);
+        }
+        return;
+      }
+      if (action === "ocr") {
+        await invoke("copy_recognized", { id: hit.id });
+        return;
+      }
+      if (action === "selected") {
+        await navigator.clipboard.writeText(
+          menu?.selection || window.getSelection()?.toString() || "",
+        );
+        return;
+      }
       if (action === "retry") {
         if (retrying !== undefined) return;
         retry(hit.id);
@@ -217,7 +314,7 @@ export const Results = memo(function Results({
         action,
         id: hit.id,
       });
-      if (action === "copy") {
+      if (action.startsWith("copy")) {
         await navigator.clipboard.writeText(path);
         setCopied(true);
       }
@@ -233,9 +330,33 @@ export const Results = memo(function Results({
     setCopied(false);
     setError("");
   }, []);
+  const context = useLatestCallback((i: number, x: number, y: number) => {
+    if (!page || busy) return;
+    choose(i);
+    actions({
+      x,
+      y,
+      id: page.rows[i].id,
+      selection: window.getSelection()?.toString() ?? "",
+    });
+  });
+  const toggle = useLatestCallback(() => {
+    enlarge(!large);
+    if (large) list.current?.focus();
+  });
   const key = useLatestCallback((e: KeyboardEvent) => {
     if (
+      menu ||
       panel ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      (e.shiftKey && e.key !== "F10") ||
+      (e.target instanceof HTMLElement &&
+        e.target.closest(
+          "textarea,audio,video,[role=separator],[contenteditable=true]",
+        )) ||
+      window.getSelection()?.toString() ||
       e.defaultPrevented ||
       e.isComposing ||
       !page?.rows.length ||
@@ -244,6 +365,26 @@ export const Results = memo(function Results({
       e.target instanceof HTMLButtonElement
     )
       return;
+    if (e.key === " " && !(e.target instanceof HTMLInputElement)) {
+      e.preventDefault();
+      if (!e.repeat) toggle();
+      return;
+    }
+    if ((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu") {
+      e.preventDefault();
+      context(cursor.current, innerWidth / 2, innerHeight / 3);
+      return;
+    }
+    if ((large && e.key === "ArrowRight") || (large && e.key === "ArrowLeft")) {
+      e.preventDefault();
+      choose(
+        Math.min(
+          page.rows.length - 1,
+          Math.max(0, cursor.current + (e.key === "ArrowRight" ? 1 : -1)),
+        ),
+      );
+      return;
+    }
     if (e.key === "Enter") void action("open", page.rows[cursor.current]);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -268,6 +409,31 @@ export const Results = memo(function Results({
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
+  const inspect = current && (
+    <Inspector
+      searchColor={searchColor}
+      current={current}
+      platform={platform}
+      copied={copied}
+      retrying={retrying === current.id}
+      action={action}
+      large={large}
+      toggle={toggle}
+      more={(x, y) => context(selected, x, y)}
+    >
+      {!busy && (
+        <Preview
+          key={JSON.stringify([current.id, query, scope])}
+          hit={current}
+          navigation={navigation}
+          large={large}
+          revision={String(previewRevision ?? revision)}
+          match={match}
+          term={page?.terms[0]}
+        />
+      )}
+    </Inspector>
+  );
   return (
     <>
       <div className="filters">
@@ -392,6 +558,17 @@ export const Results = memo(function Results({
             >
               Next
             </button>
+            <button
+              aria-label={shown ? "Hide preview" : "Show preview"}
+              aria-expanded={shown}
+              title={shown ? "Hide preview" : "Show preview"}
+              onClick={() => {
+                localStorage.setItem("preview", shown ? "off" : "on");
+                show(!shown);
+              }}
+            >
+              <Icon name="panel" />
+            </button>
           </div>
           {!busy && !page?.rows.length && !error && (
             <p className="empty">
@@ -423,21 +600,66 @@ export const Results = memo(function Results({
                   selected={start + k === selected}
                   match={match}
                   choose={choose}
+                  context={context}
                   action={action}
                 />
               ))}
             </div>
           </div>
         </div>
-        {current && (
-          <Inspector
-            searchColor={searchColor}
-            current={current}
-            platform={platform}
-            copied={copied}
-            retrying={retrying === current.id}
-            action={action}
-          />
+        {present &&
+          (large ? (
+            <dialog
+              className="quick-look"
+              ref={dialog}
+              aria-label="Enlarged preview"
+              onCancel={toggle}
+              onClick={(e) => {
+                if (e.target === e.currentTarget) toggle();
+              }}
+            >
+              {inspect}
+            </dialog>
+          ) : (
+            <>
+              <Divider />
+              {inspect}
+            </>
+          ))}
+        {menu && current && (
+          <dialog
+            ref={popup}
+            className="file-menu"
+            aria-label="Quick actions"
+            style={{
+              left: Math.max(0, Math.min(innerWidth - 236, menu.x)),
+              top: Math.max(0, Math.min(innerHeight - 460, menu.y)),
+            }}
+            onCancel={() => actions(undefined)}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) actions(undefined);
+            }}
+          >
+            <button
+              onClick={() => {
+                actions(undefined);
+                toggle();
+              }}
+            >
+              {large ? "Close preview" : "Enlarge preview"}
+            </button>
+            <Toolbar
+              current={current}
+              platform={platform}
+              copied={copied}
+              menu
+              selection={!!menu.selection}
+              action={(name, hit) => {
+                actions(undefined);
+                return action(name, hit);
+              }}
+            />
+          </dialog>
         )}
       </section>
     </>
@@ -447,6 +669,15 @@ export const Results = memo(function Results({
 type Action = (action: string, hit: Hit) => Promise<void>;
 const format = (h: Hit) =>
   /\.(pdf|docx|xlsx|pptx)$/i.exec(h.name)?.[1].toUpperCase();
+function canReindex(hit: Hit) {
+  return (
+    !["Protected", "Input too large"].includes(hit.status) &&
+    !(
+      (format(hit) || hit.category === "image") &&
+      hit.status === "Metadata only"
+    )
+  );
+}
 const legacy = (h: Hit) => /\.(doc|xls|ppt)$/i.exec(h.name)?.[1].toUpperCase();
 function FileIcon({ hit }: { hit: Hit }) {
   const label = format(hit);
@@ -483,6 +714,7 @@ const Row = memo(function Row({
   selected,
   match,
   choose,
+  context,
   action,
 }: {
   h: Hit;
@@ -490,6 +722,7 @@ const Row = memo(function Row({
   selected: boolean;
   match: RegExp | null;
   choose: (i: number) => void;
+  context: (i: number, x: number, y: number) => void;
   action: Action;
 }) {
   return (
@@ -498,7 +731,14 @@ const Row = memo(function Row({
       role="option"
       aria-selected={selected}
       style={{ top: i * rowHeight }}
-      onClick={() => choose(i)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        context(i, e.clientX, e.clientY);
+      }}
+      onClick={(e) => {
+        choose(i);
+        e.currentTarget.closest<HTMLElement>(".list")?.focus();
+      }}
       onDoubleClick={() => void action("open", h)}
     >
       <FileIcon hit={h} />
@@ -525,6 +765,10 @@ const Row = memo(function Row({
   );
 });
 const Inspector = memo(function Inspector({
+  children,
+  large,
+  toggle,
+  more,
   current,
   searchColor,
   platform,
@@ -532,6 +776,10 @@ const Inspector = memo(function Inspector({
   retrying,
   action,
 }: {
+  children: React.ReactNode;
+  large: boolean;
+  toggle: () => void;
+  more: (x: number, y: number) => void;
   current: Hit;
   searchColor: (hex: string) => void;
   platform?: string;
@@ -540,9 +788,41 @@ const Inspector = memo(function Inspector({
   action: Action;
 }) {
   return (
-    <aside className={format(current) ? "inspector pdf-details" : "inspector"}>
-      <FileIcon hit={current} />
-      <h3>{current.name}</h3>
+    <aside
+      tabIndex={-1}
+      className={format(current) ? "inspector pdf-details" : "inspector"}
+    >
+      <section className="detail-title">
+        <FileIcon hit={current} />
+        <h3>{current.name}</h3>
+        <button
+          title={large ? "Close preview" : "Enlarge preview (Space)"}
+          aria-label={large ? "Close preview" : "Enlarge preview"}
+          onClick={toggle}
+        >
+          <Icon name={large ? "close" : "expand"} />
+        </button>
+      </section>
+      {children}
+      <section className="action-bar" role="group" aria-label="File actions">
+        <Toolbar
+          current={current}
+          action={action}
+          platform={platform}
+          copied={copied}
+        />
+        <button
+          title="Quick actions"
+          aria-label="Quick actions"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => {
+            const b = e.currentTarget.getBoundingClientRect();
+            more(b.left, b.bottom);
+          }}
+        >
+          <Icon name="more" />
+        </button>
+      </section>
       {current.ocr && (
         <Recognition key={current.id + ":" + current.ocr} hit={current} />
       )}
@@ -582,45 +862,23 @@ const Inspector = memo(function Inspector({
       {format(current) && reasons[current.status] && (
         <p>{reasons[current.status]}</p>
       )}
-      {[
-        ["open", "open", "Open file"],
-        [
-          "reveal",
-          "folder",
-          "Reveal in " +
-            (platform === "macos"
-              ? "Finder"
-              : platform === "windows"
-                ? "Explorer"
-                : "folder"),
-        ],
-        ["copy", "copy", copied ? "Copied" : "Copy file path"],
-      ].map(([name, icon, label]) => (
-        <button
-          key={name}
-          className={name === "open" ? "primary" : undefined}
-          onClick={() => void action(name, current)}
-        >
-          <Icon name={icon} />
-          {label}
-        </button>
-      ))}
       {current.category === "image" && current.status !== "Indexed" && (
         <p>
           {imageReasons[current.status] ?? "Image details are unavailable."}
         </p>
       )}
-      {(format(current) ||
-        (/\.(jpe?g|png|gif|webp|bmp|tiff?|svg)$/i.test(current.name) &&
-          current.status !== "Metadata only")) &&
-        !["Protected", "Input too large"].includes(current.status) && (
-          <button
-            disabled={retrying}
-            onClick={() => void action("retry", current)}
-          >
-            {retrying ? "Indexing…" : "Reindex " + (format(current) ?? "image")}
-          </button>
-        )}
+      {canReindex(current) && (
+        <button
+          disabled={retrying}
+          onClick={() => void action("retry", current)}
+        >
+          {retrying
+            ? "Indexing…"
+            : "Reindex " +
+              (format(current) ??
+                (current.category === "image" ? "image" : "file"))}
+        </button>
+      )}
     </aside>
   );
 });
@@ -672,5 +930,131 @@ function Recognition({ hit }: { hit: Hit }) {
       )}
       <small role="status">{feedback}</small>
     </section>
+  );
+}
+
+function Toolbar({
+  current,
+  action,
+  copied,
+  platform,
+  menu,
+  selection,
+}: {
+  current: Hit;
+  action: Action;
+  copied: boolean;
+  platform?: string;
+  menu?: boolean;
+  selection?: boolean;
+}) {
+  return (
+    <>
+      {[
+        ["open", "open", "Open file"],
+        [
+          "reveal",
+          "folder",
+          "Reveal in " +
+            (platform === "macos"
+              ? "Finder"
+              : platform === "windows"
+                ? "Explorer"
+                : "folder"),
+        ],
+        ["copy", "copy", copied ? "Copied" : "Copy file path"],
+        ...(menu
+          ? [
+              ["copyName", "", "Copy filename"],
+              ["copyParent", "", "Copy parent path"],
+              ["folder", "", "Search in folder"],
+              ...(/\.[\p{L}\d]+$/u.test(current.name)
+                ? [["extension", "", "Find same extension"]]
+                : []),
+              ...(selection ? [["selected", "", "Copy selected text"]] : []),
+              ...(current.image?.palette.length
+                ? [
+                    ["similar", "", "Find similar colors"],
+                    ["hex", "", "Copy dominant color"],
+                  ]
+                : []),
+              ...(["Recognized", "Partial", "Truncated"].includes(
+                current.ocr ?? "",
+              )
+                ? [["ocr", "", "Copy recognized text"]]
+                : []),
+              ...(canReindex(current) ? [["retry", "", "Reindex file"]] : []),
+            ]
+          : []),
+      ].map(([name, icon, label]) => (
+        <button
+          key={name}
+          aria-label={label}
+          title={label}
+          className={name === "open" ? "primary" : undefined}
+          onClick={() => void action(name, current)}
+        >
+          {icon && <Icon name={icon} />}
+          {menu || name === "open" ? (
+            label
+          ) : (
+            <span className="sr-action">{label}</span>
+          )}
+        </button>
+      ))}
+    </>
+  );
+}
+
+function Divider() {
+  const [width, resize] = useState(() =>
+    Math.min(
+      720,
+      Math.max(264, Number(localStorage.getItem("previewWidth")) || 360),
+    ),
+  );
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    ref.current?.parentElement?.style.setProperty("--preview", width + "px");
+  }, [width]);
+  function adjust(w: number) {
+    const next = Math.max(264, Math.min(720, Math.round(w)));
+    resize(next);
+  }
+  return (
+    <div
+      ref={ref}
+      className="divider"
+      role="separator"
+      aria-label="Preview width"
+      aria-orientation="vertical"
+      aria-valuemin={264}
+      aria-valuemax={720}
+      aria-valuenow={width}
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
+          e.preventDefault();
+          const next = width + (e.key === "ArrowLeft" ? 24 : -24);
+          adjust(next);
+          localStorage.setItem(
+            "previewWidth",
+            String(Math.min(720, Math.max(264, next))),
+          );
+        }
+      }}
+      onBlur={() => localStorage.setItem("previewWidth", String(width))}
+      onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+      onPointerMove={(e) => {
+        if (e.currentTarget.hasPointerCapture(e.pointerId))
+          adjust(
+            e.currentTarget.parentElement!.getBoundingClientRect().right -
+              e.clientX,
+          );
+      }}
+      onLostPointerCapture={() =>
+        localStorage.setItem("previewWidth", String(width))
+      }
+    />
   );
 }

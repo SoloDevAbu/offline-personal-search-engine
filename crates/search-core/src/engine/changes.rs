@@ -39,7 +39,7 @@ impl Spec {
     }
 }
 
-fn invalidate(changed: &mut [bool; 7], category: &str) {
+pub(super) fn invalidate(changed: &mut [bool; 7], category: &str) {
     changed[0] = true;
     changed[match category {
         "document" => 1,
@@ -225,7 +225,9 @@ impl Work<'_> {
                         }
                         invalidate(&mut changed, entry.category);
                         self.changes += 1;
-                        storage::save(&tx, &entry)?
+                        let id = storage::save(&tx, &entry)?;
+                        self.engine.previews.changed(id);
+                        id
                     }
                 };
                 // Membership alone can change a location-filtered result.
@@ -277,6 +279,7 @@ impl Work<'_> {
                     tx.prepare_cached("DELETE FROM links WHERE location=? AND file=?")?;
                 for (id, category) in rows {
                     remove.execute((self.spec.id, id))?;
+                    self.engine.previews.changed(id);
                     invalidate(&mut changed, &category);
                 }
                 count += n;

@@ -31,7 +31,8 @@ pub fn init() {
     let flag = std::env::args_os().nth(1);
     let images = flag.as_deref() == Some(crate::photos::FLAG.as_ref());
     let ocr = flag.as_deref() == Some(crate::ocr::FLAG.as_ref());
-    if ocr || images || flag.as_deref() == Some(FLAG.as_ref()) {
+    let preview = flag.as_deref() == Some(crate::photos::preview::FLAG.as_ref());
+    if preview || ocr || images || flag.as_deref() == Some(FLAG.as_ref()) {
         std::panic::set_hook(Box::new(|_| {}));
         if HEAP.set_limit(192 * MIB).is_err() {
             std::process::exit(2);
@@ -51,7 +52,7 @@ pub fn init() {
         thread::spawn(move || {
             thread::sleep(Duration::from_secs(if ocr {
                 65
-            } else if images {
+            } else if images || preview {
                 10
             } else {
                 6
@@ -66,6 +67,8 @@ pub fn init() {
                     job.join()
                         .unwrap_or_else(|_| Err(std::io::ErrorKind::InvalidData.into()))
                 })
+        } else if preview {
+            crate::photos::preview::worker()
         } else if images {
             crate::photos::worker()
         } else {

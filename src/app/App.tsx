@@ -1,5 +1,5 @@
 import { OcrSettings } from "./OcrSettings";
-import { useState, useEffect, useRef } from "react";
+import { useCallback, useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   connect,
@@ -57,6 +57,12 @@ export default function App() {
   const [view, show] = useState("All Files");
   const [hint, setHint] = useState<Hint>();
   const [text, setText] = useState("");
+  const searchFor = useCallback((query: string) => {
+    setHint(undefined);
+    setText(query);
+    show("All Files");
+    input.current?.focus();
+  }, []);
   const [theme, appearance] = useState("System");
   const [waiting, wait] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -509,6 +515,7 @@ export default function App() {
               text={text}
               category={group > 0 ? "type:" + categories[group] : ""}
               suggest={setHint}
+              searchFor={searchFor}
               revision={
                 (state?.updates?.[group] ?? 0) +
                 "|" +
@@ -516,6 +523,7 @@ export default function App() {
                   .map((l) => l.id + l.state + Math.floor(l.changed / 512))
                   .join() ?? "")
               }
+              previewRevision={state?.preview}
               platform={info?.platform}
             />
           </Locations.Provider>

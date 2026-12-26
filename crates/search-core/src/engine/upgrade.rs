@@ -39,6 +39,12 @@ impl Upgrade {
         }
     }
 }
+#[derive(Clone, Copy)]
+enum Task {
+    Upgrade(u64),
+    Retry,
+    Reindex,
+}
 impl Engine {
     pub fn pdf_control(&self, action: PdfAction) -> Result<()> {
         let mut progress = self.upgrade.lock().unwrap();
@@ -148,7 +154,7 @@ impl Engine {
                     if self.upgrade.lock().unwrap().epoch != epoch {
                         return Ok(());
                     }
-                    self.process_document(key.1, Some(epoch), &mut parsers)?
+                    self.process_document(key.1, Task::Upgrade(epoch), &mut parsers)?
                 } else {
                     false
                 };
@@ -172,8 +178,14 @@ impl Engine {
         }
     }
     pub fn retry_pdf(&self, id: i64) -> Result<()> {
+        self.targeted(id, Task::Retry)
+    }
+    pub fn reindex_file(&self, id: i64) -> Result<()> {
+        self.targeted(id, Task::Reindex)
+    }
+    fn targeted(&self, id: i64, task: Task) -> Result<()> {
         let _slot = self.indexing.try_lock().map_err(|_| Error::InvalidQuery)?;
-        if !self.process_document(id, None, &mut Default::default())? {
+        if !self.process_document(id, task, &mut Default::default())? {
             return Err(Error::InvalidQuery);
         }
         Ok(())
@@ -181,13 +193,13 @@ impl Engine {
     fn process_document(
         &self,
         id: i64,
-        upgrade: Option<u64>,
+        task: Task,
         parsers: &mut crate::photos::Batch,
     ) -> Result<bool> {
         let record=self.db.lock().unwrap().connection().query_row(
             "SELECT f.path,l.root,l.anchor,l.id,l.generation,s.exclusions,s.cap,f.status,s.images
              FROM files f JOIN links k ON k.file=f.id JOIN locations l ON k.location=l.id CROSS JOIN settings s
-             WHERE f.id=? AND l.enabled AND ((f.ext IN ('pdf','docx','xlsx','pptx') AND s.cap>0) OR s.images) ORDER BY length(l.root) DESC LIMIT 1",
+             WHERE f.id=? AND l.enabled ORDER BY length(l.root) DESC LIMIT 1",
             [id],|r| Ok((path(r.get(0)?), live::Spec{
                 root:path(r.get(1)?),anchor:r.get(2)?,id:r.get(3)?,epoch:r.get(4)?,
                 rules:r.get(5)?,cap:r.get(6)?,images:r.get(8)?,data:self.file.parent().unwrap().to_owned()
@@ -195,8 +207,15 @@ impl Engine {
         let Some((p, spec, old)) = record else {
             return Ok(false);
         };
-        if (upgrade.is_some() && old != "Metadata only")
-            || !((is_document(&p) && spec.cap > 0) || (is_photo(&p) && spec.images))
+        let eligible = if is_document(&p) {
+            spec.cap > 0
+        } else if is_photo(&p) {
+            spec.images
+        } else {
+            matches!(task, Task::Reindex)
+        };
+        if !eligible
+            || (matches!(task, Task::Upgrade(_)) && old != "Metadata only")
             || !spec.available()
             || !spec.accepts(&p)
         {
@@ -211,7 +230,7 @@ impl Engine {
         let revision = self.revision.load(Ordering::Acquire);
         let stop = || {
             self.revision.load(Ordering::Acquire) != revision
-                || upgrade.is_some_and(|epoch| self.upgrade.lock().unwrap().epoch != epoch)
+                || matches!(task,Task::Upgrade(epoch) if self.upgrade.lock().unwrap().epoch != epoch)
         };
         let entry = extract(&p, &m, spec.cap, spec.images, parsers, stop);
         if stop() || !spec.available() || !stable(&p, &m) {
@@ -228,15 +247,10 @@ impl Engine {
         storage::save(&tx, &entry)?;
         tx.commit()?;
         self.ocr.wake();
-        self.bump([
-            true,
-            !is_photo(&p),
-            is_photo(&p),
-            false,
-            false,
-            false,
-            false,
-        ]);
+        let mut changed = [false; 7];
+        super::changes::invalidate(&mut changed, entry.category);
+        self.previews.changed(id);
+        self.bump(changed);
         Ok(true)
     }
 }

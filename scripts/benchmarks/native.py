@@ -80,12 +80,15 @@ def run(first):
                     raise RuntimeError("Incomplete advanced desktop sample")
                 Path("reports/advanced-visible.json").write_text(json.dumps(dict(
                     samples=values, p50=values[4], p95=values[9], p99=values[9])))
+            elif line.startswith("SHOT previewTiming "):
+                Path("reports/preview-visible.json").write_text(json.dumps(dict(
+                    firstTextMs=float(line.split()[2]), audio=line.split()[3], video=line.split()[4])))
             elif line.startswith("SHOT metrics "):
                 elapsed, frame = map(float,line.split()[2:])
                 Path("reports/interaction.json").write_text(json.dumps({"inputToPaintMs":elapsed,"frameMs":frame}))
             elif line.startswith("SHOT ") and sys.platform=="linux":
                 name = line.split()[1]
-                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan","docx","xlsx","pptx","colors","camera","ocr","scanned","consent"}:
+                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan","docx","xlsx","pptx","colors","camera","ocr","scanned","consent","plain","enlarged","audio","video","actions"}:
                     capture(name)
             elif line.startswith("READY "):
                 events.put((time.monotonic(), *map(float, line.split()[1:])))
@@ -159,6 +162,9 @@ def main():
             extra={"Browser confirmation.png":"light.png","Quarterly statement.pdf":"mixed.pdf"}
             for name,source in extra.items():
                 (fixture/name).write_bytes(Path("fixtures/ocr",source).read_bytes())
+            clips = ["Chime.wav","Pattern.webm"]
+            for name in clips:
+                (fixture/name).write_bytes(Path("fixtures/media",name).read_bytes())
             os.environ["OFFLINE_SEARCH_FIXTURE"]=str(fixture)
             Path("reports/interaction.json").unlink(missing_ok=True)
             usage=run(False)
@@ -169,7 +175,7 @@ def main():
             if len(runs) == 4:
                 for name in ("Local indexing handbook","Scanned worksheet"):
                     (fixture/(name+".pdf")).unlink()
-                for name in [*office,*pictures,*extra]:
+                for name in [*office,*pictures,*extra,*clips]:
                     (fixture/name).unlink()
                 profile(sys.argv[1], data, fixture)
 

@@ -35,6 +35,23 @@ impl<T> Drop for Process<T> {
 }
 impl<T: serde::de::DeserializeOwned + Send + 'static> Process<T> {
     pub(crate) fn new(flag: &str, cap: Option<usize>, response: u64) -> Option<Self> {
+        Self::start(flag, cap, move |reader| {
+            use std::io::BufRead;
+            let mut buf = Vec::new();
+            reader.take(response).read_until(b'\n', &mut buf).ok()?;
+            if !buf.ends_with(b"\n") {
+                return None;
+            }
+            serde_json::from_slice(&buf).ok()
+        })
+    }
+}
+impl<T: Send + 'static> Process<T> {
+    pub(crate) fn start(
+        flag: &str,
+        cap: Option<usize>,
+        decode: impl Fn(&mut io::BufReader<std::process::ChildStdout>) -> Option<T> + Send + 'static,
+    ) -> Option<Self> {
         let mut cmd = Command::new(WORKER.get()?);
         #[cfg(windows)]
         {
@@ -43,7 +60,10 @@ impl<T: serde::de::DeserializeOwned + Send + 'static> Process<T> {
         }
         cmd.arg(flag);
         if let Some(n) = cap {
-            cmd.arg(n.to_string()).env("TESSEROXIDE_THREADS", "1");
+            cmd.arg(n.to_string());
+            if flag == crate::ocr::FLAG {
+                cmd.env("TESSEROXIDE_THREADS", "1");
+            }
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
@@ -73,7 +93,6 @@ impl<T: serde::de::DeserializeOwned + Send + 'static> Process<T> {
         process.pump = Some(
             thread::Builder::new()
                 .spawn(move || {
-                    use std::io::BufRead;
                     for (file, n, pdf) in files {
                         if to
                             .write_all(&((n as u32) | ((pdf as u32) << 31)).to_le_bytes())
@@ -82,17 +101,7 @@ impl<T: serde::de::DeserializeOwned + Send + 'static> Process<T> {
                         {
                             break;
                         }
-                        let mut buf = Vec::new();
-                        if from
-                            .by_ref()
-                            .take(response)
-                            .read_until(b'\n', &mut buf)
-                            .is_err()
-                            || !buf.ends_with(b"\n")
-                        {
-                            break;
-                        }
-                        let Ok(reply) = serde_json::from_slice(&buf) else {
+                        let Some(reply) = decode(&mut from) else {
                             break;
                         };
                         if replies.send(reply).is_err() {

@@ -99,3 +99,22 @@ assert.equal(portrait.width, 90);
 assert.equal(portrait.model, "Synthetic 6");
 assert.equal(motion.frames, 2);
 verifyOcr(binary, resources);
+
+// The installed binary must orient before display and preserve alpha.
+for (const [file, w, h] of [
+  ["rotated.jpg", 90, 160],
+  ["alpha.png", 100, 100],
+]) {
+  const pixels = execFileSync(
+    path.resolve(binary),
+    ["--offline-preview-worker", "256"],
+    { input: frame(file), timeout: 10000, windowsHide: true },
+  );
+  assert.deepEqual(
+    [0, 4, 8, 12].map((i) => pixels.readUInt32LE(i)),
+    [w, h, w, h],
+  );
+  assert.equal(pixels.length, 16 + w * h * 4);
+  if (file === "alpha.png")
+    assert.ok(pixels.some((b, i) => i >= 19 && i % 4 === 3 && b === 0));
+}

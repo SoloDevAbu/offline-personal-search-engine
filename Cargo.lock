@@ -3028,6 +3028,7 @@ dependencies = [
  "cap",
  "chrono",
  "encoding_rs",
+ "getrandom 0.3.4",
  "gif",
  "image",
  "image-webp",
