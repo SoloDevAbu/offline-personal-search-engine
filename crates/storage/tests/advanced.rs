@@ -381,3 +381,59 @@ fn interpreted_search_uses_the_same_plans_and_boundaries() {
             .any(|h| p.rows.iter().any(|first| first.id == h.id))
     );
 }
+
+#[test]
+fn date_prefilter_preserves_prefix_order_and_falls_back_when_broad() {
+    let mut d = db();
+    let stamp = Local
+        .with_ymd_and_hms(2025, 12, 12, 10, 0, 0)
+        .unwrap()
+        .timestamp();
+    for i in 0..130 {
+        add(&mut d, &format!("report {i:04}.pdf"), "", 1, stamp, None);
+    }
+    add(&mut d, "report 0000.txt", "", 1, stamp, None);
+    add(&mut d, "report 0001a.pdf", "", 1, stamp - 86400 * 40, None);
+    let mut q = Query {
+        text: "name:report PDFs edited December 2025".into(),
+        ..Default::default()
+    };
+    let uses_filter = |db: &Database, q: &Query| {
+        db.explain(q)
+            .unwrap()
+            .iter()
+            .any(|line| line.contains("COVERING INDEX extension"))
+    };
+    assert!(uses_filter(&d, &q));
+    let page = |db: &Database, q: &Query| {
+        db.search(q)
+            .unwrap()
+            .rows
+            .into_iter()
+            .map(|h| h.name)
+            .collect::<Vec<_>>()
+    };
+    for offset in [0, 60, 120] {
+        q.offset = offset;
+        assert_eq!(
+            page(&d, &q),
+            (offset..(offset + 60).min(130))
+                .map(|i| format!("report {i:04}.pdf"))
+                .collect::<Vec<_>>()
+        );
+    }
+    // Populate metadata only outside the prefix so the probe exceeds its cap.
+    d.connection()
+        .execute(
+            "WITH RECURSIVE nums(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM nums WHERE i<8200)
+        INSERT INTO files(path,name,parent,ext,category,size,modified,stamp,identity,indexed,status)
+        SELECT cast(i as blob),'ignored.pdf','','pdf','document',0,?,0,'',0,'Indexed' FROM nums",
+            [stamp],
+        )
+        .unwrap();
+    assert!(!uses_filter(&d, &q));
+    assert_eq!(page(&d, &q).len(), 10);
+    q.text = "name:report (ext:txt OR ext:pdf) modified December 2025".into();
+    assert!(!uses_filter(&d, &q));
+    assert_eq!(page(&d, &q).len(), 11);
+}

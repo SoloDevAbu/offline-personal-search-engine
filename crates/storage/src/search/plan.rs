@@ -223,9 +223,46 @@ impl Plan {
             _ => "0".into(),
         }
     }
+    // A common prefix can otherwise cause thousands of random table reads just
+    // to reject files outside a narrow date range. Probe a covering index in
+    // the same read snapshot. Never truncate a candidate set to fit the cap.
+    fn dated_prefix(&mut self, db: &Connection, leaves: &[&Expr]) -> rusqlite::Result<String> {
+        let Some(date) = leaves
+            .iter()
+            .find(|e| matches!(e, Expr::Meta(Filter::Range(Column::Modified, _, _))))
+        else {
+            return Ok(String::new());
+        };
+        let Some((index, kind)) = leaves.iter().find_map(|e| match e {
+            Expr::Meta(Filter::Extensions(_)) => Some(("extension", *e)),
+            Expr::Meta(Filter::Categories(_)) => Some(("category", *e)),
+            _ => None,
+        }) else {
+            return Ok(String::new());
+        };
+        let select = |plan: &mut Plan| {
+            format!(
+                "SELECT id FROM files INDEXED BY {index} WHERE {} AND {}",
+                plan.predicate(kind),
+                plan.predicate(date)
+            )
+        };
+        let mut probe = Plan::default();
+        let check = format!("{} LIMIT 1 OFFSET 8192", select(&mut probe));
+        if db
+            .prepare_cached(&check)?
+            .exists(rusqlite::params_from_iter(probe.args))?
+        {
+            return Ok(String::new());
+        }
+        // Test the ID from the filename B-tree before reading ext for stem
+        // exclusion. Keep all original predicates and bucket order intact.
+        Ok(format!(" AND id IN ({})", select(self)))
+    }
+
     // Mutually exclusive ordered buckets stop after one page. The prefix
     // ranges use the filename B-tree. Later stages stream FTS postings.
-    fn ranked(&mut self, terms: &[&Term], extra: &str, bm25: bool) -> String {
+    fn ranked(&mut self, terms: &[&Term], extra: &str, bm25: bool, prefix_filter: &str) -> String {
         let mut buckets: [Vec<String>; 7] = Default::default();
         let mut push = |rank: usize, sql: String| {
             buckets[rank].push(format!("SELECT id FROM ({sql} LIMIT -1)"))
@@ -256,7 +293,7 @@ impl Plan {
                 push(
                     2,
                     format!(
-                        "SELECT id FROM files INDEXED BY filename WHERE name>{v} AND name<{hi} AND NOT {stem}{extra} ORDER BY name,id"
+                        "SELECT id FROM files INDEXED BY filename WHERE name>{v} AND name<{hi}{prefix_filter} AND NOT {stem}{extra} ORDER BY name,id"
                     ),
                 );
                 if !t.short() {
@@ -593,11 +630,16 @@ pub(super) fn compile(
             }
         }
         terms.sort_by_key(|term| &term.text);
-        let ids = plan.ranked(&terms, &extra, false);
+        let ids = plan.ranked(&terms, &extra, false, "");
         format!("SELECT {columns} FROM ({ids}) results CROSS JOIN files ON files.id=results.id")
     } else if !expr.has_color()
         && let Some(t) = driver
     {
+        let prefix_filter = if t.filename() {
+            plan.dated_prefix(db, &leaves)?
+        } else {
+            String::new()
+        };
         let mut extra = String::new();
         for e in leaves {
             if !matches!(e,Expr::Text(x) if std::ptr::eq(x,t)) {
@@ -610,7 +652,7 @@ pub(super) fn compile(
             && !db
                 .prepare_cached("SELECT 1 FROM docs WHERE docs MATCH ? LIMIT 1 OFFSET 256")?
                 .exists([quote(&t.text)])?;
-        let ids = plan.ranked(&[t], &extra, bm25);
+        let ids = plan.ranked(&[t], &extra, bm25, &prefix_filter);
         format!("SELECT {columns} FROM ({ids}) results CROSS JOIN files ON files.id=results.id")
     } else {
         let seed = if terms.is_empty() {
