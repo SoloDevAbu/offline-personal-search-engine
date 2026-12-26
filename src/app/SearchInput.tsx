@@ -30,6 +30,39 @@ const fields = [
   "NOT",
 ];
 const dates = ["today", "yesterday", "week", "month"];
+const phrases = [
+  "yesterday",
+  "today",
+  "this morning",
+  "this week",
+  "this month",
+  "this year",
+  "last week",
+  "last weekend",
+  "last month",
+  "last year",
+  "last Tuesday",
+  "last 24 hours",
+  "within the last 7 days",
+  "in the past 30 days",
+  "since last Monday",
+  "between January and March 2025",
+];
+function completeDate(text: string) {
+  const end = text.slice(-40).toLowerCase();
+  for (let i = 0; i <= end.length - 3; i++) {
+    if (
+      i + text.length > end.length &&
+      !/[\s(]/.test(text[text.length - end.length + i - 1])
+    )
+      continue;
+    const prefix = end.slice(i);
+    if (phrases.some((s) => s.toLowerCase() === prefix)) return;
+    const options = phrases.filter((s) => s.toLowerCase().startsWith(prefix));
+    if (options.length) return { options, length: prefix.length };
+  }
+}
+
 export function SearchInput({
   input,
   text,
@@ -61,8 +94,11 @@ export function SearchInput({
     };
   }, [need]);
   const typo = hint?.text === text ? hint : undefined;
+  const phrase =
+    focused && open && prefix === undefined ? completeDate(text) : undefined;
   function completions() {
     if (!focused || !open || text.split('"').length % 2 === 0) return [];
+    if (phrase) return phrase.options;
     if (typo) return typo.words;
     if (prefix === undefined)
       return token.length >= 2
@@ -104,19 +140,21 @@ export function SearchInput({
   }
   const items = completions().slice(0, 7);
   function apply(word: string) {
-    const value = typo
-      ? text
-          .split(/([\s()]+)/)
-          .map((part) => {
-            const lower = part.toLowerCase();
-            return lower === typo.term
-              ? word
-              : lower === "name:" + typo.term
-                ? "name:" + word
-                : part;
-          })
-          .join("")
-      : text.slice(0, -token.length) + word;
+    const value = phrase
+      ? text.slice(0, -phrase.length) + word
+      : typo
+        ? text
+            .split(/([\s()]+)/)
+            .map((part) => {
+              const lower = part.toLowerCase();
+              return lower === typo.term
+                ? word
+                : lower === "name:" + typo.term
+                  ? "name:" + word
+                  : part;
+            })
+            .join("")
+        : text.slice(0, -token.length) + word;
     show(false);
     select(-1);
     change(value);
@@ -184,7 +222,7 @@ export function SearchInput({
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => apply(word)}
             >
-              {typo ? "Did you mean " + word + "?" : word}
+              {typo && !phrase ? "Did you mean " + word + "?" : word}
             </div>
           ))}
         </div>

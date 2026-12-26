@@ -853,3 +853,45 @@ i.pdf:is(.DOCX, .XLSX, .PPTX) {
 .ocr-details button {
   white-space: normal;
 }
+
+.date-chips,
+.date-chips form,
+.inferred {
+  display: flex;
+  align-items: center;
+}
+.date-chips {
+  padding-block: 8px;
+}
+.date-chips strong {
+  font-weight: 500;
+}
+.date-chips > button:not(:last-child) {
+  background: transparent;
+  color: inherit;
+}
+.date-chips .inferred {
+  color: var(--green);
+  background: var(--tint);
+  border-radius: 8px;
+}
+.inferred strong {
+  padding-left: 10px;
+}
+.inferred button,
+.date-chips .inferred button:not(:last-child) {
+  background: transparent;
+  color: inherit;
+  border: none;
+}
+.inferred button:hover {
+  text-decoration: underline;
+}
+.date-chips form {
+  padding: 4px 0;
+  border: 0;
+  margin: 0;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 10px;
+}

@@ -1,5 +1,6 @@
 """Run only the instrumented local release. No user paths or document data."""
 from contextlib import nullcontext
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -90,7 +91,7 @@ def run(first):
                 Path("reports/interaction.json").write_text(json.dumps({"inputToPaintMs":elapsed,"frameMs":frame}))
             elif line.startswith("SHOT "):
                 name = line.split()[1]
-                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan","docx","xlsx","pptx","colors","camera","ocr","scanned","consent","plain","enlarged","audio","video","actions"}:
+                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan","docx","xlsx","pptx","colors","camera","ocr","scanned","consent","plain","enlarged","audio","video","actions","dates","date-edit"}:
                     last_stage = name
                     if sys.platform=="linux":
                         capture(name)
@@ -162,6 +163,8 @@ def main():
                     path="ppt/slides/slide1.xml"
                     parts[path]=parts[path].replace("Distributed systems","Resilient storage")
                 (fixture/name).write_bytes(archive(parts))
+            stamp = datetime(2025,12,15,12).timestamp()
+            os.utime(fixture/"Architecture overview.pptx",(stamp, stamp))
             pictures={"Coastal tiles.png":"tiles.png","Morning study.jpg":"rotated.jpg","Glaze.png":"gradient.png","Sea glass.png":"alpha.png","Indigo.png":"near.png"}
             for name,source in pictures.items():
                 (fixture/name).write_bytes(Path("fixtures/images",source).read_bytes())

@@ -636,3 +636,103 @@ it("ignores late frames, marks inert passages, cancels on collapse and remembers
     localStorage.clear();
   }
 });
+
+it("keeps date choices and the reference across pages and live refreshes", async () => {
+  const u = userEvent.setup();
+  const text = "presentations edited last week";
+  const reference = Math.floor(Date.now() / 1000);
+  const options = () =>
+    (
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([n]) => n === "search")
+        .at(-1)?.[1] as {
+        query: {
+          dates?: {
+            literal?: boolean;
+            removed?: number[];
+            reference?: number;
+            edits?: { from: string }[];
+          };
+        };
+      }
+    ).query.dates;
+  vi.mocked(invoke).mockImplementation(async (n, args) => {
+    if (n === "connect") {
+      send = (args as { updates: { onmessage: typeof send } }).updates
+        .onmessage;
+      return indexed;
+    }
+    if (n !== "search") return info;
+    const q = (args as { query: { text: string } }).query;
+    const dates = options();
+    if (q.text !== text || dates?.literal) return page;
+    return {
+      ...page,
+      more: true,
+      interpretation: {
+        reference,
+        next: reference + 3600,
+        chips: [
+          { index: 0, label: "PowerPoint presentations", from: null, to: null },
+          {
+            index: 1,
+            label: "Modified · Dec 15, 2025",
+            from: "2025-12-15",
+            to: "2025-12-15",
+          },
+        ].filter((c) => !dates?.removed?.includes(c.index)),
+      },
+    };
+  });
+  render(<App />);
+  const field = screen.getByLabelText("Search files") as HTMLInputElement;
+  await u.type(field, "presentations edited last w");
+  await u.keyboard("{ArrowDown}{Enter}");
+  expect(field.value).toBe(text);
+  expect(invoke).not.toHaveBeenCalledWith("file_action", expect.anything());
+  await u.click(
+    await screen.findByLabelText("Remove PowerPoint presentations"),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByLabelText("Remove PowerPoint presentations"),
+    ).toBeNull(),
+  );
+  await u.click(screen.getByLabelText(/Adjust Modified/));
+  await u.clear(screen.getByLabelText("From"));
+  await u.type(screen.getByLabelText("From"), "2025-12-01");
+  await u.click(screen.getByText("Apply dates"));
+  await waitFor(() => expect(options()?.edits?.[0].from).toBe("2025-12-01"));
+  expect(options()?.removed).toEqual([0]);
+  await u.click(screen.getByText("Next"));
+  await screen.findByText(/61–120/);
+  screen.getByRole("listbox").focus();
+  await u.keyboard("{ArrowDown}");
+  act(() =>
+    send({ ...indexed, sequence: 1, locations: [{ ...folder, changed: 600 }] }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("heading").textContent).toBe("report1"),
+  );
+  expect(options()?.reference).toBe(reference);
+  await u.click(screen.getByText("Clear automatic filters"));
+  await screen.findByText("Automatic filters cleared");
+  await u.click(screen.getByText("Search literally"));
+  await waitFor(() => expect(options()?.literal).toBe(true));
+  const count = () =>
+    vi.mocked(invoke).mock.calls.filter(([n]) => n === "search").length;
+  const before = count();
+  act(() =>
+    send({
+      ...indexed,
+      sequence: 2,
+      locations: [{ ...folder, state: "Completed" }],
+    }),
+  );
+  await waitFor(() => expect(count()).toBeGreaterThan(before));
+  expect(options()?.literal).toBe(true);
+  expect(field.value).toBe(text);
+  await u.click(screen.getByText("Restore interpretation"));
+  await screen.findByLabelText("Remove PowerPoint presentations");
+});

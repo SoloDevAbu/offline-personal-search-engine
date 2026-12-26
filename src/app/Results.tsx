@@ -17,6 +17,7 @@ import {
   combine,
   type Filters,
 } from "./Advanced";
+import { DateChips, useDateBoundary, type Choices } from "./DateChips";
 import type { Hint } from "./SearchInput";
 import { ImageLine, ImageInfo } from "./ImageInfo";
 import { Preview } from "./Preview";
@@ -181,6 +182,22 @@ export const Results = memo(function Results({
   }, [large, menu]);
   const match = useMemo(() => pattern(page?.terms ?? []), [page?.terms]);
   const displayed = useRef("");
+  const [overrides, setOverrides] = useState<{
+    text: string;
+    choices: Choices;
+  }>();
+  const choices = overrides?.text === text ? overrides.choices : undefined;
+  const reference = useRef<number | undefined>(undefined);
+  const [clock, tick] = useState(0);
+  const resetClock = useCallback(() => {
+    reference.current = undefined;
+    tick((n) => n + 1);
+  }, []);
+  useDateBoundary(busy ? undefined : page?.interpretation, resetClock);
+  useEffect(() => {
+    reference.current = undefined;
+    setOverrides(undefined);
+  }, [text]);
   const lastInput = useRef(-Infinity);
   const receive = useLatestCallback(
     (result: Page, key: string, refresh: boolean) => {
@@ -198,6 +215,7 @@ export const Results = memo(function Results({
         setStart(0);
         if (list.current) list.current.scrollTop = 0;
       }
+      reference.current = result.interpretation?.reference;
       displayed.current = key;
       suggest(
         result.corrections?.length
@@ -231,8 +249,12 @@ export const Results = memo(function Results({
     const timer = setTimeout(() => {
       active = true;
       if (import.meta.env.MODE === "probe") performance.mark("dispatch");
+      const dates =
+        reference.current !== undefined || choices
+          ? { dates: { reference: reference.current, ...choices } }
+          : {};
       invoke<Page>("search", {
-        query: { text: query, scope, sort, offset, request },
+        query: { text: query, scope, sort, offset, request, ...dates },
       })
         .then((result) => {
           active = false;
@@ -256,7 +278,7 @@ export const Results = memo(function Results({
       clearTimeout(timer);
       if (active) void invoke("cancel_search", { request }).catch(() => {});
     };
-  }, [query, scope, sort, offset, revision, suggest]);
+  }, [query, scope, sort, offset, revision, suggest, choices, clock, text]);
   useEffect(() => {
     setOffset(0);
   }, [text, category]);
@@ -513,6 +535,18 @@ export const Results = memo(function Results({
           ))}
         </select>
       </div>
+      {!busy && (
+        <DateChips
+          key={text}
+          chips={error ? [] : (page?.interpretation?.chips ?? [])}
+          choices={choices}
+          error={!!error && !!text}
+          change={(v) => {
+            setOffset(0);
+            setOverrides(v ? { text, choices: v } : undefined);
+          }}
+        />
+      )}
       <Chips
         filters={advanced}
         quick={filter}

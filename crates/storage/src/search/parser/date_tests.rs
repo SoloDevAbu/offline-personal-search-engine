@@ -234,6 +234,10 @@ fn controlled_interpretation() {
                 .to_vec()
         )
     );
+    let (_, details) = parse_at(&query("NOT (invoice OR yesterday) today"), Utc, at(NOW)).unwrap();
+    let chips = details.unwrap().chips;
+    assert!(chips[0].label.starts_with("Inside NOT"));
+    assert!(!chips[1].label.starts_with("Inside NOT"));
     let mut branch = query("receipt OR NOT (today)");
     branch.dates.removed.push(0);
     assert_eq!(parse_at(&branch, Utc, at(NOW)).unwrap().0, parse("receipt"));

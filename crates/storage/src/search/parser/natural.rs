@@ -182,6 +182,10 @@ pub(super) fn interpret<T: TimeZone>(
     let mut chips = vec![];
     let (mut i, mut terms, mut atoms) = (0, 0, 0);
     let mut index = 0;
+    // Describe negation without turning the chips into a separate AND list.
+    // The original Boolean grammar still determines which operands it affects.
+    let mut groups = vec![false];
+    let mut negate = false;
     while i < raw.len() {
         let w = Words(&raw[i..]);
         if !options.literal && matches!(raw[i], Token::Word(_)) {
@@ -194,6 +198,12 @@ pub(super) fn interpret<T: TimeZone>(
             }) = recognize(w.skip(offset), clock)?
             {
                 clock.dated = true;
+                let prefix = if groups.last() == Some(&true) || negate {
+                    "Inside NOT · "
+                } else {
+                    ""
+                };
+                negate = false;
                 let mut nodes = vec![];
                 if let Some((key, value, label, _)) = alias
                     && !key.is_empty()
@@ -202,7 +212,7 @@ pub(super) fn interpret<T: TimeZone>(
                         nodes.push(atom(key, value, false, q.scope, clock)?);
                         chips.push(Chip {
                             index,
-                            label: label.into(),
+                            label: format!("{prefix}{label}"),
                             from: None,
                             to: None,
                         });
@@ -223,7 +233,7 @@ pub(super) fn interpret<T: TimeZone>(
                     nodes.push(Expr::Meta(Filter::Range(column, bounds.lo, bounds.hi)));
                     chips.push(Chip {
                         index,
-                        label: format!("{field} · {}", bounds.label),
+                        label: format!("{prefix}{field} · {}", bounds.label),
                         from: bounds.first.map(|d| d.to_string()),
                         to: bounds.last.map(|d| d.to_string()),
                     });
@@ -247,6 +257,17 @@ pub(super) fn interpret<T: TimeZone>(
             })),
             t => t,
         };
+        match token {
+            Token::Not => negate = true,
+            Token::Open => {
+                groups.push(negate || groups.last() == Some(&true));
+                negate = false;
+            }
+            Token::Close => {
+                groups.pop();
+            }
+            _ => negate = false,
+        }
         terms += usize::from(matches!(token, Token::Value(Expr::Text(_))));
         atoms += usize::from(matches!(token, Token::Value(_)));
         out.push(token);

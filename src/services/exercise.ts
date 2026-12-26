@@ -328,6 +328,41 @@ async function advanced(field: HTMLInputElement) {
   await invoke("frame", {
     label: "previewTiming " + first + " " + codecs.join(" "),
   });
+  const natural = "presentations edited December 15, 2025";
+  input(search, natural);
+  await until(
+    () =>
+      matches("Architecture overview") &&
+      document
+        .querySelector(".date-chips")
+        ?.textContent?.includes("Dec 15, 2025") &&
+      document.querySelector(".passages"),
+  );
+  await shot("dates");
+  document
+    .querySelector<HTMLButtonElement>('.inferred [aria-label^="Adjust"]')!
+    .click();
+  await until(() => document.querySelector(".date-chips form"));
+  await shot("date-edit");
+  document
+    .querySelector<HTMLButtonElement>(".date-chips form .primary")!
+    .click();
+  await until(
+    () =>
+      document
+        .querySelector(".date-chips")
+        ?.textContent?.includes("Restore interpretation") &&
+      matches("Architecture overview"),
+  );
+  if (search.value !== natural) throw Error("Date edit replaced search text");
+  input(search, "presentations edited December 16, 2025");
+  await until(
+    () =>
+      document
+        .querySelector(".date-chips")
+        ?.textContent?.includes("Dec 16, 2025") &&
+      !matches("Architecture overview"),
+  );
   await invoke("ocr_control", { request: { action: "Disable" } });
   await invoke("frame", { label: "previewEnd" });
 }
