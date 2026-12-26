@@ -17,7 +17,7 @@ fn paragraphs(
     out: &mut Output,
 ) -> Result<References> {
     let mut refs = References::default();
-    let mut stack = Vec::<(u32, String)>::new();
+    let mut stack = Vec::<(u32, String, bool)>::new();
     let mut paragraph = 0;
     let mut text = false;
     let mut skip = 0;
@@ -68,11 +68,24 @@ fn paragraphs(
                 if paragraph > 100_000 {
                     return Err(Stop::Limit);
                 }
-                stack.push((paragraph, String::new()));
+                stack.push((paragraph, String::new(), false));
+            }
+            Xml::Start("pStyle", a) if place.is_none() => {
+                let style = a.get("w:val").to_ascii_lowercase();
+                if let Some(p) = stack.last_mut() {
+                    p.2 = style.starts_with("heading") || style == "title";
+                }
             }
             Xml::End("p") => {
-                if let Some((n, buf)) = stack.pop() {
-                    out.emit(place.unwrap_or(Location::Paragraph(n)), &buf)?;
+                if let Some((n, buf, heading)) = stack.pop() {
+                    out.emit(
+                        place.unwrap_or(if heading {
+                            Location::Heading(n)
+                        } else {
+                            Location::Paragraph(n)
+                        }),
+                        &buf,
+                    )?;
                 }
             }
             Xml::Start("r", _) | Xml::End("r") => hide_run = false,
@@ -84,12 +97,12 @@ fn paragraphs(
             Xml::Start("t", _) => text = true,
             Xml::End("t") => text = false,
             Xml::Start("br" | "tab" | "cr", _) => {
-                if let Some((_, buf)) = stack.last_mut() {
+                if let Some((_, buf, _)) = stack.last_mut() {
                     buf.push(' ')
                 }
             }
             Xml::Text(s) if text && !hide_run => {
-                if let Some((_, buf)) = stack.last_mut() {
+                if let Some((_, buf, _)) = stack.last_mut() {
                     buf.push_str(s)
                 }
             }

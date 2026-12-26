@@ -39,7 +39,7 @@ impl Spec {
     }
 }
 
-fn invalidate(changed: &mut [bool; 7], category: &str) {
+pub(super) fn invalidate(changed: &mut [bool; 7], category: &str) {
     changed[0] = true;
     changed[match category {
         "document" => 1,
@@ -297,6 +297,9 @@ impl Work<'_> {
 }
 impl Engine {
     pub(super) fn bump(&self, changed: [bool; 7]) {
+        if changed[2] {
+            self.previews.clear()
+        }
         let mut rev = self.updates.lock().unwrap();
         for (n, affected) in rev.iter_mut().zip(changed) {
             *n += u64::from(affected)

@@ -187,7 +187,7 @@ impl Engine {
         let record=self.db.lock().unwrap().connection().query_row(
             "SELECT f.path,l.root,l.anchor,l.id,l.generation,s.exclusions,s.cap,f.status,s.images
              FROM files f JOIN links k ON k.file=f.id JOIN locations l ON k.location=l.id CROSS JOIN settings s
-             WHERE f.id=? AND l.enabled AND ((f.ext IN ('pdf','docx','xlsx','pptx') AND s.cap>0) OR s.images) ORDER BY length(l.root) DESC LIMIT 1",
+             WHERE f.id=? AND l.enabled ORDER BY length(l.root) DESC LIMIT 1",
             [id],|r| Ok((path(r.get(0)?), live::Spec{
                 root:path(r.get(1)?),anchor:r.get(2)?,id:r.get(3)?,epoch:r.get(4)?,
                 rules:r.get(5)?,cap:r.get(6)?,images:r.get(8)?,data:self.file.parent().unwrap().to_owned()
@@ -196,7 +196,8 @@ impl Engine {
             return Ok(false);
         };
         if (upgrade.is_some() && old != "Metadata only")
-            || !((is_document(&p) && spec.cap > 0) || (is_photo(&p) && spec.images))
+            || (upgrade.is_some()
+                && !((is_document(&p) && spec.cap > 0) || (is_photo(&p) && spec.images)))
             || !spec.available()
             || !spec.accepts(&p)
         {
@@ -228,15 +229,9 @@ impl Engine {
         storage::save(&tx, &entry)?;
         tx.commit()?;
         self.ocr.wake();
-        self.bump([
-            true,
-            !is_photo(&p),
-            is_photo(&p),
-            false,
-            false,
-            false,
-            false,
-        ]);
+        let mut changed = [false; 7];
+        super::changes::invalidate(&mut changed, entry.category);
+        self.bump(changed);
         Ok(true)
     }
 }

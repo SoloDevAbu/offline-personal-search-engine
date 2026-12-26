@@ -1,3 +1,5 @@
+mod preview;
+pub use preview::{MediaChunk, Preview, PreviewRequest, Section};
 mod recognition;
 pub use recognition::{OcrAction, OcrStatus};
 mod upgrade;
@@ -66,6 +68,7 @@ pub enum Action {
     PauseWatch,
 }
 pub struct Engine {
+    previews: preview::Service,
     ocr: recognition::Background,
     upgrade: Mutex<Upgrade>,
     db: Mutex<Database>,
@@ -99,6 +102,7 @@ impl Engine {
         let db = Database::open(&file)?;
         db.connection().execute_batch("UPDATE locations SET state='Interrupted' WHERE state IN ('Queued','Indexing','Cancelling'); CREATE TEMP TABLE seen(id INTEGER PRIMARY KEY)")?;
         Ok(Self {
+            previews: Default::default(),
             reader: Mutex::new(Database::reader(&file)?),
             upgrade: Default::default(),
             ocr: Default::default(),
@@ -272,6 +276,7 @@ impl Engine {
         Ok(())
     }
     fn signal(&self) {
+        self.previews.clear();
         self.revision.fetch_add(1, Ordering::Release);
     }
     pub fn control(&self, id: i64, op: Action) -> Result<()> {
@@ -357,49 +362,10 @@ impl Engine {
         result
     }
     pub fn authorized(&self, id: i64) -> Result<PathBuf> {
-        let record = || {
-            self.db
-                .lock()
-                .unwrap()
-                .connection()
-                .prepare_cached(
-                    "SELECT path,root,anchor,identity,stamp,size FROM files
-                 JOIN links ON files.id=file JOIN locations ON locations.id=location
-                 WHERE enabled AND files.id=? ORDER BY length(root) DESC LIMIT 1",
-                )?
-                .query_row([id], |r| {
-                    Ok((
-                        path(r.get(0)?),
-                        path(r.get(1)?),
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, i64>(4)?,
-                        r.get::<_, u64>(5)?,
-                    ))
-                })
-        };
-        let expected = record()?;
-        let (p, root, anchor, native, modified, size) = &expected;
-        // A disconnected or slow volume must not hold the writer lock.
-        // Revalidate membership after filesystem I/O, just before handoff.
-        let m = p.symlink_metadata().map_err(|_| Error::InvalidQuery)?;
-        if !m.is_file()
-            || unsafe_entry(&m)
-            || identity(&m) != *native
-            || stamp(&m) != *modified
-            || *size != m.len()
-            || !p.starts_with(root)
-            || !root
-                .symlink_metadata()
-                .is_ok_and(|r| r.is_dir() && !unsafe_entry(&r) && identity(&r) == *anchor)
-            || p.canonicalize().ok().as_ref() != Some(p)
-            || record()? != expected
-        {
-            return Err(Error::InvalidQuery);
-        }
-        Ok(expected.0)
+        Ok(self.preview_source(id)?.path)
     }
     pub fn interrupt(&self) -> Result<()> {
+        self.close_preview(u64::MAX / 2, true);
         self.pdf_control(PdfAction::Cancel)?;
         self.stop_live();
         self.db.lock().unwrap().connection().execute("UPDATE locations SET generation=generation+1,state='Interrupted' WHERE state IN ('Queued','Indexing','Cancelling')",[])?;

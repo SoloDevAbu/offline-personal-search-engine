@@ -106,7 +106,7 @@ pub fn stamp(m: &Metadata) -> i64 {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |v| v.as_nanos() as i64)
 }
-fn kind(ext: &str) -> (&'static str, bool) {
+pub(crate) fn kind(ext: &str) -> (&'static str, bool) {
     match ext {
         "txt" | "md" | "markdown" | "csv" | "tsv" | "json" | "xml" | "rs" | "py" | "js" | "jsx"
         | "ts" | "tsx" | "go" | "c" | "h" | "cpp" | "cs" | "java" | "css" | "html" | "sh"
