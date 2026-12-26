@@ -61,3 +61,7 @@ The desktop feature probe checks three content queries, marks and inspector refe
 ## Previews
 
 Run `cargo test --locked -p search-core --test preview` for real isolated decoding, Office and PDF passage navigation, OCR enable and revocation, bounded ranges, stale requests, removal, live invalidation and LRU eviction. The app tests exercise stale completion, inert rendering, typing, modal shortcuts, context actions and persisted visibility and sizing. `TEST_INTERFACE=1 pnpm test:native` runs the synthetic interaction probe on Linux. Full acceptance includes the same native sequence and installed worker checks on packaging hosts. The probe records codec availability separately from successful playback. A muted synthetic test can be blocked by WebView playback policy. Manually verify sound, seeking and large-file playback on each target OS with output devices.
+
+## English date search
+
+Run `cargo test --locked -p storage` for frozen-clock parser, SQLite, pagination, missing timestamp and plan equivalence tests. Unix subprocesses isolate TZ changes for UTC, Asia/Kolkata, America/New_York and Europe/Berlin. Fixed-offset and UTC fixtures also run on Windows. The search-core live preview test checks date-constrained image edits and deletion. App tests exercise suggestion keys, literal mode, editing and removing filters, revision updates and a simulated midnight. The native probe stamps a synthetic presentation at local noon on December 15, 2025, verifies its preview and date editor, then excludes it with the next day's query.

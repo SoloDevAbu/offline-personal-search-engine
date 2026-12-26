@@ -31,6 +31,32 @@ Use uppercase AND, OR and NOT. Lowercase words remain literal for compatibility.
 
 **Advanced** applies a default scope to ordinary terms. Explicit fields take precedence. The selected sidebar category, quick filters and visual constraints narrow the entire typed expression. The typed text is preserved. The corresponding quick control and custom size, category or modified range replace one another. Remove individual chips or choose **Clear filters** to reset visual restrictions. Sidebar selection and typed constraints remain in place. **?** opens syntax help.
 
+## English dates and times
+
+Type dates directly in the search bar. The chips show the resolved dates in your local timezone. Select a date chip to replace its range with whole days. Either end can be open. Remove individual chips with ×. **Clear automatic filters** removes inferred restrictions, keeping other keywords, explicit fields and visual filters. **Search literally** treats the words as search terms, retaining normal operators and explicit fields. **Restore interpretation** undoes those choices. Editing the search text starts a new interpretation.
+
+| Try                                                | Meaning                                                                      |
+| -------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `presentations edited last Tuesday`                | PPT and PPTX files modified on the most recent Tuesday strictly before today |
+| `PDFs created last month`                          | PDFs with a known creation timestamp in the previous calendar month          |
+| `photos taken yesterday`                           | Images with yesterday's recorded EXIF day                                    |
+| `invoices from December 2025`                      | The keyword invoices and a December modification date                        |
+| `color:blue images from last week`                 | Blue images modified in the preceding Monday–Sunday week                     |
+| `(invoice OR receipt) from last weekend`           | Either keyword, modified on the preceding week's Saturday or Sunday          |
+| `documents changed within the last 3 days`         | Today and the preceding two local calendar days                              |
+| `Excel files modified this year`                   | XLS and XLSX modified in the current calendar year                           |
+| `ocr:"payment successful" from last month`         | Recognized phrase with a modification-date restriction                       |
+| `content:"distributed systems" modified this year` | Content match in the current calendar year                                   |
+
+Modification time is the default, including **from**, **edited**, **changed** and **updated**. **Created** requires creation metadata. **Taken**, **photographed** and **captured** require a capture date. That field has day precision, so time restrictions give an error. Missing creation and capture dates never fall back to modification. File access and download history are unavailable.
+
+- Use **today**, **yesterday**, **this week/month/year**, **last week/month/year** or **last** with a full weekday name. Weeks start Monday. Calendar periods include complete days, including any future part of the current period. **3 days ago** is a single day. **2 weeks ago** is the complete week two weeks back.
+- **Last seven days** includes today, as does **in the past 30 days**. These match `modified:week` and `modified:month`. **Last 24 hours** is elapsed time ending at the search instant, excluding the instant 24 hours earlier. Use 1–9,999 in digits or one through ten or thirty in words.
+- **December 15, 2025** and **15 December 2025** mean the same day. **Before January 2025** excludes January and later. **After March 2025** starts April 1. **Since last Monday** includes that day through today. **Between January and March 2025** includes all three months. Spell out both years across year changes.
+- **This morning** covers 06:00 up to noon. Afternoon runs from noon to 18:00, evening from 18:00 to 22:00. End times are exclusive. Combine with one day, as in **yesterday evening**, **today before 10 AM**, **yesterday after 5 PM** (starts 17:00:01) and **last Friday between 2 PM and 6 PM** (14:00 through 17:59:59). Minutes are optional. Skipped clock times give an error and a repeated time uses its first occurrence. Local days can span 23 or 25 hours.
+- File aliases apply immediately before a recognized date or date verb. Documents, images/photos, videos, audio files and archives select their existing categories. PDFs, Excel files and presentations select extensions. Spreadsheets include XLS, XLSX, ODS, CSV and TSV. Extension selection does not imply content extraction.
+- Standalone **May**, **March**, **Friday** and arbitrary nouns stay keywords. Quote phrases like `"last Tuesday"` or use `name:"December report"`, `content:"last month"` and `path:"Projects/May"` to keep words literal. A recognized phrase including its optional alias acts as one operand. Group alternatives explicitly. Existing filters combine with inferred ones and can yield no results.
+
 ## Order and corrections
 
 Exact names and stems generally come first, followed by prefixes, word boundaries, substrings, extracted contents and parent matches. Matching multiple meaningful terms can raise a file's rank. Explicit sorting overrides relevance. Ties are deterministic for a given index. Live commits may move a record to a different page. A plus sign means at least one more result is available.
