@@ -308,3 +308,76 @@ fn content_rank_and_explicit_sort_obey_different_priorities() {
         Some("orchard orchard orchard")
     );
 }
+
+#[test]
+fn interpreted_search_uses_the_same_plans_and_boundaries() {
+    let mut d = db();
+    let at = |day, h| {
+        Local
+            .with_ymd_and_hms(2026, 12, day, h, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp()
+    };
+    let cutoff = at(28, 17);
+    let a = add(&mut d, "invoice.pdf", "", 10, cutoff, None);
+    let b = add(&mut d, "receipt.pdf", "", 10, cutoff + 1, Some(cutoff));
+    add(&mut d, "other.png", "", 10, at(29, 0), None);
+    let query = |s: &str| {
+        let mut q = Query {
+            text: s.into(),
+            ..Default::default()
+        };
+        q.dates.reference = Some(at(29, 12));
+        q
+    };
+    for (words, iso, expected) in [
+        (
+            "PDFs created yesterday",
+            "ext:pdf created:2026-12-28",
+            vec![b],
+        ),
+        (
+            "(invoice OR receipt) from yesterday",
+            "(invoice OR receipt) modified:2026-12-28",
+            vec![a, b],
+        ),
+        ("photos taken today", "type:image taken:2026-12-29", vec![]),
+        (
+            "PDFs yesterday modified:today",
+            "ext:pdf modified:2026-12-28 modified:2026-12-29",
+            vec![],
+        ),
+    ] {
+        let q = query(words);
+        assert_eq!(d.explain(&q).unwrap(), d.explain(&query(iso)).unwrap());
+        let mut got = d
+            .search(&q)
+            .unwrap()
+            .rows
+            .into_iter()
+            .map(|h| h.id)
+            .collect::<Vec<_>>();
+        got.sort();
+        assert_eq!(got, expected, "{words}");
+    }
+    let p = d.search(&query("yesterday after 5 PM")).unwrap();
+    assert_eq!(p.rows.len(), 1);
+    assert_eq!(p.rows[0].id, b);
+    for i in 0..61 {
+        add(&mut d, &format!("extra{i}.txt"), "", 10, at(29, 1), None);
+    }
+    let mut q = query("today");
+    let p = d.search(&q).unwrap();
+    assert!(p.more);
+    q.offset = 60;
+    q.dates.reference = Some(p.interpretation.unwrap().reference);
+    let last = d.search(&q).unwrap();
+    assert_eq!(last.rows.len(), 2);
+    assert!(
+        !last
+            .rows
+            .iter()
+            .any(|h| p.rows.iter().any(|first| first.id == h.id))
+    );
+}

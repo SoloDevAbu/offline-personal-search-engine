@@ -1,6 +1,9 @@
 // Grammar: OR of ANDs, with juxtaposition meaning AND. Negation binds to
 // the next atom or group. SQL and FTS syntax never enter this representation.
+mod natural;
 use chrono::{Days, Local, NaiveDate, TimeZone};
+use natural::Clock;
+pub use natural::{DateEdit, DateOptions, Interpretation};
 use serde::Deserialize;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
@@ -77,21 +80,44 @@ fn date(s: &str) -> Result<NaiveDate, String> {
     }
     Err("Use a valid date in YYYY-MM-DD format".into())
 }
+// Local timezone backends can return the two offsets in different orders.
+fn first_instant<T: TimeZone>(zone: &T, time: chrono::NaiveDateTime) -> Option<i64> {
+    match zone.from_local_datetime(&time) {
+        chrono::LocalResult::None => None,
+        chrono::LocalResult::Single(t) => Some(t.timestamp()),
+        chrono::LocalResult::Ambiguous(a, b) => Some(a.timestamp().min(b.timestamp())),
+    }
+}
+
 fn midnight<T: TimeZone>(zone: &T, d: NaiveDate) -> Result<i64, String> {
     let start = d.and_hms_opt(0, 0, 0).unwrap();
     // Midnight can be ambiguous or skipped. Choose the first representable time.
     for minute in 0..1440 {
-        if let Some(t) = zone
-            .from_local_datetime(&(start + chrono::Duration::minutes(minute)))
-            .earliest()
-        {
-            return Ok(t.timestamp());
+        if let Some(t) = first_instant(zone, start + chrono::Duration::minutes(minute)) {
+            return Ok(t);
         }
     }
     Err("That calendar day is unavailable in your time zone".into())
 }
-fn range(col: Column, s: &str) -> Result<Filter, String> {
-    let endpoints = |v: &str| -> Result<(i64, i64), String> {
+fn calendar_bounds<T: TimeZone>(
+    column: Column,
+    first: Option<NaiveDate>,
+    last: Option<NaiveDate>,
+    zone: &T,
+) -> Result<(Option<i64>, Option<i64>), String> {
+    if column == Column::Taken {
+        use chrono::Datelike;
+        let key = |d: NaiveDate| i64::from(d.year()) * 10000 + i64::from(d.month() * 100 + d.day());
+        return Ok((first.map(key), last.map(key)));
+    }
+    Ok((
+        first.map(|d| midnight(zone, d)).transpose()?,
+        last.map(|d| midnight(zone, d.succ_opt().ok_or("Date too late")?).map(|s| s - 1))
+            .transpose()?,
+    ))
+}
+fn range<T: TimeZone>(col: Column, s: &str, clock: &mut Clock<T>) -> Result<Filter, String> {
+    let mut endpoints = |v: &str| -> Result<(i64, i64), String> {
         if matches!(col, Column::Width | Column::Height) {
             let n = v
                 .parse::<u32>()
@@ -102,7 +128,8 @@ fn range(col: Column, s: &str) -> Result<Filter, String> {
             let n = size(v)?;
             return Ok((n, n));
         }
-        let today = Local::now().date_naive();
+        clock.dated = true;
+        let today = clock.today()?;
         let (start, end) = match v {
             "today" => (today, today),
             "yesterday" => (today - Days::new(1), today - Days::new(1)),
@@ -113,16 +140,8 @@ fn range(col: Column, s: &str) -> Result<Filter, String> {
                 (d, d)
             }
         };
-        if col == Column::Taken {
-            use chrono::Datelike;
-            let key =
-                |d: NaiveDate| i64::from(d.year()) * 10000 + i64::from(d.month() * 100 + d.day());
-            return Ok((key(start), key(end)));
-        }
-        Ok((
-            midnight(&Local, start)?,
-            midnight(&Local, end.succ_opt().ok_or("Date too late")?)? - 1,
-        ))
+        let (lo, hi) = calendar_bounds(col, Some(start), Some(end), &clock.zone)?;
+        Ok((lo.unwrap(), hi.unwrap()))
     };
     let (lo, hi) = if let Some((a, b)) = s.split_once("..") {
         (Some(endpoints(a)?.0), Some(endpoints(b)?.1))
@@ -148,7 +167,13 @@ fn range(col: Column, s: &str) -> Result<Filter, String> {
     }
     Ok(Filter::Range(col, lo, hi))
 }
-fn atom(key: &str, value: &str, quoted: bool, scope: Scope) -> Result<Expr, String> {
+fn atom<T: TimeZone>(
+    key: &str,
+    value: &str,
+    quoted: bool,
+    scope: Scope,
+    clock: &mut Clock<T>,
+) -> Result<Expr, String> {
     let s = value.trim().to_lowercase();
     if s.is_empty() {
         return Err("Add a value after the field or inside the quotes".into());
@@ -203,12 +228,12 @@ fn atom(key: &str, value: &str, quoted: bool, scope: Scope) -> Result<Expr, Stri
                 .filter(|n| *n > 0)
                 .ok_or("Choose an indexed location")?,
         ),
-        "size" => range(Column::Size, &s)?,
-        "modified" => range(Column::Modified, &s)?,
-        "created" => range(Column::Created, &s)?,
-        "width" => range(Column::Width, &s)?,
-        "height" => range(Column::Height, &s)?,
-        "taken" => range(Column::Taken, &s)?,
+        "size" => range(Column::Size, &s, clock)?,
+        "modified" => range(Column::Modified, &s, clock)?,
+        "created" => range(Column::Created, &s, clock)?,
+        "width" => range(Column::Width, &s, clock)?,
+        "height" => range(Column::Height, &s, clock)?,
+        "taken" => range(Column::Taken, &s, clock)?,
         _ => super::visual::parse(key, &s)?,
     };
     Ok(Expr::Meta(filter))
@@ -221,15 +246,15 @@ enum Token {
     And,
     Or,
     Not,
+    Word(String),
     Value(Expr),
 }
-fn lex(text: &str, scope: Scope) -> Result<Vec<Token>, String> {
+fn lex<T: TimeZone>(text: &str, scope: Scope, clock: &mut Clock<T>) -> Result<Vec<Token>, String> {
     if text.len() > 512 || text.contains('\0') {
         return Err("Use up to 512 bytes without null characters".into());
     }
     let mut it = text.chars().peekable();
     let mut tokens = vec![];
-    let (mut words, mut atoms) = (0, 0);
     while let Some(&c) = it.peek() {
         if c.is_whitespace() {
             it.next();
@@ -278,7 +303,12 @@ fn lex(text: &str, scope: Scope) -> Result<Vec<Token>, String> {
                     return Err("Add a space after the quoted phrase".into());
                 }
                 break;
-            } else if c == ':' && key.is_empty() {
+            } else if c == ':'
+                && key.is_empty()
+                && !(matches!(value.len(), 1 | 2)
+                    && value.bytes().all(|b| b.is_ascii_digit())
+                    && it.peek().is_some_and(char::is_ascii_digit))
+            {
                 if value.is_empty() {
                     return Err("Specify a field before the colon or quote the text".into());
                 }
@@ -302,17 +332,10 @@ fn lex(text: &str, scope: Scope) -> Result<Vec<Token>, String> {
                 tokens.push(op);
                 continue;
             }
+            tokens.push(Token::Word(value.to_lowercase()));
+        } else {
+            tokens.push(Token::Value(atom(&key, &value, quoted, scope, clock)?));
         }
-        let node = atom(&key, &value, quoted, scope)?;
-        atoms += 1;
-        words += usize::from(matches!(node, Expr::Text(_)));
-        if words > 8 {
-            return Err("Use up to eight search terms".into());
-        }
-        if atoms > 24 {
-            return Err("Use at most 24 terms and filters together".into());
-        }
-        tokens.push(Token::Value(node));
     }
     Ok(tokens)
 }
@@ -327,11 +350,7 @@ impl Parser {
                 branches.push(next)
             }
         }
-        if branches.len() == 1 {
-            Ok(branches.pop().unwrap())
-        } else {
-            Ok(Expr::Or(branches))
-        }
+        Ok(combine(branches, true))
     }
     fn conjunction(&mut self, depth: u8) -> Result<Expr, String> {
         let mut nodes = vec![self.unary(depth)?];
@@ -344,11 +363,7 @@ impl Parser {
                 nodes.push(next)
             }
         }
-        if nodes.len() == 1 {
-            Ok(nodes.pop().unwrap())
-        } else {
-            Ok(Expr::And(nodes))
-        }
+        Ok(combine(nodes, false))
     }
     fn unary(&mut self, depth: u8) -> Result<Expr, String> {
         if depth > 8 {
@@ -357,6 +372,7 @@ impl Parser {
         match self.0.next() {
             Some(Token::Not) => Ok(match self.unary(depth + 1)? {
                 Expr::Not(inner) => *inner,
+                Expr::And(v) if v.is_empty() => Expr::And(v),
                 value => Expr::Not(Box::new(value)),
             }),
             Some(Token::Open) => {
@@ -371,21 +387,59 @@ impl Parser {
         }
     }
 }
-pub fn parse(text: &str, scope: Scope) -> Result<Expr, String> {
-    let mut parser = Parser(lex(text, scope)?.into_iter().peekable());
+pub(super) fn parse(q: &super::Query) -> Result<(Expr, Option<Interpretation>), String> {
+    let reference = q
+        .dates
+        .reference
+        .unwrap_or_else(|| chrono::Utc::now().timestamp());
+    parse_at(q, Local, reference)
+}
+fn parse_at<T: TimeZone>(
+    q: &super::Query,
+    zone: T,
+    reference: i64,
+) -> Result<(Expr, Option<Interpretation>), String> {
+    let mut clock = Clock {
+        zone,
+        reference,
+        dated: false,
+    };
+    let raw = lex(&q.text, q.scope, &mut clock)?;
+    let (tokens, details) = natural::interpret(raw, q, &mut clock)?;
+    let mut parser = Parser(tokens.into_iter().peekable());
     if parser.0.peek().is_none() {
-        return Ok(Expr::And(vec![]));
+        return Ok((Expr::And(vec![]), details));
     }
     let result = parser.expression(0)?;
     if parser.0.next().is_some() {
         return Err("Remove the extra closing parenthesis".into());
     }
-    Ok(result)
+    Ok((result, details))
 }
 
+// Only an explicitly removed inferred operand produces an empty conjunction.
+// Drop its branch instead of turning it into a match-all arm of an OR.
+fn combine(mut nodes: Vec<Expr>, or: bool) -> Expr {
+    nodes.retain(|e| !matches!(e,Expr::And(v) if v.is_empty()));
+    if nodes.len() == 1 {
+        nodes.pop().unwrap()
+    } else if or && !nodes.is_empty() {
+        Expr::Or(nodes)
+    } else {
+        Expr::And(nodes)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn parse(text: &str, scope: Scope) -> Result<Expr, String> {
+        super::parse(&crate::search::Query {
+            text: text.into(),
+            scope,
+            ..Default::default()
+        })
+        .map(|v| v.0)
+    }
     fn p(s: &str) -> Expr {
         parse(s, Scope::All).unwrap()
     }
@@ -452,3 +506,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod date_tests;
