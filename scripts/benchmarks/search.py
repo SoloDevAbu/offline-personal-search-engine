@@ -101,6 +101,7 @@ for size in sizes:
             if size in (100000, 1000000):
                 tier["extendedMs"] = run("extended",working,size)
                 tier["repeatMs"] = run("repeat",working,size)
+            tier["dateMs"] = run("dates",working,3 if sys.argv[1]=="smoke" else 16)
             with sqlite3.connect(working) as con:
                 tier["plans"] = {label:[r[3] for r in con.execute("EXPLAIN QUERY PLAN "+statement)]
                     for label,statement in {
@@ -128,6 +129,7 @@ for size in sizes:
         print(size, round(tier["recordsPerSec"]), "records/s",flush=True)
         previous,start = immutable,size
 if sys.argv[1] != "prepare":
+    report["dateParser"] = run("parseDates",10 if sys.argv[1]=="smoke" else 300)
     report["physical"] = run("physical")
     if sys.argv[1] == "full":
         report["sustained"] = run("sustained")

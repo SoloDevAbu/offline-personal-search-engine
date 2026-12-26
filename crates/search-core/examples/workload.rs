@@ -178,6 +178,7 @@ fn physical() {
     let handle = std::thread::spawn(move || worker.drain(|_| {}).unwrap());
     let mut during = vec![];
     let mut advanced_during = vec![];
+    let mut dates = vec![];
     while !handle.is_finished() {
         during.push(
             e.search(&Query {
@@ -190,6 +191,14 @@ fn physical() {
         advanced_during.push(
             e.search(&Query {
                 text: "(name:journal OR name:summary) type:document -draft".into(),
+                ..Default::default()
+            })
+            .unwrap()
+            .ms,
+        );
+        dates.push(
+            e.search(&Query {
+                text: "name:journal modified this year".into(),
                 ..Default::default()
             })
             .unwrap()
@@ -209,38 +218,54 @@ fn physical() {
             .join(" ")
     );
     if !advanced_during.is_empty() {
-        series("advancedDuring", &advanced_during)
+        series("advancedDuring", &advanced_during);
+        series("dateDuring", &dates)
     }
-    let mut rapid = vec![];
-    for i in 0..12 {
-        let serial = 1_000_000 + i * 2;
-        let engine = e.clone();
-        let obsolete = std::thread::spawn(move || {
-            engine.search_request(
-                serial,
-                &Query {
-                    text: "(notes OR sample) NOT obsolete".into(),
-                    ..Default::default()
-                },
-            )
-        });
-        std::thread::sleep(std::time::Duration::from_millis(1));
-        let started = Instant::now();
-        e.cancel_request(serial);
-        let latest = e
-            .search_request(
-                serial + 1,
-                &Query {
-                    text: "name:journal ext:md".into(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        assert_eq!(latest.rows.len(), 60);
-        rapid.push(started.elapsed().as_secs_f64() * 1000.);
-        let _ = obsolete.join().unwrap();
+    for (label, base, slow, fast) in [
+        (
+            "cancelToLatest",
+            1_000_000,
+            "(notes OR sample) NOT obsolete",
+            "name:journal ext:md",
+        ),
+        (
+            "dateCancel",
+            2_000_000,
+            "(notes OR sample) modified this year",
+            "name:journal ext:md since January 2000",
+        ),
+    ] {
+        let mut rapid = vec![];
+        for i in 0..12 {
+            let serial = base + i * 2;
+            let engine = e.clone();
+            let obsolete = std::thread::spawn(move || {
+                engine.search_request(
+                    serial,
+                    &Query {
+                        text: slow.into(),
+                        ..Default::default()
+                    },
+                )
+            });
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            let started = Instant::now();
+            e.cancel_request(serial);
+            let latest = e
+                .search_request(
+                    serial + 1,
+                    &Query {
+                        text: fast.into(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            assert_eq!(latest.rows.len(), 60);
+            rapid.push(started.elapsed().as_secs_f64() * 1000.);
+            let _ = obsolete.join().unwrap();
+        }
+        series(label, &rapid);
     }
-    series("cancelToLatest", &rapid);
     for modified in [0, 10] {
         for i in 0..modified {
             fs::write(root.join(format!("journal{i}.md")), "new data").unwrap()
@@ -529,6 +554,70 @@ fn advanced(file: &Path, n: usize, times: usize) {
     }
 }
 
+fn parse_dates(repeats: usize) {
+    // Let the RSS sampler observe the process before first use of local time.
+    std::thread::sleep(std::time::Duration::from_millis(35));
+    for (label, text) in [
+        ("simpleUs", "yesterday"),
+        (
+            "complexUs",
+            "(invoice OR receipt) edited last Friday between 2 PM and 6 PM ext:pdf",
+        ),
+        (
+            "calendarUs",
+            "presentations created between January and March 2025",
+        ),
+    ] {
+        let q = Query {
+            text: text.into(),
+            ..Default::default()
+        };
+        let mut samples = Vec::with_capacity(100);
+        for _ in 0..100 {
+            let start = Instant::now();
+            for _ in 0..repeats {
+                std::hint::black_box(storage::search::interpret_dates(&q).unwrap().unwrap());
+            }
+            samples.push(start.elapsed().as_secs_f64() * 1e6 / repeats as f64);
+        }
+        series(label, &samples);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(35));
+}
+
+fn dates(file: &Path, times: usize) {
+    let db = Database::reader(file).unwrap();
+    for (label, natural, structured) in [
+        ("month", "November 2023", "modified:2023-11-01..2023-11-30"),
+        (
+            "combined",
+            "name:report PDFs edited November 2023",
+            "name:report ext:pdf modified:2023-11-01..2023-11-30",
+        ),
+    ] {
+        let pair = [natural, structured].map(|text| Query {
+            text: text.into(),
+            ..Default::default()
+        });
+        assert_eq!(db.explain(&pair[0]).unwrap(), db.explain(&pair[1]).unwrap());
+        let mut samples = [vec![], vec![]];
+        for i in 0..times {
+            let mut expected = None;
+            for j in [i % 2, 1 - i % 2] {
+                let p = db.search(&pair[j]).unwrap();
+                assert!(!p.rows.is_empty());
+                samples[j].push(p.ms);
+                let ids = p.rows.into_iter().map(|h| h.id).collect::<Vec<_>>();
+                if let Some(prev) = expected.replace(ids) {
+                    assert_eq!(expected.as_ref().unwrap(), &prev);
+                }
+            }
+        }
+        series(label, &samples[0]);
+        series(&format!("{label}Structured"), &samples[1]);
+    }
+}
+
 fn main() {
     let args: Vec<_> = env::args().collect();
     match args[1].as_str() {
@@ -547,6 +636,8 @@ fn main() {
             args[3].parse().unwrap(),
             args[4].parse().unwrap(),
         ),
+        "parseDates" => parse_dates(args[2].parse().unwrap()),
+        "dates" => dates(Path::new(&args[2]), args[3].parse().unwrap()),
         "physical" => physical(),
         "extended" => extended(Path::new(&args[2]), args[3].parse().unwrap()),
         "sustained" => sustained(),

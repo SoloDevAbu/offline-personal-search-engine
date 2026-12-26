@@ -95,6 +95,7 @@ fn main() {
     println!("rapidMs {}", ms(last));
     let mut queries = vec![];
     let mut advanced = vec![];
+    let mut dates = vec![];
     let mut total = dirs + 1;
     for n in [100, 1000, 10000] {
         if !full && n > 100 {
@@ -123,6 +124,11 @@ fn main() {
                 let t = Instant::now();
                 assert!(search("(name:notes OR name:entry) ext:txt -name:discard"));
                 advanced.push(ms(t));
+                let t = Instant::now();
+                assert!(search(
+                    "(name:notes OR name:entry) ext:txt since January 2000"
+                ));
+                dates.push(ms(t));
                 let s = e.snapshot().unwrap();
                 assert!(
                     !matches!(s.locations[0].live, "Error" | "Unavailable"),
@@ -157,8 +163,10 @@ fn main() {
         assert!(!search("spring"));
         println!("delete{n}Ms {}", ms(start));
     }
+    dates.sort_by(f64::total_cmp);
     advanced.sort_by(f64::total_cmp);
     for p in [50, 95, 99] {
+        println!("dateP{p}Ms {}", dates[(dates.len() * p - 1) / 100]);
         println!(
             "advancedP{p}Ms {}",
             advanced[(advanced.len() * p - 1) / 100]
