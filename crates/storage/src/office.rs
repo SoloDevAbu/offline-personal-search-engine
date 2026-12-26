@@ -4,6 +4,7 @@
 #[derive(Clone, Copy)]
 pub enum Location {
     Paragraph(u32),
+    Heading(u32),
     Header,
     Footer,
     Footnote,
@@ -17,6 +18,7 @@ impl Location {
     pub fn mark(self, body: &mut String) {
         use Location::*;
         let (tag, mut n): (u8, u64) = match self {
+            Heading(n) => (9, n.into()),
             Paragraph(n) => (0, n.into()),
             Header => (1, 0),
             Footer => (2, 0),
@@ -38,11 +40,24 @@ impl Location {
 }
 pub(crate) fn locate(before: &str, matched: &str, rest: &str) -> Option<String> {
     let (label, head) = before.rsplit_once('\x0c')?.1.split_once('\x04')?;
+    let sheet = before
+        .rsplit_once("\x0c\x13\x04")
+        .and_then(|(_, v)| v.split('\x0c').next());
+    describe(label, head, matched, rest, sheet)
+}
+pub fn describe(
+    label: &str,
+    head: &str,
+    matched: &str,
+    rest: &str,
+    sheet: Option<&str>,
+) -> Option<String> {
     let (tag, digits) = label.as_bytes().split_first()?;
     let n = digits.iter().rev().try_fold(0u64, |n, d| {
         n.checked_mul(16)?.checked_add(d.checked_sub(14)?.into())
     })?;
     Some(match tag.checked_sub(14)? {
+        9 => format!("Heading {n}"),
         0 => format!("Paragraph {n}"),
         1 => "Header".into(),
         2 => "Footer".into(),
@@ -59,7 +74,7 @@ pub(crate) fn locate(before: &str, matched: &str, rest: &str) -> Option<String> 
             format!("Sheet {name}")
         }
         6 => {
-            let name = before.rsplit_once("\x0c\x13\x04")?.1.split('\x0c').next()?;
+            let name = sheet?;
             let mut col = (n & 16383) + 1;
             let mut letters = String::new();
             while col > 0 {

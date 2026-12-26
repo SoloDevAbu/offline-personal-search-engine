@@ -538,3 +538,101 @@ it("requires affirmative OCR consent for selected folders and media", async () =
     request: { action: "Enable", roots: [1], raster: true, scans: true },
   });
 });
+
+it("keeps Quick Look outside typing, restores the inspector and scopes actions to the row", async () => {
+  const u = userEvent.setup();
+  render(<App />);
+  const field = screen.getByRole("textbox");
+  await u.type(field, "two words");
+  await screen.findByText("report0", { selector: "h3" });
+  expect(document.querySelector(".quick-look")).toBeNull();
+  await u.click(
+    document.querySelectorAll<HTMLElement>(".list [role=option]")[0],
+  );
+  await u.keyboard(" ");
+  expect(document.querySelector(".quick-look")).toBeTruthy();
+  await u.keyboard("{ArrowDown}{Enter}");
+  expect(invoke).toHaveBeenCalledWith("file_action", { action: "open", id: 1 });
+  await u.keyboard("{Escape}");
+  expect(document.querySelector(".quick-look")).toBeNull();
+  expect((field as HTMLInputElement).value).toEqual("two words");
+  await u.pointer({
+    keys: "[MouseRight]",
+    target: document.querySelectorAll<HTMLElement>(".list [role=option]")[3],
+  });
+  await u.click(screen.getByText("Copy filename"));
+  expect(invoke).toHaveBeenCalledWith("file_action", {
+    action: "copyName",
+    id: 3,
+  });
+  await u.click(screen.getByLabelText("Quick actions"));
+  await u.click(screen.getByText("Search in folder"));
+  expect((field as HTMLInputElement).value).toBe('path:"/folder"');
+});
+
+it("ignores late frames, marks inert passages, cancels on collapse and remembers panel preferences", async () => {
+  const u = userEvent.setup();
+  let resolveOld!: (v: unknown) => void;
+  const doc = (text: string) => ({
+    kind: "document",
+    format: "md",
+    part: 1,
+    parts: 1,
+    sections: [{ line: 1, label: "", text }],
+  });
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "connect") return indexed;
+    if (name === "diagnostics") return info;
+    if (name === "search") return page;
+    if (name === "load_preview") {
+      const { id } = (args as { query: { id: number } }).query;
+      if (id === 0) return new Promise((r) => (resolveOld = r));
+      return doc("<img src=x> report\nnext report");
+    }
+  });
+  try {
+    const view = render(<App />);
+    await waitFor(() => expect(resolveOld).toBeDefined());
+    await u.click(
+      document.querySelectorAll<HTMLElement>(".list [role=option]")[1],
+    );
+    await waitFor(() =>
+      expect(document.querySelectorAll(".passages mark")).toHaveLength(2),
+    );
+    await act(async () => resolveOld(doc("expired")));
+    expect(document.querySelector(".passages img")).toBeNull();
+    expect(screen.queryByText("expired")).toBeNull();
+    await u.click(screen.getByLabelText("Next match"));
+    expect(
+      document.querySelectorAll("code mark")[1].getAttribute("data-current"),
+    ).toBe("true");
+    await u.click(screen.getByText("Lines"));
+    expect(document.querySelectorAll(".passages b")).toHaveLength(2);
+    screen.getByRole("separator", { name: "Preview width" }).focus();
+    await u.keyboard("{ArrowLeft}{Tab}");
+    expect(localStorage.getItem("previewWidth")).toBe("384");
+    await u.click(screen.getByLabelText("Hide preview"));
+    expect(invoke).toHaveBeenCalledWith(
+      "close_preview",
+      expect.objectContaining({ clear: true }),
+    );
+    const calls = () =>
+      vi.mocked(invoke).mock.calls.filter(([k]) => k === "load_preview").length;
+    const before = calls();
+    view.unmount();
+    render(<App />);
+    await screen.findByLabelText("Show preview");
+    await u.click(
+      document.querySelectorAll<HTMLElement>(".list [role=option]")[2],
+    );
+    expect(calls()).toBe(before);
+    await u.click(screen.getByLabelText("Show preview"));
+    expect(
+      screen
+        .getByRole("separator", { name: "Preview width" })
+        .getAttribute("aria-valuenow"),
+    ).toBe("384");
+  } finally {
+    localStorage.clear();
+  }
+});

@@ -7,7 +7,7 @@
 - Phase 5 - [Offline Word, Excel and PowerPoint search](SEARCH.md#office-documents)
 - Phase 6 - [Image metadata and color search](SEARCH.md#images)
 - Phase 7 - [Opt-in offline English OCR and screenshot search](SEARCH.md#offline-ocr)
-- Phase 8 - File previews and quick actions
+- Phase 8 - [File previews and quick actions](SEARCH.md#file-previews-and-quick-actions)
 - Phase 9 - Natural-language date interpretation
 - Phase 10 - Local semantic text search
 - Phase 11 - Visual semantic search

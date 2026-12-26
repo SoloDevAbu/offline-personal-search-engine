@@ -392,6 +392,9 @@ impl Engine {
                     self.ocr.running.store(false, Ordering::Release);
                 }
                 tx.commit()?;
+                if item.pdf {
+                    self.previews.changed(item.file);
+                }
                 self.bump([true, item.pdf, !item.pdf, false, false, false, false]);
             }
         }

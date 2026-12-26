@@ -2,6 +2,7 @@
 // filesystem commands, or access to the database cross the worker protocol.
 mod colors;
 mod decode;
+pub(crate) mod preview;
 use crate::{
     pdf::{INPUT, fingerprint},
     process::{BYTES, Process},

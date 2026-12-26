@@ -1,11 +1,9 @@
 // The only implementation that opens trained data runs inside the disposable worker.
 mod scans;
-use image::{
-    DynamicImage, GrayImage, ImageDecoder, ImageFormat, ImageReader, Limits, imageops::FilterType,
-};
+use image::{DynamicImage, GrayImage, imageops::FilterType};
 use sha2::{Digest, Sha256};
 use std::{
-    io::{self, BufRead, Cursor, Read, Write},
+    io::{self, BufRead, Read, Write},
     sync::OnceLock,
     time::Instant,
 };
@@ -142,24 +140,8 @@ impl Provider for English {
 }
 
 fn raster(data: &[u8]) -> Option<GrayImage> {
-    use ImageFormat::*;
-    let kind = image::guess_format(data).ok()?;
-    if !matches!(kind, Png | Jpeg | Gif | WebP | Bmp | Tiff) {
-        return None;
-    }
-    let mut reader = ImageReader::with_format(Cursor::new(data), kind);
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(96 << 20);
-    limits.max_image_width = Some(32768);
-    limits.max_image_height = Some(32768);
-    reader.limits(limits);
-    let mut decoder = reader.into_decoder().ok()?;
-    let (w, h) = decoder.dimensions();
-    if w == 0 || h == 0 || w as u64 * h as u64 > 24_000_000 || decoder.total_bytes() > 80 << 20 {
-        return None;
-    }
-    let orientation = decoder.orientation().ok();
-    let image = DynamicImage::from_decoder(decoder).ok()?;
+    let (image, orientation) = crate::photos::preview::raster(data)?;
+    let (w, h) = (image.width(), image.height());
     let mut gray = if image.color().has_alpha() {
         let mut pixels = image.into_luma_alpha8();
         let mut output = Vec::with_capacity((w * h) as usize);
