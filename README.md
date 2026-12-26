@@ -6,6 +6,8 @@ Proprietary offline desktop search. Use **Add Folder** to select local files. Th
 
 ## Search
 
+Select a result for a [local preview](docs/SEARCH.md#file-previews-and-quick-actions). With the list focused, press Space for Quick Look or Shift + F10 for quick actions. Drag the divider to resize.
+
 Ctrl/Cmd + K or F focuses search. Use the arrow keys and Enter to apply a suggestion or select and open a result. Escape dismisses active controls before clearing the search. Empty input browses recent files.
 
 - Try `report`, `project proposal`, `"distributed systems"`, `(invoice OR receipt) ext:pdf`, `name:"annual report" -draft` or `content:review modified:week`.
