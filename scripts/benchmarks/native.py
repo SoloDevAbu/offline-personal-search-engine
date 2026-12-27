@@ -91,7 +91,7 @@ def run(first):
                 Path("reports/interaction.json").write_text(json.dumps({"inputToPaintMs":elapsed,"frameMs":frame}))
             elif line.startswith("SHOT "):
                 name = line.split()[1]
-                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan","docx","xlsx","pptx","colors","camera","ocr","scanned","consent","plain","enlarged","audio","video","actions","dates","date-edit","semantic"}:
+                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan","docx","xlsx","pptx","colors","camera","ocr","scanned","consent","plain","enlarged","audio","video","actions","dates","date-edit","semantic","visual","similar"}:
                     last_stage = name
                     if sys.platform=="linux":
                         capture(name)
@@ -170,6 +170,10 @@ def main():
             rules = policies / "Customer returns.md"
             rules.write_text("Refund policy for customer purchases and returns. Reimbursement is issued to the original card.")
             os.utime(rules,(stamp, stamp))
+            for i in range(6):
+                item = policies / f"Study {i+1:02}.png"
+                item.write_bytes(Path(f"fixtures/visual/{i}.png").read_bytes())
+                os.utime(item,(stamp,stamp))
             pictures={"Coastal tiles.png":"tiles.png","Morning study.jpg":"rotated.jpg","Glaze.png":"gradient.png","Sea glass.png":"alpha.png","Indigo.png":"near.png"}
             for name,source in pictures.items():
                 (fixture/name).write_bytes(Path("fixtures/images",source).read_bytes())

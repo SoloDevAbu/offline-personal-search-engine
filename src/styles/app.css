@@ -818,13 +818,13 @@ i.pdf:is(.DOCX, .XLSX, .PPTX) {
   display: none;
 }
 
-:is(.ocr-settings, .semantic-settings) fieldset {
+:is(.ocr-settings, .semantic-settings, .visual-settings) fieldset {
   border: var(--line);
   margin: 12px 0;
   border-radius: 8px;
   min-width: 0;
 }
-:is(.ocr-settings, .semantic-settings) label {
+:is(.ocr-settings, .semantic-settings, .visual-settings) label {
   justify-content: flex-start;
   display: flex;
   align-items: center;
@@ -832,12 +832,13 @@ i.pdf:is(.DOCX, .XLSX, .PPTX) {
   overflow-wrap: anywhere;
   margin: 6px 0;
 }
-:is(.ocr-settings, .semantic-settings) input[type="checkbox"] {
+:is(.ocr-settings, .semantic-settings, .visual-settings)
+  input[type="checkbox"] {
   width: 16px;
   height: 16px;
   flex: none;
 }
-:is(.ocr-settings, .semantic-settings) .buttons {
+:is(.ocr-settings, .semantic-settings, .visual-settings) .buttons {
   flex-wrap: wrap;
 }
 .ocr-details {
@@ -923,4 +924,32 @@ i.pdf:is(.DOCX, .XLSX, .PPTX) {
   .search:has(.search-mode) kbd {
     display: none;
   }
+}
+
+.visual-thumb {
+  display: block;
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+  border-radius: 7px;
+  background: var(--tint);
+}
+.visual-ref {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 18px;
+  color: var(--green);
+  font-size: 13px;
+}
+.visual-ref button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.visual-score {
+  color: var(--green);
+  font-weight: 600;
 }

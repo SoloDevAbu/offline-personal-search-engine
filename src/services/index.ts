@@ -20,6 +20,16 @@ export interface Location {
   last_sync?: number | null;
 }
 export interface Snapshot {
+  visual?: {
+    state: string;
+    indexed: number;
+    failed: number;
+    roots: number[];
+    revision: number;
+    pending: number;
+    discovering: boolean;
+    model_bytes: number;
+  };
   semantic?: {
     state: string;
     roots: number[];
@@ -73,6 +83,7 @@ export interface Photo {
   palette: { rgb: number; weight: number }[];
 }
 export interface Hit {
+  visualJob?: number;
   similarity?: number;
   image?: Photo;
   ocr?: string;

@@ -399,6 +399,12 @@ export function Help() {
         text or an explicit content scope.
       </p>
       <code>employee compensation ext:pdf from last month</code>
+      <p>
+        Enable Visual in Settings to search images by appearance. A word like
+        blue describes the scene. Use color:blue for a required palette match.
+        Choose Find similar images to search using an indexed image.
+      </p>
+      <code>blue dashboard ext:png modified last week</code>
       <code>presentations edited last Tuesday</code>
       <code>(invoice OR receipt) from last week</code>
       <code>PDFs created yesterday after 5 PM</code>

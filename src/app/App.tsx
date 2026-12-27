@@ -57,13 +57,23 @@ export default function App() {
   const [error, fail] = useState("");
   const [view, show] = useState("All Files");
   const [hint, setHint] = useState<Hint>();
-  const [meaning, mode] = useState(false);
-  const available = !!state?.semantic && state.semantic.state !== "Off";
-  const semantic = meaning && available;
   const [text, setText] = useState("");
+  const [method, mode] = useState("keyword");
+  const [seed, reference] = useState<{ id: number; name: string }>();
+  const canSee = !!state?.visual && state.visual.state !== "Off";
+  const visual = method === "visual" && canSee;
+  const similar = useCallback((file?: { id: number; name: string }) => {
+    setHint(undefined);
+    mode("visual");
+    setText("");
+    reference(file ? { id: file.id, name: file.name } : undefined);
+    show("All Files");
+  }, []);
+  const available = !!state?.semantic && state.semantic.state !== "Off";
+  const semantic = method === "semantic" && available;
   const searchFor = useCallback((query: string) => {
     setHint(undefined);
-    mode(false);
+    mode("keyword");
     setText(query);
     show("All Files");
     input.current?.focus();
@@ -92,7 +102,7 @@ export default function App() {
     try {
       const { data, ipc } = await check();
       setInfo(data);
-      if (data.fts5 && data.sqlite === 6) capture(ipc);
+      if (data.fts5 && data.sqlite === 7) capture(ipc);
     } catch (e) {
       fail(
         ["Directory", "SQLite", "Fts5", "Shutdown"].includes(String(e))
@@ -207,22 +217,27 @@ export default function App() {
         <header>
           <div className="search">
             <Icon name="search" />
-            {state?.semantic && !welcome && (
+            {(state?.semantic || state?.visual) && !welcome && (
               <select
                 className="search-mode"
                 aria-label="Search mode"
-                value={semantic ? "semantic" : "keyword"}
+                value={visual ? "visual" : semantic ? "semantic" : "keyword"}
                 onChange={(e) => {
-                  if (e.target.value === "semantic" && !available) {
+                  const choice = e.target.value;
+                  if (
+                    (choice === "visual" && !canSee) ||
+                    (choice === "semantic" && !available)
+                  ) {
                     show("Settings");
                     requestAnimationFrame(() =>
                       document
-                        .querySelector(".semantic-settings")
+                        .querySelector("." + choice + "-settings")
                         ?.scrollIntoView({ block: "center" }),
                     );
                     return;
                   }
-                  mode(e.target.value === "semantic");
+                  mode(choice);
+                  reference(undefined);
                   setHint(undefined);
                   if (group < 0) show("All Files");
                   input.current?.focus();
@@ -232,15 +247,22 @@ export default function App() {
                 <option value="semantic">
                   {available ? "Semantic" : "Semantic…"}
                 </option>
+                {state.visual && (
+                  <option value="visual">
+                    {canSee ? "Visual" : "Visual…"}
+                  </option>
+                )}
               </select>
             )}
             <SearchInput
+              visual={visual}
               semantic={semantic}
               input={input}
               text={text}
               hint={hint}
               change={(value) => {
                 if (group < 0) show("All Files");
+                reference(undefined);
                 setText(value);
                 setHint(undefined);
               }}
@@ -518,8 +540,22 @@ export default function App() {
                 state={state}
                 busy={waiting}
                 send={(request) => {
-                  if (request.action === "Clear") mode(false);
+                  if (request.action === "Clear" && semantic) mode("keyword");
                   void command("semantic_control", { request });
+                }}
+              />
+            )}
+            {state?.visual && (
+              <SemanticSettings
+                visual
+                state={state}
+                busy={waiting}
+                send={(request) => {
+                  if (request.action === "Clear") {
+                    reference(undefined);
+                    if (visual) mode("keyword");
+                  }
+                  void command("visual_control", { request });
                 }}
               />
             )}
@@ -540,7 +576,7 @@ export default function App() {
               <div className="health" key={label}>
                 {label}
                 <b>
-                  {[true, !!info, info?.sqlite === 6, info?.fts5][i]
+                  {[true, !!info, info?.sqlite === 7, info?.fts5][i]
                     ? "✓ Ready"
                     : checking
                       ? "Checking…"
@@ -555,13 +591,23 @@ export default function App() {
         ) : (
           <Locations.Provider value={state?.locations ?? []}>
             <Results
+              visual={visual}
+              seed={visual ? seed : undefined}
+              similar={similar}
+              visualState={visual ? state?.visual?.state : undefined}
               semantic={semantic}
               text={text}
               category={group > 0 ? "type:" + categories[group] : ""}
               suggest={setHint}
               searchFor={searchFor}
               revision={
-                (semantic ? "s" + state?.semantic?.revision + "|" : "") +
+                (visual
+                  ? "v" + state?.visual?.revision + "|"
+                  : semantic
+                    ? "s" + state?.semantic?.revision + "|"
+                    : canSee
+                      ? "images:" + state?.visual?.state + "|"
+                      : "") +
                 (state?.updates?.[group] ?? 0) +
                 "|" +
                 (state?.locations

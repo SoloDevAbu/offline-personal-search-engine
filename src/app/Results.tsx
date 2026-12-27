@@ -1,3 +1,4 @@
+import { VisualThumbnail } from "./VisualThumbnail";
 import {
   memo,
   useEffect,
@@ -64,6 +65,10 @@ function highlight(text: string, match: RegExp | null) {
 }
 export const Results = memo(function Results({
   semantic,
+  visual,
+  seed,
+  similar,
+  visualState,
   text,
   category,
   suggest,
@@ -75,6 +80,10 @@ export const Results = memo(function Results({
   text: string;
   category: string;
   semantic?: boolean;
+  visual?: boolean;
+  seed?: { id: number; name: string };
+  similar: (hit?: Hit) => void;
+  visualState?: string;
   searchFor: (q: string) => void;
   suggest: (h?: Hint) => void;
   revision: string;
@@ -82,7 +91,7 @@ export const Results = memo(function Results({
   platform?: string;
 }) {
   if (import.meta.env.MODE === "probe") performance.mark("render");
-  const [page, setPage] = useState<Page>();
+  const [page, setPage] = useState<Page & { request?: number }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
   const [offset, setOffset] = useState(0);
@@ -202,7 +211,7 @@ export const Results = memo(function Results({
   }, [text]);
   const lastInput = useRef(-Infinity);
   const receive = useLatestCallback(
-    (result: Page, key: string, refresh: boolean) => {
+    (result: Page & { request?: number }, key: string, refresh: boolean) => {
       if (refresh && !result.rows.length && offset > 0) {
         setOffset(offset - 60);
         return;
@@ -229,9 +238,17 @@ export const Results = memo(function Results({
     },
   );
   useEffect(() => {
-    const key = JSON.stringify([query, scope, sort, offset, semantic]);
+    const key = JSON.stringify([
+      query,
+      scope,
+      sort,
+      offset,
+      semantic,
+      visual,
+      seed?.id,
+    ]);
     const refresh = displayed.current === key;
-    if (semantic && !text.trim()) {
+    if ((semantic || visual) && !seed && !text.trim()) {
       setPage(undefined);
       setError("");
       setBusy(false);
@@ -271,6 +288,7 @@ export const Results = memo(function Results({
             offset,
             request,
             ...(semantic ? { semantic: true } : {}),
+            ...(visual ? { visual: true, similar: seed?.id } : {}),
             ...dates,
           },
         })
@@ -278,7 +296,7 @@ export const Results = memo(function Results({
             active = false;
             if (stale) return;
             if (import.meta.env.MODE === "probe") performance.mark("reply");
-            receive(result, key, refresh);
+            receive(visual ? { ...result, request } : result, key, refresh);
           })
           .catch((e) => {
             active = false;
@@ -291,7 +309,7 @@ export const Results = memo(function Results({
             }
           });
       },
-      semantic && !refresh ? 160 : delay,
+      (semantic || visual) && !refresh ? 160 : delay,
     );
     return () => {
       stale = true;
@@ -309,16 +327,25 @@ export const Results = memo(function Results({
     clock,
     text,
     semantic,
+    visual,
+    seed,
   ]);
   useEffect(() => {
     setOffset(0);
-  }, [text, category, semantic]);
+  }, [text, category, semantic, visual, seed]);
   const searchColor = useLatestCallback((color: string) =>
     change({ ...advanced, color, dominant: false }, filter),
   );
   const action = useLatestCallback(async (action: string, hit?: Hit) => {
     if (!hit || busy) return;
     try {
+      if (action === "visual") {
+        enlarge(false);
+        setSort("relevance");
+        change({ ...advanced, scope: "all" }, filter);
+        similar(hit);
+        return;
+      }
       if (action === "folder" || action === "extension") {
         change(initial, ["", "", ""]);
         enlarge(false);
@@ -552,7 +579,7 @@ export const Results = memo(function Results({
           ?
         </button>
         <select
-          disabled={semantic && sort === "relevance"}
+          disabled={(semantic || visual) && sort === "relevance"}
           aria-label="Sort"
           value={sort}
           onChange={(e) => {
@@ -567,6 +594,27 @@ export const Results = memo(function Results({
           ))}
         </select>
       </div>
+      {visual && (seed || visualState !== "Ready") && (
+        <div className="visual-ref">
+          {seed && (
+            <button
+              onClick={() => similar()}
+              aria-label="Clear reference image"
+            >
+              Similar to {seed.name} ×
+            </button>
+          )}
+          {visualState !== "Ready" && (
+            <span role="status">
+              {visualState === "Unavailable"
+                ? "Model unavailable. Check the installation and resume in Settings."
+                : visualState === "Paused"
+                  ? "Visual indexing paused"
+                  : "Indexing images…"}
+            </span>
+          )}
+        </div>
+      )}
       {!busy && (
         <DateChips
           key={text}
@@ -638,11 +686,15 @@ export const Results = memo(function Results({
           </div>
           {!busy && !page?.rows.length && !error && (
             <p className="empty">
-              {semantic
-                ? text.trim()
-                  ? "No related indexed passages found. Check the filters or indexing progress in Settings."
-                  : "Describe a topic in English. Try getting my money back to find refund policies."
-                : "No matching files. Try another term or filter."}
+              {visual
+                ? seed || text.trim()
+                  ? "No matching images yet. Check filters and indexing progress in Settings."
+                  : "Describe a scene in English. Try a blue dashboard or a mountain."
+                : semantic
+                  ? text.trim()
+                    ? "No related indexed passages found. Check the filters or indexing progress in Settings."
+                    : "Describe a topic in English. Try getting my money back to find refund policies."
+                  : "No matching files. Try another term or filter."}
             </p>
           )}
           <div
@@ -666,6 +718,7 @@ export const Results = memo(function Results({
                 <Row
                   key={h.id}
                   h={h}
+                  request={visual ? page?.request : undefined}
                   i={start + k}
                   selected={start + k === selected}
                   match={match}
@@ -780,6 +833,7 @@ const reasons: Record<string, string> = {
 };
 const Row = memo(function Row({
   h,
+  request,
   i,
   selected,
   match,
@@ -788,6 +842,7 @@ const Row = memo(function Row({
   action,
 }: {
   h: Hit;
+  request?: number;
   i: number;
   selected: boolean;
   match: RegExp | null;
@@ -811,11 +866,26 @@ const Row = memo(function Row({
       }}
       onDoubleClick={() => void action("open", h)}
     >
-      <FileIcon hit={h} />
+      {request && h.visualJob ? (
+        <VisualThumbnail
+          key={h.visualJob}
+          id={h.id}
+          job={h.visualJob}
+          request={request}
+        />
+      ) : (
+        <FileIcon hit={h} />
+      )}
       <div>
         <strong>{highlight(h.name, match)}</strong>
         <small>{highlight(h.parent, match)}</small>
-        {h.image && !h.snippet && <ImageLine p={h.image} />}
+        {request && h.similarity !== undefined ? (
+          <small className="visual-score">
+            Visual match · {h.similarity.toFixed(2)} cosine similarity
+          </small>
+        ) : (
+          h.image && !h.snippet && <ImageLine p={h.image} />
+        )}
         {h.snippet && (
           <small>
             {h.similarity !== undefined && <b>Semantic · </b>}
@@ -874,7 +944,23 @@ const Inspector = memo(function Inspector({
           <Icon name={large ? "close" : "expand"} />
         </button>
       </section>
-      {current.similarity !== undefined && (
+      {current.visualJob !== undefined && (
+        <div className="semantic-explanation">
+          {current.similarity !== undefined && (
+            <p>
+              <strong>
+                Visual match · {current.similarity.toFixed(2)} cosine similarity
+              </strong>
+              <br />
+              Based on image appearance. Higher scores mean closer matches.
+            </p>
+          )}
+          <button onClick={() => void action("visual", current)}>
+            Find similar images
+          </button>
+        </div>
+      )}
+      {current.visualJob === undefined && current.similarity !== undefined && (
         <div className="semantic-explanation">
           <strong>
             Related passage · {current.similarity.toFixed(2)} cosine similarity
@@ -1054,6 +1140,9 @@ function Toolbar({
                 ? [["extension", "", "Find same extension"]]
                 : []),
               ...(selection ? [["selected", "", "Copy selected text"]] : []),
+              ...(current.visualJob
+                ? [["visual", "", "Find similar images"]]
+                : []),
               ...(current.image?.palette.length
                 ? [
                     ["similar", "", "Find similar colors"],
