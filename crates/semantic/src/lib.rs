@@ -1,6 +1,7 @@
 //! Fixed-shape CPU encoder for the single pinned English MiniLM checkpoint.
 //! No executable model graph or user-supplied weights.
 mod tokenizer;
+pub mod visual;
 use memmap2::MmapMut;
 use sha2::{Digest, Sha256};
 use std::{
@@ -21,7 +22,7 @@ const BYTES: u64 = 23289915;
 
 pub type Vector = [u8; DIM];
 
-pub fn similarity(a: &Vector, b: &Vector) -> f32 {
+pub fn similarity<const N: usize>(a: &[u8; N], b: &[u8; N]) -> f32 {
     let mut x = 0i32;
     let mut y = 0;
     let mut dot = 0;

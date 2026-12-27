@@ -31,6 +31,8 @@
       "OCR-NOTICES.txt",
       "SEMANTIC-NOTICES.txt",
       "minilm.q8",
+      "tinyclip.q8",
+      "VISUAL-NOTICES.txt",
       "eng.traineddata"
     ],
     "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"],
