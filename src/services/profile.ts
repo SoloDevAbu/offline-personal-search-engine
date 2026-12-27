@@ -183,7 +183,9 @@ export async function profile(mode: string, ipc: number) {
     find('nav [aria-label="Settings"]')!.click();
     await wait(450);
     await signal("theme" + round);
-    const el = document.querySelector<HTMLSelectElement>("select")!;
+    const el = document.querySelector<HTMLSelectElement>(
+      'select[aria-label="Appearance"]',
+    )!;
     el.value = round === 1 ? "Light" : "Dark";
     el.dispatchEvent(new Event("change", { bubbles: true }));
     await wait(450);
