@@ -214,6 +214,18 @@ impl Engine {
                 tx.execute_batch(storage::OCR_ENABLED)?;
                 if prior.enabled {
                     tx.execute("DELETE FROM ocr_jobs WHERE NOT EXISTS(SELECT 1 FROM ocr_eligible WHERE id=ocr_jobs.file)",[])?;
+                    // OCR may survive under an overlapping owner that lacks
+                    // semantic consent. Drop its vectors in this transaction.
+                    // Rediscover retained OCR newly covered by both permissions.
+                    if super::meaning::status(&tx)?.state != "Off" {
+                        tx.execute(
+                            "DELETE FROM sem_jobs WHERE ocr=1 AND NOT EXISTS(
+                          SELECT 1 FROM sem_owners JOIN ocr_roots USING(location)
+                          WHERE file=sem_jobs.file)",
+                            [],
+                        )?;
+                        tx.execute("UPDATE sem_config SET cursor=0", [])?;
+                    }
                 }
             }
             Disable => disable(&tx)?,

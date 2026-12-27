@@ -136,8 +136,9 @@ fn consent_ranking_dates_restart_and_revocation() {
 fn documents_and_ocr_have_separate_lifetimes() {
     let d = fixture();
     let e = open(d.path());
-    let root = d.path().join("docs");
-    fs::create_dir(&root).unwrap();
+    let parent = d.path().join("samples");
+    let root = parent.join("docs");
+    fs::create_dir_all(&root).unwrap();
     for file in [
         "ocr/light.png",
         "office/Architecture.pptx",
@@ -178,6 +179,31 @@ fn documents_and_ocr_have_separate_lifetimes() {
     .unwrap();
     until(|| e.snapshot().unwrap().ocr.state == "Ready");
     ready(&e);
+    assert!(hits(&e, "payment successful ext:png")[0].ocr_match);
+    let other = e.add(&parent).unwrap();
+    e.drain(|_| {}).unwrap();
+    let select = |owner| {
+        e.ocr_control(OcrAction::Enable {
+            roots: vec![owner],
+            raster: true,
+            scans: false,
+        })
+        .unwrap();
+        until(|| e.snapshot().unwrap().ocr.state == "Ready");
+        ready(&e);
+    };
+    select(other);
+    assert_eq!(e.snapshot().unwrap().semantic.chunks, native);
+    assert!(
+        !e.search(&Query {
+            text: "ocr:payment".into(),
+            ..Default::default()
+        })
+        .unwrap()
+        .rows
+        .is_empty()
+    );
+    select(id);
     assert!(hits(&e, "payment successful ext:png")[0].ocr_match);
     e.ocr_control(OcrAction::Disable).unwrap();
     assert!(hits(&e, "payment successful ext:png").is_empty());
