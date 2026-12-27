@@ -157,3 +157,24 @@ Select a row to read the preview. Drag the divider or focus it and use Left and 
 | SVG, HEIC, AVIF, legacy Office and other unsupported files | Available metadata and file actions only.                                                                                                                                                |
 
 **Search in folder** starts a new parent-path search using the selected folder. Existing path substring semantics include descendants and similarly named paths. **Find same extension** starts a new extension search. Choosing a color applies a palette filter. Use the inspector to reindex a file, copy an available swatch, copy authorized OCR or retry recognition. Previewing never triggers extraction of missing document text.
+
+## Semantic text search
+
+Keywords is the default. For English descriptions, open **Settings → Semantic text search**, choose indexed folders and select **Enable semantic indexing**. A nonzero text limit is required. Keep the app open for the initial pass. You can search completed passages while it runs. Progress counts ordinary text and recognized text separately, so one PDF can have two sources. **Pause** keeps the existing index searchable. **Rebuild vectors** starts over with the same permissions. **Disable and clear vectors** removes semantic data and turns off this mode.
+
+Choose **Semantic** beside the search box. Try these descriptions.
+
+| Description                                         | What to look for                                                  |
+| --------------------------------------------------- | ----------------------------------------------------------------- |
+| `Getting my money back`                             | Returns or refund policies                                        |
+| `employee compensation ext:pdf modified last month` | Payroll and benefits PDFs modified in the previous calendar month |
+| `making websites faster path:Guides`                | Web performance notes in matching parent paths                    |
+| `managing remote teams (ext:md OR ext:docx)`        | Distributed workforce notes                                       |
+
+The description becomes one meaning query. Quotation marks protect words from date interpretation and do not require an exact phrase in this mode. Metadata filters are mandatory. Use **Advanced** for folder, type, extension, size or date filters, or edit a date chip. Use **Keywords** for exact wording, Boolean alternatives or exclusions between text terms, field-specific text, palette colors, custom sorts, or browsing without a description.
+
+Results show the closest passage in each matching file. Highlighting identifies the source passage. Words may differ. The score measures cosine similarity, not a probability. Select a result to inspect the passage and its available page, worksheet, paragraph or slide in the existing preview. Open launches the original file. Approximation in larger indexes and the minimum score can omit matches, especially with narrow filters.
+
+Coverage follows extracted text, including plain text, Markdown, supported source code, PDFs, DOCX, XLSX and PPTX. Existing truncation and exclusions apply. Scans and screenshots require separate OCR permission for the same location. English descriptions work best with a few specific words. Rare identifiers, code, other languages and very short fragments may work better with Keywords.
+
+![A synthetic refund policy matched with an editable date filter](phase10/semantic.png)

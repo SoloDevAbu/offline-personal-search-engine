@@ -9,7 +9,7 @@
 - Phase 7 - [Opt-in offline English OCR and screenshot search](SEARCH.md#offline-ocr)
 - Phase 8 - [File previews and quick actions](SEARCH.md#file-previews-and-quick-actions)
 - Phase 9 - [Natural-language dates and times](SEARCH.md#english-dates-and-times)
-- Phase 10 - Local semantic text search
+- Phase 10 - [Local semantic text search](SEARCH.md#semantic-text-search)
 - Phase 11 - Visual semantic search
 - Phase 12 - Combined intelligent search
 - Phase 13 - Global shortcut and floating launcher

@@ -65,3 +65,7 @@ Run `cargo test --locked -p search-core --test preview` for real isolated decodi
 ## English date search
 
 Run `cargo test --locked -p storage` for frozen-clock parser, SQLite, pagination, missing timestamp and plan equivalence tests. Unix subprocesses isolate TZ changes for UTC, Asia/Kolkata, America/New_York and Europe/Berlin. Fixed-offset and UTC fixtures also run on Windows. The search-core live preview test checks date-constrained image edits and deletion. App tests exercise suggestion keys, literal mode, editing and removing filters, revision updates and a simulated midnight. The native probe stamps a synthetic presentation at local noon on December 15, 2025, verifies its preview and date editor, then excludes it with the next day's query.
+
+## Local semantic search
+
+Use `cargo test --locked -p semantic`, `cargo test --locked -p storage --lib multi_probe -- --nocapture` and `cargo test --locked -p search-core --test semantic` for focused coverage. The real model must distinguish difficult negatives, and corrupt or missing resources must fail. A deterministic comparison checks top-1 agreement against exhaustive cosine for the labeled passages plus 4,096 random distractors. Native interaction uses a synthetic returns policy with a fixed timestamp and editable date filter. The production worker check compares bundled bytes and runs `--check-semantic-model` from the executable, including installed copies on Windows and macOS. All inference tests use committed local assets. No test downloads weights.
