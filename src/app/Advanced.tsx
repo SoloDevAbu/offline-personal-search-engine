@@ -392,6 +392,16 @@ export function Help() {
         Use modified: or created: with today, yesterday, week, month or calendar
         dates. Use &lt;, &lt;=, &gt;, &gt;= or .. for ranges.
       </p>
+      <code>presentations edited last Tuesday</code>
+      <code>(invoice OR receipt) from last week</code>
+      <code>PDFs created yesterday after 5 PM</code>
+      <p>
+        Dates use local time. Last week is the previous Monday through Sunday.
+        Last 7 days includes today. Last 24 hours counts back from the search.
+        Try photos taken yesterday for capture dates, which have day precision.
+        Select a date chip to adjust it or quote "last week" to find those
+        words.
+      </p>
       <code>ocr:"payment successful" color:blue</code>
       <p>Enable offline OCR in Settings to search recognized English text.</p>
       <code>color:blue,green orientation:portrait taken:month</code>

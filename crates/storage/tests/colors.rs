@@ -18,6 +18,7 @@ fn indexed_sphere_and_order_match_brute_force() {
         let second = 0xfee0ac;
         let p = Photo {
             format: "PNG".into(),
+            taken: (i == 0).then_some(20251215),
             width: 1920,
             height: 1080,
             rotation: 1,
@@ -58,6 +59,14 @@ fn indexed_sphere_and_order_match_brute_force() {
         }
     }
     tx.commit().unwrap();
+    let photos = db
+        .search(&Query {
+            text: "color:#4070b0 photos captured December 2025".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(photos.rows.len(), 1);
+    assert_eq!(photos.rows[0].name, "img0000.png");
     expected.sort_unstable_by(|a, b| b.cmp(a));
     let mut query = Query {
         text: "type:image color:#4070B0 width:>=1920 ratio:16:9".into(),

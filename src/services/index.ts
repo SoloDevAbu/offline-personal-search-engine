@@ -84,7 +84,19 @@ export interface Hit {
   through?: number;
   matched?: string;
 }
+export interface DateChip {
+  index: number;
+  label: string;
+  from: string | null;
+  to: string | null;
+}
+export interface Interpretation {
+  reference: number;
+  next: number;
+  chips: DateChip[];
+}
 export interface Page {
+  interpretation?: Interpretation;
   rows: Hit[];
   ms: number;
   more: boolean;

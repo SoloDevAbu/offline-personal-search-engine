@@ -253,7 +253,9 @@ fn live_change_and_deletion() {
         include_bytes!("../../../fixtures/images/blue.png"),
     )
     .unwrap();
-    until(&e, || !hits(&e, "color:blue").is_empty());
+    until(&e, || {
+        !hits(&e, "color:blue images since January 2000").is_empty()
+    });
     let q = request(&e, "red", 3);
     let next = e.preview(request(&e, "red", 2)).unwrap();
     let (Preview::Image(a), Preview::Image(b)) = (first, next) else {
@@ -261,7 +263,7 @@ fn live_change_and_deletion() {
     };
     assert!(a != b);
     fs::remove_file(root.join("red.png")).unwrap();
-    until(&e, || hits(&e, "red").is_empty());
+    until(&e, || hits(&e, "red from this year").is_empty());
     assert!(e.preview(q).is_err());
     e.interrupt().unwrap();
 }

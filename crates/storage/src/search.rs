@@ -3,7 +3,7 @@ mod plan;
 mod suggest;
 mod visual;
 use super::{Database, path};
-pub use parser::Scope;
+pub use parser::{DateEdit, DateOptions, Interpretation, Scope};
 use rusqlite::{params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -46,9 +46,13 @@ pub struct Query {
     pub scope: Scope,
     pub sort: String,
     pub offset: u32,
+    #[serde(default)]
+    pub dates: DateOptions,
 }
 #[derive(Serialize, Debug)]
 pub struct Page {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interpretation: Option<Interpretation>,
     pub rows: Vec<Hit>,
     pub more: bool,
     pub ms: f64,
@@ -168,7 +172,7 @@ impl Database {
     }
     // Benchmark the actual generated SQLite plan with the same bound inputs.
     pub fn explain(&self, q: &Query) -> Result<Vec<String>, String> {
-        let expr = parser::parse(&q.text, q.scope)?;
+        let (expr, _) = parser::parse(q)?;
         let order = plan::ordering(q)?;
         let p = plan::compile(&self.0, q, &expr, order).map_err(|_| "Plan unavailable")?;
         self.0
@@ -181,7 +185,7 @@ impl Database {
     }
     pub fn search(&self, q: &Query) -> Result<Page, String> {
         let now = Instant::now();
-        let expr = parser::parse(&q.text, q.scope)?;
+        let (expr, interpretation) = parser::parse(q)?;
         let order = plan::ordering(q)?;
         let mut positive = vec![];
         expr.terms(&mut positive);
@@ -362,6 +366,7 @@ impl Database {
         let more = rows.len() > PAGE;
         rows.truncate(PAGE);
         Ok(Page {
+            interpretation,
             rows,
             more,
             corrections,
@@ -505,4 +510,10 @@ fn recognized_hits(
         }
     }
     Ok(())
+}
+
+/// Exercise the production parser independently of SQLite in the workload harness.
+#[doc(hidden)]
+pub fn interpret_dates(q: &Query) -> Result<Option<Interpretation>, String> {
+    parser::parse(q).map(|v| v.1)
 }

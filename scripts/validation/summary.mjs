@@ -86,8 +86,20 @@ for (const mode of ["session", "restart", "soak"]) {
   for (const item of desktop[mode].storage ?? []) row("Storage", item);
 }
 const search = read("search");
+row("Date parser", search?.dateParser);
+for (const key of ["simpleUs", "complexUs", "calendarUs"])
+  row("Date parser " + key, search?.dateParser?.[key]);
+row("Dates during scan", search?.physical?.dateDuring);
+row("Date cancellation", search?.physical?.dateCancel);
 for (const tier of search?.tiers ?? []) {
   row(String(tier.count), tier);
+  for (const label of [
+    "month",
+    "monthStructured",
+    "combined",
+    "combinedStructured",
+  ])
+    row("Dates " + tier.count + " " + label, tier.dateMs?.[label]);
   for (const label of ["palette", "visual"])
     row("Color " + tier.count + " " + label, tier.advancedMs?.[label]);
   row("Broad", tier.extendedMs?.broad);

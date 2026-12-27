@@ -11,6 +11,7 @@ Select a result for a [local preview](docs/SEARCH.md#file-previews-and-quick-act
 Ctrl/Cmd + K or F focuses search. Use the arrow keys and Enter to apply a suggestion or select and open a result. Escape dismisses active controls before clearing the search. Empty input browses recent files.
 
 - Try `report`, `project proposal`, `"distributed systems"`, `(invoice OR receipt) ext:pdf`, `name:"annual report" -draft` or `content:review modified:week`.
+- Try `presentations edited last Tuesday` or `photos taken yesterday`. Select a [date chip](docs/SEARCH.md#english-dates-and-times) to adjust it, or choose **Search literally** to search the words.
 - Use **Advanced** to choose a search scope, indexed location, file categories, extensions, size and date ranges. Chips show visual filters. **?** displays examples. See the [search guide](docs/SEARCH.md) for operators, limits, ranking and optional typo suggestions.
 - Plain text includes TXT, Markdown, CSV, JSON, XML and common code. UTF-8 and BOM-marked UTF-16 are supported. The default prefix is 256 KiB, configurable from 0 to 2048 KiB. Binary, malformed and unsupported content retains metadata. Legacy DOC, XLS and PPT files retain metadata only.
 - Find [images](docs/SEARCH.md#images) with `color:blue orientation:landscape` or choose **Advanced → Image colors and dimensions**. Select a palette color in the inspector to find similar images. Settings controls local color and camera analysis.
