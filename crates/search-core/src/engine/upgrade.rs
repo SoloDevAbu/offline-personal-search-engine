@@ -248,6 +248,7 @@ impl Engine {
         tx.commit()?;
         self.ocr.wake();
         self.meaning.wake();
+        self.vision.wake();
         let mut changed = [false; 7];
         super::changes::invalidate(&mut changed, entry.category);
         self.previews.changed(id);

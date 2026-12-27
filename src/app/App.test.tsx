@@ -9,7 +9,7 @@ const info = {
   version: "1",
   platform: "linux",
   arch: "arm",
-  sqlite: 6,
+  sqlite: 7,
   fts5: true,
 };
 const state: Snapshot = {
@@ -828,4 +828,73 @@ it("requires a folder choice and keeps the dated description across search modes
     expect(screen.queryByText(/cosine similarity/)).toBeNull(),
   );
   expect(input.value).toBe(text);
+});
+
+it("requires a folder for Visual and searches by an indexed image ID", async () => {
+  const u = userEvent.setup();
+  const initial = {
+    ...indexed,
+    images: true,
+    visual: {
+      state: "Off",
+      indexed: 0,
+      pending: 0,
+      failed: 0,
+      roots: [] as number[],
+      revision: 0,
+      discovering: false,
+      model_bytes: 58223902,
+    },
+  };
+  vi.mocked(invoke).mockImplementation(async (name) => {
+    if (name === "diagnostics") return info;
+    if (name === "connect") return initial;
+    if (name === "visual_control")
+      return {
+        ...initial,
+        sequence: 1,
+        visual: { ...initial.visual, state: "Ready", indexed: 1, roots: [1] },
+      };
+    if (name === "search")
+      return {
+        ...page,
+        rows: [
+          {
+            ...page.rows[0],
+            id: 21,
+            category: "image",
+            visualJob: 30,
+            similarity: 0.35,
+          },
+        ],
+      };
+    return indexed;
+  });
+  render(<App />);
+  await u.click(await screen.findByLabelText("Settings"));
+  const checkbox = document.querySelector<HTMLInputElement>(
+    ".visual-settings input",
+  )!;
+  expect(checkbox.checked).toBe(false);
+  await u.click(screen.getByText("Enable visual indexing"));
+  await screen.findByText("Choose at least one enabled folder.");
+  await u.click(checkbox);
+  await u.click(screen.getByText("Enable visual indexing"));
+  await screen.findByText("Pause visual indexing");
+  expect(invoke).toHaveBeenCalledWith("visual_control", {
+    request: { action: "Enable", roots: [1] },
+  });
+  await u.click(screen.getByLabelText("All Files"));
+  await u.selectOptions(screen.getByLabelText("Search mode"), "visual");
+  await u.type(screen.getByLabelText("Search files"), "blue dashboard");
+  await u.click(await screen.findByText("Find similar images"));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("search", {
+      query: expect.objectContaining({ visual: true, similar: 21, text: "" }),
+    }),
+  );
+  expect(invoke).not.toHaveBeenCalledWith(
+    "semantic_control",
+    expect.anything(),
+  );
 });

@@ -4,43 +4,73 @@ import { bytes, type Snapshot } from "../services";
 
 export function SemanticSettings({
   state,
+  visual = false,
   busy,
   send,
 }: {
   state: Snapshot;
+  visual?: boolean;
   busy: boolean;
   send: (request: Record<string, unknown>) => void;
 }) {
-  const index = state.semantic!;
+  const index = visual ? state.visual! : state.semantic!;
+  const kind = visual ? "visual" : "semantic";
+  const permitted = visual ? state.images : !!state.cap;
   const enabled = index.state !== "Off";
   const folders = state.locations.filter((l) => l.enabled);
   const [notice, set] = useState("");
   const [usage, measure] = useState("");
   const paused = ["Paused", "Unavailable"].includes(index.state);
   return (
-    <section className="semantic-settings" aria-labelledby="semantic-title">
-      <h3 id="semantic-title">Semantic text search</h3>
+    <section className={kind + "-settings"} aria-labelledby={kind + "-title"}>
+      <h3 id={kind + "-title"}>
+        {visual ? "Visual image search" : "Semantic text search"}
+      </h3>
       <p role="status">
         English · {index.state}
         {enabled && (
           <>
             {" "}
-            · {index.completed} sources indexed · {index.pending} pending ·{" "}
-            {index.chunks} passages
+            ·{" "}
+            {"indexed" in index ? (
+              <>
+                {index.indexed} images indexed · {index.pending} pending ·{" "}
+                {index.failed} unavailable
+              </>
+            ) : (
+              <>
+                {index.completed} sources indexed · {index.pending} pending ·{" "}
+                {index.chunks} passages
+              </>
+            )}
             {index.discovering ? " · Checking files…" : ""}
           </>
         )}
       </p>
       <p>
-        Find related passages even when the words differ. MiniLM processes
-        indexed text on this computer, including permitted OCR text. Its local
-        vectors can reveal sensitive information. Indexing uses CPU and extra
-        disk space.
+        {"indexed" in index ? (
+          <>
+            Find images and screenshots by appearance or description. TinyCLIP (
+            {bytes(index.model_bytes)} installed) analyzes pixels locally. Its
+            vectors may reveal sensitive details. Visual indexing uses CPU and
+            disk space and does not enable OCR or text search.
+          </>
+        ) : (
+          <>
+            Find related passages even when the words differ. MiniLM processes
+            indexed text on this computer, including permitted OCR text. Its
+            local vectors can reveal sensitive information. Indexing uses CPU
+            and extra disk space.
+          </>
+        )}
       </p>
       {enabled && (
         <>
           <p>
-            {bytes(index.chunks * 384)} of vectors plus lookup tables. {usage}
+            {bytes(
+              "indexed" in index ? index.indexed * 512 : index.chunks * 384,
+            )}{" "}
+            of vectors plus lookup tables. {usage}
           </p>
           <div className="buttons">
             <button
@@ -49,7 +79,7 @@ export function SemanticSettings({
                 measure("Measuring…");
                 try {
                   measure(
-                    bytes(await invoke<number>("semantic_bytes")) +
+                    bytes(await invoke<number>(kind + "_bytes")) +
                       " allocated in SQLite.",
                   );
                 } catch {
@@ -63,13 +93,13 @@ export function SemanticSettings({
               disabled={busy}
               onClick={() => send({ action: paused ? "Resume" : "Pause" })}
             >
-              {paused ? "Resume" : "Pause"} semantic indexing
+              {paused ? "Resume" : "Pause"} {kind} indexing
             </button>
             <button disabled={busy} onClick={() => send({ action: "Rebuild" })}>
-              Rebuild vectors
+              Rebuild {kind} vectors
             </button>
             <button disabled={busy} onClick={() => send({ action: "Clear" })}>
-              Disable and clear vectors
+              Disable and clear {kind} vectors
             </button>
           </div>
           {index.state === "Unavailable" && (
@@ -80,8 +110,12 @@ export function SemanticSettings({
           )}
         </>
       )}
-      {!state.cap && (
-        <p>Save a text indexing limit above zero to enable semantic search.</p>
+      {!permitted && (
+        <p>
+          {visual
+            ? "Enable image analysis under Privacy & indexing first."
+            : "Save a text indexing limit above zero to enable semantic search."}
+        </p>
       )}
       <form
         key={index.roots.join(",")}
@@ -99,8 +133,8 @@ export function SemanticSettings({
           send({ action: "Enable", roots });
         }}
       >
-        <fieldset disabled={busy || !state.cap}>
-          <legend>Include indexed text from</legend>
+        <fieldset disabled={busy || !permitted}>
+          <legend>Include {visual ? "images" : "indexed text"} from</legend>
           {folders.map((l) => (
             <label key={l.id}>
               <input
@@ -121,9 +155,11 @@ export function SemanticSettings({
         {notice && <p role="alert">{notice}</p>}
         <button
           className="primary"
-          disabled={busy || !state.cap || !folders.length}
+          disabled={busy || !permitted || !folders.length}
         >
-          {enabled ? "Save semantic folders" : "Enable semantic indexing"}
+          {enabled
+            ? "Save " + kind + " folders"
+            : "Enable " + kind + " indexing"}
         </button>
       </form>
     </section>

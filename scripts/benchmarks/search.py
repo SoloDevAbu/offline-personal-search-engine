@@ -117,6 +117,7 @@ for size in sizes:
                 except sqlite3.OperationalError:
                     tier["indexBytes"] = None
             con.close()
+            tier["visualMs"]=run("visual",working,size,3 if sys.argv[1]=="smoke" else 16)
             tier["semanticMs"]=run("vectors",working,size,3 if sys.argv[1]=="smoke" else 16)
             target={100000:50,1000000:150}.get(size)
             if target:

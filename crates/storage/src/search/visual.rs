@@ -201,6 +201,9 @@ impl Plan {
         parts.join(" UNION ALL ")
     }
     pub(super) fn color_set(&mut self, c: &Colors) -> String {
+        if self.by_file {
+            return format!("EXISTS({})", self.color_rows(c, true));
+        }
         let rows = self.color_rows(c, false);
         format!("files.id IN (SELECT file FROM ({rows}))")
     }

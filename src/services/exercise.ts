@@ -392,5 +392,43 @@ async function advanced(field: HTMLInputElement) {
   );
   await shot("semantic");
   await invoke("semantic_control", { request: { action: "Clear" } });
+  click("Settings");
+  await until(
+    () => document.querySelectorAll(".visual-settings input").length === 2,
+  );
+  const vision = document.querySelector<HTMLElement>(".visual-settings")!;
+  Array.from(vision.querySelectorAll("label"))
+    .find((l) => l.textContent?.includes("Policies"))!
+    .querySelector("input")!
+    .click();
+  vision.querySelector<HTMLButtonElement>(".primary")!.click();
+  await until(() => vision.textContent?.includes("6 images indexed"));
+  click("All Files");
+  await until(() => document.querySelector(".list"));
+  modeSelect.value = "visual";
+  modeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  input(
+    search,
+    "a screenshot containing a blue dashboard modified December 2025",
+  );
+  await until(
+    () =>
+      matches("Study 01") &&
+      document.querySelector(".visual-thumb[data-ready]") &&
+      document.querySelector(".date-chips"),
+  );
+  await until(() => document.querySelector(".inspector canvas"));
+  await shot("visual");
+  Array.from(document.querySelectorAll<HTMLButtonElement>(".inspector button"))
+    .find((b) => b.textContent === "Find similar images")!
+    .click();
+  await until(
+    () =>
+      matches("Study 02") &&
+      document.querySelector(".visual-ref") &&
+      document.querySelector(".visual-thumb[data-ready]"),
+  );
+  await shot("similar");
+  await invoke("visual_control", { request: { action: "Clear" } });
   await invoke("frame", { label: "previewEnd" });
 }

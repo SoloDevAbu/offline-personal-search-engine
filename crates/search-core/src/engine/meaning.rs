@@ -62,27 +62,55 @@ pub(super) fn disable(tx: &Transaction) -> Result<()> {
 }
 
 #[derive(Default)]
-struct Slot {
+pub(super) struct Slot {
     thread: Option<JoinHandle<()>>,
-    active: bool,
+    pub(super) active: bool,
     work: bool,
     closing: bool,
 }
-#[derive(Default)]
-pub(super) struct Background {
-    owner: OnceLock<Weak<Engine>>,
-    slot: Mutex<Slot>,
-    ready: Condvar,
-    running: AtomicBool,
-    epoch: AtomicU64,
-    model: Mutex<Option<(Arc<Model>, Instant)>>,
-    foreground: Mutex<()>,
-    querying: AtomicBool,
+pub(super) struct Background<M = Model> {
+    pub(super) owner: OnceLock<Weak<Engine>>,
+    pub(super) slot: Mutex<Slot>,
+    pub(super) ready: Condvar,
+    pub(super) running: AtomicBool,
+    pub(super) epoch: AtomicU64,
+    model: Mutex<Option<(Arc<M>, Instant)>>,
+    pub(super) foreground: Mutex<()>,
 }
 
-const IDLE: Duration = Duration::from_secs(20);
-impl Background {
-    fn model(&self, epoch: u64) -> Result<Arc<Model>> {
+impl<M> Default for Background<M> {
+    fn default() -> Self {
+        Self {
+            owner: Default::default(),
+            slot: Default::default(),
+            ready: Default::default(),
+            running: Default::default(),
+            epoch: Default::default(),
+            model: Default::default(),
+            foreground: Default::default(),
+        }
+    }
+}
+pub(super) trait Encoder: Send + Sync + Sized + 'static {
+    const NAME: &'static str;
+    const ERROR: &'static str;
+    const IDLE: Duration;
+    fn load(engine: &Engine) -> std::io::Result<Self>;
+    fn run(engine: &Engine, epoch: u64) -> Result<()>;
+}
+impl Encoder for Model {
+    const NAME: &'static str = "passages";
+    const ERROR: &'static str = "UPDATE sem_config SET state='Unavailable' WHERE state='Running'";
+    const IDLE: Duration = Duration::from_secs(20);
+    fn load(engine: &Engine) -> std::io::Result<Self> {
+        Self::load(&engine.model_file)
+    }
+    fn run(engine: &Engine, epoch: u64) -> Result<()> {
+        engine.index_passages(epoch)
+    }
+}
+impl<M: Encoder> Background<M> {
+    pub(super) fn model(&self, epoch: u64) -> Result<Arc<M>> {
         let mut loaded = self.model.lock().unwrap();
         if self.epoch.load(Ordering::Acquire) != epoch {
             return Err(Error::InvalidQuery);
@@ -95,7 +123,7 @@ impl Background {
                 .get()
                 .and_then(Weak::upgrade)
                 .ok_or(Error::InvalidQuery)?;
-            Arc::new(Model::load(&engine.model_file).map_err(|_| Error::InvalidQuery)?)
+            Arc::new(M::load(&engine).map_err(|_| Error::InvalidQuery)?)
         };
         *loaded = Some((model.clone(), Instant::now()));
         Ok(model)
@@ -122,7 +150,7 @@ impl Background {
             let state = self.clone();
             slot.thread = Some(
                 thread::Builder::new()
-                    .name("passages".into())
+                    .name(M::NAME.into())
                     .spawn(move || state.run())
                     .map_err(|_| Error::InvalidQuery)?,
             );
@@ -156,7 +184,7 @@ impl Background {
                     let mut loaded = self.model.lock().unwrap();
                     let time = loaded
                         .as_ref()
-                        .map(|(_, t)| IDLE.saturating_sub(t.elapsed()));
+                        .map(|(_, t)| M::IDLE.saturating_sub(t.elapsed()));
                     if time == Some(Duration::ZERO) {
                         loaded.take();
                         None
@@ -174,14 +202,11 @@ impl Background {
             drop(slot);
             if let Some(engine) = self.owner.get().and_then(Weak::upgrade) {
                 let epoch = self.epoch.load(Ordering::Acquire);
-                if engine.index_passages(epoch).is_err() {
+                if M::run(&engine, epoch).is_err() {
                     let db = engine.db.lock().unwrap();
                     if self.epoch.load(Ordering::Acquire) == epoch {
                         self.running.store(false, Ordering::Release);
-                        let _ = db.connection().execute(
-                            "UPDATE sem_config SET state='Unavailable' WHERE state='Running'",
-                            [],
-                        );
+                        let _ = db.connection().execute(M::ERROR, []);
                     }
                 }
                 engine.notify_ocr();
@@ -196,6 +221,8 @@ impl Drop for Engine {
         // A worker can hold the last strong handle. Never join ourselves here.
         self.meaning.slot.lock().unwrap().closing = true;
         self.meaning.ready.notify_one();
+        self.vision.slot.lock().unwrap().closing = true;
+        self.vision.ready.notify_one();
     }
 }
 
@@ -280,7 +307,7 @@ impl Engine {
         let mut notify = Instant::now();
         let reader = Database::reader(&self.file)?;
         while !stop() {
-            if bg.querying.load(Ordering::Acquire) || self.indexing.try_lock().is_err() {
+            if self.interactive.load(Ordering::Acquire) > 0 || self.indexing.try_lock().is_err() {
                 thread::sleep(Duration::from_millis(30));
                 continue;
             }
@@ -342,6 +369,11 @@ impl Engine {
             }
             let mut batch = Vec::with_capacity(4);
             if pos < body.len() {
+                let Ok(_permit) = self.inference.try_lock() else {
+                    source = Some((job, body));
+                    thread::sleep(Duration::from_millis(15));
+                    continue;
+                };
                 let model = bg.model(epoch)?;
                 for _ in 0..4 {
                     let Some(piece) = model.tokenizer.next(&body, pos) else {
@@ -353,7 +385,7 @@ impl Engine {
                     };
                     batch.push((piece.start, piece.end, vector));
                     pos = piece.next;
-                    if bg.querying.load(Ordering::Acquire) {
+                    if self.interactive.load(Ordering::Acquire) > 0 {
                         break;
                     }
                 }
@@ -409,7 +441,6 @@ impl Engine {
         if !bg.slot.lock().unwrap().active {
             return Err("Enable semantic search in Settings first.".into());
         }
-        bg.querying.store(true, Ordering::Release);
         let result = (|| {
             let model = bg
                 .model(epoch)
@@ -432,7 +463,6 @@ impl Engine {
             page.ms = started.elapsed().as_secs_f64() * 1000.;
             Ok(page)
         })();
-        bg.querying.store(false, Ordering::Release);
         if cancelled() {
             Err("Cancelled".into())
         } else {

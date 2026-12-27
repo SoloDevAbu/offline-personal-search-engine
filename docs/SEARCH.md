@@ -178,3 +178,24 @@ Results show the closest passage in each matching file. Highlighting identifies 
 Coverage follows extracted text, including plain text, Markdown, supported source code, PDFs, DOCX, XLSX and PPTX. Existing truncation and exclusions apply. Scans and screenshots require separate OCR permission for the same location. English descriptions work best with a few specific words. Rare identifiers, code, other languages and very short fragments may work better with Keywords.
 
 ![A synthetic refund policy matched with an editable date filter](phase10/semantic.png)
+
+## Visual search
+
+In Settings, turn on image analysis, choose the folders under **Visual image search** and select **Enable visual indexing**. Existing images are processed locally. You can pause and resume, measure database space, rebuild after an error, or disable and clear the visual index. A paused index still allows searches of completed images. Keywords remains the default mode.
+
+Choose **Visual**. Try these English descriptions.
+
+- `a screenshot containing a blue dashboard modified last week`
+- `dark-themed code editor ext:png width:>=1200`
+- `mountain landscape taken last year`
+- `a red car parked outside color:red`
+
+“Blue” describes a scene. Only an explicit color filter requires palette evidence. Metadata filters and the Advanced folder selector are mandatory. Natural dates produce the same editable chips as keyword searches. Capture dates require available metadata. Use quotes to keep a date phrase literal. Use one description up to 75 model tokens, Everything scope and relevance order. Switch to Keywords for Boolean text, fielded text, exact identifiers or filters alone.
+
+Choose **Find similar images** in the inspector or context menu for an indexed image. The reference replaces the description, excludes itself and can be removed. You can add filters. The score is cosine similarity within this mode. Higher means closer. It is not a probability. Check the preview before relying on a result.
+
+PNG, JPEG, GIF, BMP, WebP and TIFF use the first supported frame or page. Small text, wide screenshots, material near edges, similar colors and subtle interface differences can be missed. Use OCR search for exact visible words. No embedded document images or video frames are searched. Unreadable files count as unavailable. Rebuild after reconnecting storage or correcting a decoding problem.
+
+![Visual search on original synthetic dashboard fixtures](phase11/visual.png)
+
+![Using an indexed dashboard as reference](phase11/similar.png)

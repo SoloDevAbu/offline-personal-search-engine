@@ -10,6 +10,7 @@ Select a result for a [local preview](docs/SEARCH.md#file-previews-and-quick-act
 
 Ctrl/Cmd + K or F focuses search. Use the arrow keys and Enter to apply a suggestion or select and open a result. Escape dismisses active controls before clearing the search. Empty input browses recent files.
 
+- To find screenshots and photos by appearance, enable [Visual search](docs/SEARCH.md#visual-search) for specific folders. Search for a scene in English or use **Find similar images** on an indexed result.
 - To search by meaning, enable [Semantic text search](docs/SEARCH.md#semantic-text-search) for selected folders in Settings, choose **Semantic** and try `Getting my money back`.
 - Try `report`, `project proposal`, `"distributed systems"`, `(invoice OR receipt) ext:pdf`, `name:"annual report" -draft` or `content:review modified:week`.
 - Try `presentations edited last Tuesday` or `photos taken yesterday`. Select a [date chip](docs/SEARCH.md#english-dates-and-times) to adjust it, or choose **Search literally** to search the words.

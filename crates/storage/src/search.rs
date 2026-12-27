@@ -1,5 +1,7 @@
 mod meaning;
+mod pictures;
 pub use meaning::{Meaning, semantic_prompt, store_vector};
+pub use pictures::{store_image, visual_search};
 mod parser;
 mod plan;
 mod suggest;
@@ -12,6 +14,8 @@ use std::time::Instant;
 
 #[derive(Serialize, Debug)]
 pub struct Hit {
+    #[serde(skip_serializing_if = "Option::is_none", rename = "visualJob")]
+    pub visual_job: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub similarity: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -47,6 +51,9 @@ pub struct Hit {
 pub struct Query {
     #[serde(default)]
     pub semantic: bool,
+    #[serde(default)]
+    pub visual: bool,
+    pub similar: Option<i64>,
     pub text: String,
     #[serde(default)]
     pub scope: Scope,
@@ -498,6 +505,7 @@ fn read_hit(row: &rusqlite::Row<'_>) -> rusqlite::Result<Hit> {
     let raw: String = row.get(6)?;
     let (pages, units, status) = document_status(&raw);
     Ok(Hit {
+        visual_job: None,
         similarity: None,
         image: None,
         ocr: None,
