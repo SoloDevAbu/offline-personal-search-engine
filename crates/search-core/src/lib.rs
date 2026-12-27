@@ -92,3 +92,24 @@ pub fn check_semantic_model() -> bool {
         _ => false,
     }
 }
+
+/// Only bounded raw pixels cross the production smoke-test interface.
+pub fn check_visual_model() -> bool {
+    use semantic::visual::{Clip, FILE};
+    use std::io::Read;
+    let Some(model) = model_path().and_then(|p| Clip::load(&p.with_file_name(FILE)).ok()) else {
+        return false;
+    };
+    let mut rgb = vec![0; 224 * 224 * 3];
+    if std::io::stdin().read_exact(&mut rgb).is_err() {
+        return false;
+    }
+    match (
+        model.image(&rgb, &|| false),
+        model.text("a blue dashboard", &|| false),
+        model.text("a cup of coffee", &|| false),
+    ) {
+        (Some(x), Some(a), Some(b)) => semantic::similarity(&x, &a) > semantic::similarity(&x, &b),
+        _ => false,
+    }
+}

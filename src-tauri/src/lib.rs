@@ -72,6 +72,51 @@ async fn semantic_control(
     .map_err(|_| "Semantic search settings failed")?
 }
 #[tauri::command]
+async fn visual_bytes(app: tauri::AppHandle) -> CommandResult<u64> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Index>()
+            .visual_bytes()
+            .map_err(|_| "Cannot measure visual storage".into())
+    })
+    .await
+    .map_err(|_| "Measurement failed")?
+}
+#[tauri::command]
+async fn visual_control(
+    app: tauri::AppHandle,
+    request: search_core::SemanticAction,
+) -> CommandResult<Snapshot> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let e = app.state::<Index>();
+        e.inner()
+            .visual_control(request)
+            .map_err(|_| "Check the selected folders and image analysis setting.")?;
+        let state = e.snapshot().map_err(|_| "Cannot read index")?;
+        if let Some(channel) = app.state::<Updates>().lock().unwrap().as_ref() {
+            let _ = channel.send(e.snapshot().map_err(|_| "Cannot read index")?);
+        }
+        Ok(state)
+    })
+    .await
+    .map_err(|_| "Visual search settings failed")?
+}
+#[tauri::command]
+async fn visual_thumbnail(
+    app: tauri::AppHandle,
+    id: i64,
+    job: i64,
+    request: u64,
+) -> CommandResult<tauri::ipc::Response> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Index>()
+            .visual_thumbnail(id, job, request)
+            .map(tauri::ipc::Response::new)
+            .map_err(|_| "Thumbnail unavailable".to_owned())
+    })
+    .await
+    .map_err(|_| "Thumbnail cancelled")?
+}
+#[tauri::command]
 async fn ocr_control(
     app: tauri::AppHandle,
     request: search_core::OcrAction,
@@ -558,6 +603,9 @@ pub fn run() {
         ocr_control,
         semantic_control,
         semantic_bytes,
+        visual_control,
+        visual_bytes,
+        visual_thumbnail,
         preview::load_preview,
         preview::read_clip,
         preview::close_preview,
@@ -585,6 +633,9 @@ pub fn run() {
         ocr_control,
         semantic_control,
         semantic_bytes,
+        visual_control,
+        visual_bytes,
+        visual_thumbnail,
         preview::load_preview,
         preview::read_clip,
         preview::close_preview,

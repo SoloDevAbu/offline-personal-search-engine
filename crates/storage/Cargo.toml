@@ -13,6 +13,7 @@ palette = { version = "=0.7.7", default-features = false, features = ["std"] }
 chrono = { version="0.4", default-features=false, features=["clock"] }
 
 [dev-dependencies]
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
 tempfile = "3"
 
 [[bench]]

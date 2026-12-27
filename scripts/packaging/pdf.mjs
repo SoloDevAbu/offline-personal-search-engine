@@ -14,6 +14,7 @@ if (resources) {
     "IMAGE-NOTICES.txt",
     "OCR-NOTICES.txt",
     "SEMANTIC-NOTICES.txt",
+    "VISUAL-NOTICES.txt",
   ])
     assert.deepEqual(
       fs.readFileSync(path.join(resources, notice)),
@@ -25,6 +26,28 @@ assert.deepEqual(
   fs.readFileSync("src-tauri/minilm.q8"),
 );
 execFileSync(path.resolve(binary), ["--check-semantic-model"], {
+  windowsHide: true,
+  timeout: 30000,
+});
+assert.deepEqual(
+  fs.readFileSync(path.join(resources ?? path.dirname(binary), "tinyclip.q8")),
+  fs.readFileSync("src-tauri/tinyclip.q8"),
+);
+const dashboard = fs.readFileSync("fixtures/visual/0.png");
+const prefix = Buffer.alloc(4);
+prefix.writeUInt32LE(dashboard.length);
+const canvas = execFileSync(
+  path.resolve(binary),
+  ["--offline-preview-worker", "224"],
+  {
+    input: Buffer.concat([prefix, dashboard]),
+    windowsHide: true,
+    timeout: 15000,
+  },
+);
+assert.equal(canvas.length, 16 + 224 * 224 * 4);
+execFileSync(path.resolve(binary), ["--check-visual-model"], {
+  input: canvas.subarray(16).filter((_, i) => i % 4 !== 3),
   windowsHide: true,
   timeout: 30000,
 });

@@ -1,5 +1,7 @@
 mod meaning;
+mod vision;
 pub use meaning::{SemanticAction, SemanticStatus};
+pub use vision::VisualStatus;
 mod preview;
 pub use preview::{MediaChunk, Preview, PreviewRequest, Section};
 mod recognition;
@@ -43,6 +45,7 @@ pub struct Location {
 #[derive(Debug, Serialize)]
 pub struct Snapshot {
     pub semantic: SemanticStatus,
+    pub visual: VisualStatus,
     pub ocr: OcrStatus,
     pub pdf: Upgrade,
     pub preview: u64,
@@ -74,6 +77,10 @@ pub enum Action {
 pub struct Engine {
     model_file: PathBuf,
     meaning: Arc<meaning::Background>,
+    vision: Arc<meaning::Background<semantic::visual::Clip>>,
+    inference: Mutex<()>,
+    thumbnails: Mutex<()>,
+    interactive: AtomicU64,
     previews: preview::Service,
     ocr: recognition::Background,
     upgrade: Mutex<Upgrade>,
@@ -113,6 +120,10 @@ impl Engine {
         Ok(Self {
             model_file,
             meaning: Default::default(),
+            vision: Default::default(),
+            inference: Default::default(),
+            thumbnails: Default::default(),
+            interactive: Default::default(),
             previews: Default::default(),
             reader: Mutex::new(Database::reader(&file)?),
             upgrade: Default::default(),
@@ -160,6 +171,7 @@ impl Engine {
             |r| {
                 Ok(Snapshot {
                     semantic: meaning::status(c)?,
+                    visual: vision::status(c)?,
                     ocr: recognition::status(c)?,
                     pdf: *self.upgrade.lock().unwrap(),
                     updates: *self.updates.lock().unwrap(),
@@ -265,6 +277,10 @@ impl Engine {
         if stop_ocr {
             recognition::disable(&tx)?;
         }
+        let stop_vision = !images && vision::status(&tx)?.state != "Off";
+        if stop_vision {
+            vision::disable(&tx)?;
+        }
         if images != old {
             tx.execute_batch("UPDATE locations SET live_epoch=live_epoch+1 WHERE enabled;
              UPDATE locations SET generation=generation+1,state='Queued',processed=0,changed=0,errors=0 WHERE enabled AND state='Indexing'")?;
@@ -277,6 +293,9 @@ impl Engine {
             (theme, cap, rules, images),
         )?;
         tx.commit()?;
+        if stop_vision {
+            self.vision.configure(false, false)?;
+        }
         if stop_semantic {
             self.meaning.configure(false, false)?;
         }
@@ -294,6 +313,7 @@ impl Engine {
         self.signal();
         self.ocr.wake();
         self.meaning.wake();
+        self.vision.wake();
         Ok(())
     }
     fn signal(&self) {
@@ -314,6 +334,7 @@ impl Engine {
             Action::Remove => "DELETE FROM locations WHERE id=?",
             Action::Disable => {
                 tx.execute("DELETE FROM ocr_roots WHERE location=?", [id])?;
+                tx.execute("DELETE FROM visual_roots WHERE location=?", [id])?;
                 tx.execute("DELETE FROM sem_roots WHERE location=?", [id])?;
                 tx.execute("DELETE FROM links WHERE location=?", [id])?;
                 "UPDATE locations SET enabled=0,live=0,live_epoch=live_epoch+1,state='Cancelled',generation=generation+1 WHERE id=?"
@@ -342,6 +363,7 @@ impl Engine {
         self.signal();
         self.ocr.wake();
         self.meaning.wake();
+        self.vision.wake();
         Ok(())
     }
     pub fn extensions(&self) -> Result<Vec<String>> {
@@ -373,6 +395,18 @@ impl Engine {
         self.run_search(serial, q)
     }
     fn run_search(&self, serial: u64, q: &Query) -> Result<Page, String> {
+        self.interactive.fetch_add(1, Ordering::AcqRel);
+        let result = self.dispatch_query(serial, q);
+        self.interactive.fetch_sub(1, Ordering::AcqRel);
+        result
+    }
+    fn dispatch_query(&self, serial: u64, q: &Query) -> std::result::Result<Page, String> {
+        if q.visual && q.semantic || q.similar.is_some() && !q.visual {
+            return Err("Choose a single search mode.".into());
+        }
+        if q.visual {
+            return self.visual_query(serial, q);
+        }
         if q.semantic {
             return self.semantic_search(serial, q);
         }
@@ -383,7 +417,18 @@ impl Engine {
         }
         db.connection()
             .progress_handler(1000, Some(move || latest.load(Ordering::Acquire) != serial));
-        let result = db.search(q);
+        let result = db.search(q).and_then(|mut page|{
+            if self.vision.slot.lock().unwrap().active && page.rows.iter().any(|h|h.category=="image"){
+                let ids=page.rows.iter().map(|h|h.id.to_string()).collect::<Vec<_>>().join(",");
+                let mut stmt=db.connection().prepare(&format!("SELECT file,job FROM visual_jobs WHERE file IN ({ids}) AND embedding IS NOT NULL")).map_err(|_|"Visual lookup unavailable")?;
+                let mut rows=stmt.query([]).map_err(|_|"Cancelled")?;
+                while let Some(row)=rows.next().map_err(|_|"Cancelled")?{
+                    let id:i64=row.get(0).map_err(|_|"Visual lookup unavailable")?;
+                    if let Some(hit)=page.rows.iter_mut().find(|hit|hit.id==id){hit.visual_job=row.get(1).ok();}
+                }
+            }
+            Ok(page)
+        });
         db.connection().progress_handler(0, None::<fn() -> bool>);
         result
     }
@@ -397,6 +442,7 @@ impl Engine {
         self.db.lock().unwrap().connection().execute("UPDATE locations SET generation=generation+1,state='Interrupted' WHERE state IN ('Queued','Indexing','Cancelling')",[])?;
         self.signal();
         self.ocr.close();
+        self.vision.close();
         self.meaning.close();
         self.cancel_search();
         Ok(())
@@ -459,6 +505,7 @@ impl Engine {
             };
             self.ocr.wake();
             self.meaning.wake();
+            self.vision.wake();
             if let Err(e) = result {
                 self.db.lock().unwrap().connection().execute(
                     "UPDATE locations SET state='Interrupted' WHERE id=? AND generation=?",

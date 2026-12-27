@@ -58,10 +58,10 @@ struct Cached {
 pub(super) struct Source {
     id: i64,
     pub(super) path: PathBuf,
-    identity: String,
+    pub(super) identity: String,
     stamp: i64,
-    size: u64,
-    status: String,
+    pub(super) size: u64,
+    pub(super) status: String,
     ext: String,
     cap: usize,
 }
@@ -87,7 +87,7 @@ impl Service {
         *lease = None;
         self.clear();
     }
-    fn remember(&self, key: Source, edge: u32, frame: &[u8]) {
+    pub(super) fn remember(&self, key: Source, edge: u32, frame: &[u8]) {
         if frame.len() > CACHE || !key.status.starts_with("IMG1|") {
             return;
         }
@@ -105,7 +105,7 @@ impl Service {
             frame: frame.to_vec(),
         });
     }
-    fn lookup(&self, key: &Source, edge: u32) -> Option<Vec<u8>> {
+    pub(super) fn lookup(&self, key: &Source, edge: u32) -> Option<Vec<u8>> {
         let mut cache = self.cache.lock().unwrap();
         let i = cache.iter().position(|v| &v.key == key && v.edge == edge)?;
         let cached = cache.remove(i)?;
@@ -118,11 +118,16 @@ impl Service {
 impl Engine {
     // Authorize against a live, enabled owner. IO is outside the SQLite mutex.
     pub(super) fn preview_source(&self, id: i64) -> Result<Source> {
+        self.authorized_source(id, None)
+    }
+    pub(super) fn authorized_source(&self, id: i64, visual_job: Option<i64>) -> Result<Source> {
         let record = || {
             self.db.lock().unwrap().connection().prepare_cached(
             "SELECT f.path,f.identity,f.stamp,f.size,f.status,f.ext,s.cap,l.id,l.generation,l.root,l.anchor,s.exclusions,s.images
              FROM files f JOIN links k ON f.id=k.file JOIN locations l ON l.id=k.location CROSS JOIN settings s
-             WHERE l.enabled AND f.id=? ORDER BY length(l.root) DESC,l.id LIMIT 1")?.query_row([id],|r|{
+             WHERE l.enabled AND f.id=?1 AND (?2 IS NULL OR (
+                EXISTS(SELECT 1 FROM visual_owners WHERE location=l.id AND file=f.id)
+                AND EXISTS(SELECT 1 FROM visual_jobs WHERE file=f.id AND job=?2))) ORDER BY length(l.root) DESC,l.id LIMIT 1")?.query_row((id,visual_job),|r|{
                 let source=Source{id,path:path(r.get(0)?),identity:r.get(1)?,stamp:r.get(2)?,size:r.get(3)?,status:r.get(4)?,ext:r.get(5)?,cap:r.get(6)?};
                 let spec=live::Spec{id:r.get(7)?,epoch:r.get(8)?,root:path(r.get(9)?),anchor:r.get(10)?,cap:source.cap,
                     rules:r.get(11)?,images:r.get(12)?,data:self.file.parent().unwrap().into()};

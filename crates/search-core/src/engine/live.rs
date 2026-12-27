@@ -137,6 +137,7 @@ impl Engine {
             .map_err(|_| Error::InvalidQuery)?;
         self.start_recognition()?;
         self.start_meaning()?;
+        self.start_vision()?;
         self.refresh_live()
     }
     pub(super) fn notify_ocr(&self) {
