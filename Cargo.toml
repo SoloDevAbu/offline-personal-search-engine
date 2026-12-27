@@ -45,3 +45,8 @@ opt-level = "s"
 opt-level = 2
 [profile.release.package.tesseroxide]
 opt-level = "s"
+
+[profile.dev.package.semantic]
+opt-level = 3
+[profile.dev.package.matrixmultiply]
+opt-level = 3

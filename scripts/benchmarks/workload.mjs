@@ -17,6 +17,8 @@ run(
   "ocr",
   "--example",
   "preview",
+  "--example",
+  "meaning",
 );
 run(
   process.platform === "win32" ? "python" : "python3",
@@ -41,5 +43,10 @@ run(
 run(
   process.platform === "win32" ? "python" : "python3",
   "scripts/benchmarks/preview.py",
+  process.argv[2],
+);
+run(
+  process.platform === "win32" ? "python" : "python3",
+  "scripts/benchmarks/meaning.py",
   process.argv[2],
 );

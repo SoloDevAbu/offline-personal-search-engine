@@ -12,3 +12,4 @@
 *.tiff binary
 *.gif binary
 *.traineddata binary
+*.q8 binary

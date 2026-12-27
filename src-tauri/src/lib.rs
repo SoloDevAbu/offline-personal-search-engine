@@ -43,6 +43,35 @@ fn upgrade(app: &tauri::AppHandle) {
     });
 }
 #[tauri::command]
+async fn semantic_bytes(app: tauri::AppHandle) -> CommandResult<u64> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Index>()
+            .semantic_bytes()
+            .map_err(|_| "Cannot measure semantic storage".into())
+    })
+    .await
+    .map_err(|_| "Measurement failed")?
+}
+#[tauri::command]
+async fn semantic_control(
+    app: tauri::AppHandle,
+    request: search_core::SemanticAction,
+) -> CommandResult<Snapshot> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let e = app.state::<Index>();
+        e.inner()
+            .semantic_control(request)
+            .map_err(|_| "Check the selected folders and text budget.")?;
+        let state = e.snapshot().map_err(|_| "Cannot read index")?;
+        if let Some(channel) = app.state::<Updates>().lock().unwrap().as_ref() {
+            let _ = channel.send(e.snapshot().map_err(|_| "Cannot read index")?);
+        }
+        Ok(state)
+    })
+    .await
+    .map_err(|_| "Semantic search settings failed")?
+}
+#[tauri::command]
 async fn ocr_control(
     app: tauri::AppHandle,
     request: search_core::OcrAction,
@@ -381,13 +410,17 @@ fn operate(index: &Engine, id: i64, action: &str) -> CommandResult<String> {
 
 #[cfg(feature = "probe")]
 #[tauri::command]
-async fn probe_folder(app: tauri::AppHandle) -> CommandResult<bool> {
+async fn probe_folder(app: tauri::AppHandle, policies: Option<bool>) -> CommandResult<bool> {
     let Some(dir) = std::env::var_os("OFFLINE_SEARCH_FIXTURE") else {
         return Ok(false);
     };
     let engine = app.state::<Index>();
     engine
-        .add(&PathBuf::from(dir))
+        .add(&if policies == Some(true) {
+            PathBuf::from(dir).with_file_name("Policies")
+        } else {
+            PathBuf::from(dir)
+        })
         .map_err(|_| "fixture unavailable")?;
     launch(&app)?;
     Ok(true)
@@ -523,6 +556,8 @@ pub fn run() {
         connect,
         pdf_control,
         ocr_control,
+        semantic_control,
+        semantic_bytes,
         preview::load_preview,
         preview::read_clip,
         preview::close_preview,
@@ -548,6 +583,8 @@ pub fn run() {
         connect,
         pdf_control,
         ocr_control,
+        semantic_control,
+        semantic_bytes,
         preview::load_preview,
         preview::read_clip,
         preview::close_preview,

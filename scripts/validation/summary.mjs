@@ -93,6 +93,8 @@ row("Dates during scan", search?.physical?.dateDuring);
 row("Date cancellation", search?.physical?.dateCancel);
 for (const tier of search?.tiers ?? []) {
   row(String(tier.count), tier);
+  row("Semantic " + tier.count, tier.semanticMs);
+  row("Retrieval " + tier.count, tier.semanticMs?.retrieval);
   for (const label of [
     "month",
     "monthStructured",
@@ -121,6 +123,7 @@ for (const tier of search?.tiers ?? []) {
 }
 row("OCR accuracy", read("ocr-accuracy"));
 row("OCR", read("ocr"));
+row("Semantic", read("semantic"));
 row("Preview", read("preview"));
 const visible = read("preview-visible");
 row("Preview visible", visible);

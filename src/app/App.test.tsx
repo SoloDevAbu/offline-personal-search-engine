@@ -9,7 +9,7 @@ const info = {
   version: "1",
   platform: "linux",
   arch: "arm",
-  sqlite: 5,
+  sqlite: 6,
   fts5: true,
 };
 const state: Snapshot = {
@@ -735,4 +735,97 @@ it("keeps date choices and the reference across pages and live refreshes", async
   expect(field.value).toBe(text);
   await u.click(screen.getByText("Restore interpretation"));
   await screen.findByLabelText("Remove PowerPoint presentations");
+});
+it("requires a folder choice and keeps the dated description across search modes", async () => {
+  const u = userEvent.setup();
+  let status = {
+    ...indexed,
+    semantic: {
+      state: "Off",
+      revision: 0,
+      roots: [] as number[],
+      pending: 0,
+      completed: 0,
+      chunks: 0,
+      discovering: false,
+    },
+  };
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "diagnostics") return info;
+    if (name === "connect") return status;
+    if (name === "semantic_control") {
+      status = {
+        ...status,
+        sequence: 1,
+        semantic: {
+          ...status.semantic,
+          state: "Ready",
+          roots: [1],
+          completed: 1,
+          chunks: 2,
+        },
+      };
+      return status;
+    }
+    if (name === "search") {
+      const q = (args as { query: { semantic?: boolean } }).query;
+      if (q.semantic)
+        return {
+          ...page,
+          rows: [
+            {
+              ...page.rows[0],
+              snippet: "Payroll and salaries",
+              matched: "Payroll",
+              similarity: 0.61,
+            },
+          ],
+          interpretation: {
+            reference: Math.floor(Date.now() / 1000),
+            next: Math.floor(Date.now() / 1000) + 3600,
+            chips: [
+              {
+                index: 0,
+                label: "Modified · Nov 2025",
+                from: "2025-11-01",
+                to: "2025-11-30",
+              },
+            ],
+          },
+        };
+      return page;
+    }
+    return indexed;
+  });
+  render(<App />);
+  await u.click(await screen.findByLabelText("Settings"));
+  await u.click(screen.getByText("Enable semantic indexing"));
+  await screen.findByText("Choose at least one enabled folder.");
+  const checkbox = document.querySelector<HTMLInputElement>(
+    ".semantic-settings input",
+  )!;
+  expect(checkbox.checked).toBe(false);
+  await u.click(checkbox);
+  await u.click(screen.getByText("Enable semantic indexing"));
+  await screen.findByText("Pause semantic indexing");
+  expect(invoke).toHaveBeenCalledWith("semantic_control", {
+    request: { action: "Enable", roots: [1] },
+  });
+  await u.click(screen.getByLabelText("All Files"));
+  const mode = screen.getByLabelText("Search mode") as HTMLSelectElement;
+  expect(mode.value).toBe("keyword");
+  const input = screen.getByLabelText("Search files") as HTMLInputElement;
+  const text = "employee compensation ext:pdf from last month";
+  await u.type(input, text);
+  await u.selectOptions(mode, "semantic");
+  await screen.findByText(/0.61 cosine similarity/);
+  expect(screen.getByLabelText(/Adjust Modified/)).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith("search", {
+    query: expect.objectContaining({ text, semantic: true }),
+  });
+  await u.selectOptions(mode, "keyword");
+  await waitFor(() =>
+    expect(screen.queryByText(/cosine similarity/)).toBeNull(),
+  );
+  expect(input.value).toBe(text);
 });

@@ -4,8 +4,9 @@ use std::{path::Path, time::Duration};
 pub mod images;
 pub mod office;
 pub mod search;
+pub const SEMANTIC_ENABLED: &str = include_str!("semantic_enabled.sql");
 pub const OCR_ENABLED: &str = include_str!("ocr_enabled.sql");
-pub const VERSION: i64 = 5;
+pub const VERSION: i64 = 6;
 #[cfg(feature = "probe")]
 static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 #[cfg(feature = "probe")]
@@ -48,7 +49,7 @@ impl Database {
                 tx.execute_batch(include_str!("live.sql"))?;
             }
             2 => tx.execute_batch(include_str!("live.sql"))?,
-            3 | 4 | VERSION => (),
+            3 | 4 | 5 | VERSION => (),
             _ => return Err(Error::InvalidQuery),
         }
         if old < 4 {
@@ -56,6 +57,9 @@ impl Database {
         }
         if old < 5 {
             tx.execute_batch(include_str!("ocr.sql"))?;
+        }
+        if old < 6 {
+            tx.execute_batch(include_str!("semantic.sql"))?;
         }
         tx.commit()?;
         Ok(Self::track(db))

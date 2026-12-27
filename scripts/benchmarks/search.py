@@ -117,6 +117,7 @@ for size in sizes:
                 except sqlite3.OperationalError:
                     tier["indexBytes"] = None
             con.close()
+            tier["semanticMs"]=run("vectors",working,size,3 if sys.argv[1]=="smoke" else 16)
             target={100000:50,1000000:150}.get(size)
             if target:
                 tier["targetMisses"]=[k for k,v in tier["searchMs"].items() if isinstance(v,dict) and v["p95"]>=target]

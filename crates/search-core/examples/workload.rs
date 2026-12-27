@@ -618,6 +618,63 @@ fn dates(file: &Path, times: usize) {
     }
 }
 
+// Independent, reproducible vector distribution. Keep retrieval cost separate
+// from inference and add postings only to the disposable working database.
+fn vectors(file: &Path, n: usize, times: usize) {
+    let mut db = Database::open(file).unwrap();
+    db.connection()
+        .execute(
+            "UPDATE sem_config SET state='Running',profile=?",
+            [semantic::PROFILE],
+        )
+        .unwrap();
+    db.connection()
+        .execute("INSERT INTO sem_roots VALUES(1)", [])
+        .unwrap();
+    let t = Instant::now();
+    let mut seed = 5317u32;
+    let mut targets = vec![];
+    for first in (1..=n).step_by(5120) {
+        let tx = db.transaction().unwrap();
+        for id in (first..=(first + 5119).min(n)).step_by(10) {
+            tx.prepare_cached("INSERT INTO sem_jobs(file,ocr) VALUES(?,0)")
+                .unwrap()
+                .execute([id])
+                .unwrap();
+            let job = tx.last_insert_rowid();
+            for (start, end) in [(0, 7), (8, 13)] {
+                let vector = std::array::from_fn(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    seed as u8
+                });
+                storage::search::store_vector(&tx, job, start, end, &vector).unwrap();
+                if start == 0 && (id - 1) % ((n / times / 10) * 10) == 0 && targets.len() < times {
+                    targets.push((id, vector));
+                }
+            }
+        }
+        tx.commit().unwrap();
+    }
+    println!("vectorBuildMs {}", t.elapsed().as_secs_f64() * 1e3);
+    let mut latency = vec![];
+    for (id, vector) in targets {
+        let query = storage::search::semantic_prompt(&Query {
+            text: "example ext:txt".into(),
+            semantic: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let results = query.search(&db, &vector, 0, &|| false).unwrap();
+        assert_eq!(results.rows[0].id, id as i64);
+        latency.push(results.ms);
+    }
+    series("retrieval", &latency);
+    let bytes:i64=db.connection().query_row("SELECT sum(pgsize) FROM dbstat WHERE aggregate=1 AND (name GLOB 'sem_*' OR name GLOB 'sqlite_autoindex_sem_*')",[],|r|r.get(0)).unwrap();
+    println!("vectorBytes {bytes}");
+}
+
 fn main() {
     let args: Vec<_> = env::args().collect();
     match args[1].as_str() {
@@ -632,6 +689,11 @@ fn main() {
             args[1] == "repeat",
         ),
         "advanced" => advanced(
+            Path::new(&args[2]),
+            args[3].parse().unwrap(),
+            args[4].parse().unwrap(),
+        ),
+        "vectors" => vectors(
             Path::new(&args[2]),
             args[3].parse().unwrap(),
             args[4].parse().unwrap(),

@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+semantic = { path = "../semantic" }
 serde = { version = "1", features = ["derive"] }
 storage = { path = "../storage" }
 walkdir = "2"

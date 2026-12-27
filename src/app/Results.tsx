@@ -63,6 +63,7 @@ function highlight(text: string, match: RegExp | null) {
     : text;
 }
 export const Results = memo(function Results({
+  semantic,
   text,
   category,
   suggest,
@@ -73,6 +74,7 @@ export const Results = memo(function Results({
 }: {
   text: string;
   category: string;
+  semantic?: boolean;
   searchFor: (q: string) => void;
   suggest: (h?: Hint) => void;
   revision: string;
@@ -227,8 +229,15 @@ export const Results = memo(function Results({
     },
   );
   useEffect(() => {
-    const key = JSON.stringify([query, scope, sort, offset]);
+    const key = JSON.stringify([query, scope, sort, offset, semantic]);
     const refresh = displayed.current === key;
+    if (semantic && !text.trim()) {
+      setPage(undefined);
+      setError("");
+      setBusy(false);
+      displayed.current = "";
+      return;
+    }
     const now = performance.now();
     // Coalesce a typing burst. Navigation and a first input need less delay.
     const delay = refresh
@@ -246,42 +255,64 @@ export const Results = memo(function Results({
     let stale = false;
     let active = false;
     const request = ++requestId;
-    const timer = setTimeout(() => {
-      active = true;
-      if (import.meta.env.MODE === "probe") performance.mark("dispatch");
-      const dates =
-        reference.current !== undefined || choices
-          ? { dates: { reference: reference.current, ...choices } }
-          : {};
-      invoke<Page>("search", {
-        query: { text: query, scope, sort, offset, request, ...dates },
-      })
-        .then((result) => {
-          active = false;
-          if (stale) return;
-          if (import.meta.env.MODE === "probe") performance.mark("reply");
-          receive(result, key, refresh);
+    const timer = setTimeout(
+      () => {
+        active = true;
+        if (import.meta.env.MODE === "probe") performance.mark("dispatch");
+        const dates =
+          reference.current !== undefined || choices
+            ? { dates: { reference: reference.current, ...choices } }
+            : {};
+        invoke<Page>("search", {
+          query: {
+            text: query,
+            scope,
+            sort,
+            offset,
+            request,
+            ...(semantic ? { semantic: true } : {}),
+            ...dates,
+          },
         })
-        .catch((e) => {
-          active = false;
-          if (!stale) {
-            displayed.current = "";
-            suggest(undefined);
-            setPage(undefined);
-            setBusy(false);
-            setError(message(e));
-          }
-        });
-    }, delay);
+          .then((result) => {
+            active = false;
+            if (stale) return;
+            if (import.meta.env.MODE === "probe") performance.mark("reply");
+            receive(result, key, refresh);
+          })
+          .catch((e) => {
+            active = false;
+            if (!stale) {
+              displayed.current = "";
+              suggest(undefined);
+              setPage(undefined);
+              setBusy(false);
+              setError(message(e));
+            }
+          });
+      },
+      semantic && !refresh ? 160 : delay,
+    );
     return () => {
       stale = true;
       clearTimeout(timer);
       if (active) void invoke("cancel_search", { request }).catch(() => {});
     };
-  }, [query, scope, sort, offset, revision, suggest, choices, clock, text]);
+  }, [
+    query,
+    scope,
+    sort,
+    offset,
+    revision,
+    suggest,
+    choices,
+    clock,
+    text,
+    semantic,
+  ]);
   useEffect(() => {
     setOffset(0);
-  }, [text, category]);
+  }, [text, category, semantic]);
   const searchColor = useLatestCallback((color: string) =>
     change({ ...advanced, color, dominant: false }, filter),
   );
@@ -445,7 +476,7 @@ export const Results = memo(function Results({
     >
       {!busy && (
         <Preview
-          key={JSON.stringify([current.id, query, scope])}
+          key={JSON.stringify([current.id, query, scope, semantic])}
           hit={current}
           navigation={navigation}
           large={large}
@@ -521,6 +552,7 @@ export const Results = memo(function Results({
           ?
         </button>
         <select
+          disabled={semantic && sort === "relevance"}
           aria-label="Sort"
           value={sort}
           onChange={(e) => {
@@ -606,7 +638,11 @@ export const Results = memo(function Results({
           </div>
           {!busy && !page?.rows.length && !error && (
             <p className="empty">
-              No matching files. Try another term or filter.
+              {semantic
+                ? text.trim()
+                  ? "No related indexed passages found. Check the filters or indexing progress in Settings."
+                  : "Describe a topic in English. Try getting my money back to find refund policies."
+                : "No matching files. Try another term or filter."}
             </p>
           )}
           <div
@@ -782,6 +818,7 @@ const Row = memo(function Row({
         {h.image && !h.snippet && <ImageLine p={h.image} />}
         {h.snippet && (
           <small>
+            {h.similarity !== undefined && <b>Semantic · </b>}
             {h.ocrMatch && <b>OCR · </b>}
             {(h.location || h.page) && <b>{h.location ?? pageLabel(h)} · </b>}
             {excerpt(h, match)}
@@ -837,6 +874,17 @@ const Inspector = memo(function Inspector({
           <Icon name={large ? "close" : "expand"} />
         </button>
       </section>
+      {current.similarity !== undefined && (
+        <div className="semantic-explanation">
+          <strong>
+            Related passage · {current.similarity.toFixed(2)} cosine similarity
+          </strong>
+          <small>
+            Closest indexed passage in this file by meaning. Words may differ.
+          </small>
+          <p>{excerpt(current, null)}</p>
+        </div>
+      )}
       {children}
       <section className="action-bar" role="group" aria-label="File actions">
         <Toolbar

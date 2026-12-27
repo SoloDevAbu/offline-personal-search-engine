@@ -239,6 +239,7 @@ impl Work<'_> {
         }
         tx.commit()?;
         self.engine.bump(changed);
+        self.engine.meaning.wake();
         if changed[1] || changed[2] {
             self.engine.ocr.wake();
         }

@@ -273,7 +273,7 @@ pub(super) fn interpret<T: TimeZone>(
         out.push(token);
         i += 1;
     }
-    if terms > 8 {
+    if !q.semantic && terms > 8 {
         return Err("Use up to eight search terms".into());
     }
     if atoms > 24 {

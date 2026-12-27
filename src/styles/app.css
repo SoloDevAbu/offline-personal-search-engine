@@ -818,13 +818,13 @@ i.pdf:is(.DOCX, .XLSX, .PPTX) {
   display: none;
 }
 
-.ocr-settings fieldset {
+:is(.ocr-settings, .semantic-settings) fieldset {
   border: var(--line);
   margin: 12px 0;
   border-radius: 8px;
   min-width: 0;
 }
-.ocr-settings label {
+:is(.ocr-settings, .semantic-settings) label {
   justify-content: flex-start;
   display: flex;
   align-items: center;
@@ -832,12 +832,12 @@ i.pdf:is(.DOCX, .XLSX, .PPTX) {
   overflow-wrap: anywhere;
   margin: 6px 0;
 }
-.ocr-settings input[type="checkbox"] {
+:is(.ocr-settings, .semantic-settings) input[type="checkbox"] {
   width: 16px;
   height: 16px;
   flex: none;
 }
-.ocr-settings .buttons {
+:is(.ocr-settings, .semantic-settings) .buttons {
   flex-wrap: wrap;
 }
 .ocr-details {
@@ -894,4 +894,33 @@ i.pdf:is(.DOCX, .XLSX, .PPTX) {
   flex-basis: 100%;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+.search-mode {
+  font-size: 13px;
+  max-width: 126px;
+  color: var(--green);
+  background: var(--tint);
+  border: none;
+}
+.semantic-explanation {
+  padding: 10px;
+  background: var(--tint);
+  border-radius: 8px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.semantic-explanation p {
+  margin: 6px 0;
+  max-height: 6em;
+  overflow: auto;
+}
+@media (max-width: 650px) {
+  .search-mode {
+    max-width: 85px;
+  }
+  .search:has(.search-mode) kbd {
+    display: none;
+  }
 }

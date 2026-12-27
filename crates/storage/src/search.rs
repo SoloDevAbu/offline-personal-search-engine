@@ -1,3 +1,5 @@
+mod meaning;
+pub use meaning::{Meaning, semantic_prompt, store_vector};
 mod parser;
 mod plan;
 mod suggest;
@@ -10,6 +12,8 @@ use std::time::Instant;
 
 #[derive(Serialize, Debug)]
 pub struct Hit {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub similarity: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<crate::images::Photo>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -41,6 +45,8 @@ pub struct Hit {
 }
 #[derive(Deserialize, Default, Clone, Debug)]
 pub struct Query {
+    #[serde(default)]
+    pub semantic: bool,
     pub text: String,
     #[serde(default)]
     pub scope: Scope,
@@ -232,39 +238,7 @@ impl Database {
             let mut rows = stmt.query(params_from_iter(args))?;
             let mut hits = Vec::new();
             while let Some(row) = rows.next()? {
-                let p = path(row.get(1)?);
-                let id = row.get(0)?;
-                let raw: String = row.get(6)?;
-                let (pages, units, status) = document_status(&raw);
-                hits.push(Hit {
-                    image: None,
-                    ocr: None,
-                    ocr_match: false,
-                    id,
-                    path: p.to_string_lossy().into_owned(),
-                    name: p
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
-                    parent: p
-                        .parent()
-                        .unwrap_or(std::path::Path::new(""))
-                        .to_string_lossy()
-                        .into_owned(),
-                    category: row.get(2)?,
-                    size: row.get(3)?,
-                    created: row.get(4)?,
-                    modified: row.get(5)?,
-                    status: status.to_owned(),
-                    pages,
-                    units,
-                    location: None,
-                    page: None,
-                    through: None,
-                    matched: None,
-                    snippet: None,
-                })
+                hits.push(read_hit(row)?);
             }
             crate::images::load(&tx, &mut hits)?;
             // Retrieve all snippets in a single page-bounded FTS statement.
@@ -516,4 +490,41 @@ fn recognized_hits(
 #[doc(hidden)]
 pub fn interpret_dates(q: &Query) -> Result<Option<Interpretation>, String> {
     parser::parse(q).map(|v| v.1)
+}
+
+fn read_hit(row: &rusqlite::Row<'_>) -> rusqlite::Result<Hit> {
+    let p = path(row.get(1)?);
+    let id = row.get(0)?;
+    let raw: String = row.get(6)?;
+    let (pages, units, status) = document_status(&raw);
+    Ok(Hit {
+        similarity: None,
+        image: None,
+        ocr: None,
+        ocr_match: false,
+        id,
+        path: p.to_string_lossy().into_owned(),
+        name: p
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+        parent: p
+            .parent()
+            .unwrap_or(std::path::Path::new(""))
+            .to_string_lossy()
+            .into_owned(),
+        category: row.get(2)?,
+        size: row.get(3)?,
+        created: row.get(4)?,
+        modified: row.get(5)?,
+        status: status.to_owned(),
+        pages,
+        units,
+        location: None,
+        page: None,
+        through: None,
+        matched: None,
+        snippet: None,
+    })
 }
