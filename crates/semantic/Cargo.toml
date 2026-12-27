@@ -1,0 +1,10 @@
+[package]
+name = "semantic"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+matrixmultiply = {version="=0.3.11",default-features=false,features=["std"]}
+unicode-normalization = "=0.1.26"
+sha2 = "0.11"

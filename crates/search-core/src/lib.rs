@@ -64,3 +64,31 @@ mod photos;
 
 pub mod ocr;
 mod process;
+
+pub fn model_path() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let root = if cfg!(target_os = "macos") && dir.ends_with("Contents/MacOS") {
+        dir.parent()?.join("Resources")
+    } else {
+        dir.to_owned()
+    };
+    Some(root.join(semantic::FILE))
+}
+
+pub fn check_semantic_model() -> bool {
+    let Some(model) = model_path().and_then(|p| semantic::Model::load(&p).ok()) else {
+        return false;
+    };
+    let encode = |s| model.embed(s, &|| false);
+    match (
+        encode("employee compensation"),
+        encode("staff salaries and payroll benefits"),
+        encode("lemon cake recipe"),
+    ) {
+        (Some(q), Some(a), Some(b)) => {
+            semantic::similarity(&q, &a) > semantic::similarity(&q, &b) + 0.15
+        }
+        _ => false,
+    }
+}

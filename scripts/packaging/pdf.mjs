@@ -13,12 +13,15 @@ if (resources) {
     "OFFICE-NOTICES.txt",
     "IMAGE-NOTICES.txt",
     "OCR-NOTICES.txt",
+    "SEMANTIC-NOTICES.txt",
   ])
     assert.deepEqual(
       fs.readFileSync(path.join(resources, notice)),
       fs.readFileSync("src-tauri/" + notice),
     );
 }
+assert.deepEqual(fs.readFileSync(path.join(resources ?? path.dirname(binary),"minilm.q8")),fs.readFileSync("src-tauri/minilm.q8"));
+execFileSync(path.resolve(binary),["--check-semantic-model"],{windowsHide:true,timeout:30000});
 const extract = (name) =>
   execFileSync(path.resolve(binary), ["--offline-pdf-worker", "262144"], {
     input: fs.readFileSync("fixtures/pdf/" + name + ".pdf"),
