@@ -392,6 +392,13 @@ export function Help() {
         Use modified: or created: with today, yesterday, week, month or calendar
         dates. Use &lt;, &lt;=, &gt;, &gt;= or .. for ranges.
       </p>
+      <p>
+        Choose Semantic after enabling folders in Settings. Use one English
+        description and metadata filters with Everything and relevance. Quote
+        names of dates to keep them in the description. Use Keywords for Boolean
+        text or an explicit content scope.
+      </p>
+      <code>employee compensation ext:pdf from last month</code>
       <code>presentations edited last Tuesday</code>
       <code>(invoice OR receipt) from last week</code>
       <code>PDFs created yesterday after 5 PM</code>

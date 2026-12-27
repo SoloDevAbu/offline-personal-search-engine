@@ -64,11 +64,13 @@ function completeDate(text: string) {
 }
 
 export function SearchInput({
+  semantic,
   input,
   text,
   change,
   hint,
 }: {
+  semantic?: boolean;
   input: RefObject<HTMLInputElement | null>;
   text: string;
   change: (v: string) => void;
@@ -164,7 +166,11 @@ export function SearchInput({
       <input
         ref={input}
         aria-label="Search files"
-        placeholder="Search filenames and contents…"
+        placeholder={
+          semantic
+            ? "Describe the passage you need…"
+            : "Search filenames and contents…"
+        }
         value={text}
         autoComplete="off"
         spellCheck={false}

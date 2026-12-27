@@ -1,3 +1,4 @@
+import { SemanticSettings } from "./SemanticSettings";
 import { OcrSettings } from "./OcrSettings";
 import { useCallback, useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -56,9 +57,13 @@ export default function App() {
   const [error, fail] = useState("");
   const [view, show] = useState("All Files");
   const [hint, setHint] = useState<Hint>();
+  const [meaning, mode] = useState(false);
+  const available = !!state?.semantic && state.semantic.state !== "Off";
+  const semantic = meaning && available;
   const [text, setText] = useState("");
   const searchFor = useCallback((query: string) => {
     setHint(undefined);
+    mode(false);
     setText(query);
     show("All Files");
     input.current?.focus();
@@ -87,7 +92,7 @@ export default function App() {
     try {
       const { data, ipc } = await check();
       setInfo(data);
-      if (data.fts5 && data.sqlite === 5) capture(ipc);
+      if (data.fts5 && data.sqlite === 6) capture(ipc);
     } catch (e) {
       fail(
         ["Directory", "SQLite", "Fts5", "Shutdown"].includes(String(e))
@@ -202,7 +207,35 @@ export default function App() {
         <header>
           <div className="search">
             <Icon name="search" />
+            {state?.semantic && !welcome && (
+              <select
+                className="search-mode"
+                aria-label="Search mode"
+                value={semantic ? "semantic" : "keyword"}
+                onChange={(e) => {
+                  if (e.target.value === "semantic" && !available) {
+                    show("Settings");
+                    requestAnimationFrame(() =>
+                      document
+                        .querySelector(".semantic-settings")
+                        ?.scrollIntoView({ block: "center" }),
+                    );
+                    return;
+                  }
+                  mode(e.target.value === "semantic");
+                  setHint(undefined);
+                  if (group < 0) show("All Files");
+                  input.current?.focus();
+                }}
+              >
+                <option value="keyword">Keywords</option>
+                <option value="semantic">
+                  {available ? "Semantic" : "Semantic…"}
+                </option>
+              </select>
+            )}
             <SearchInput
+              semantic={semantic}
               input={input}
               text={text}
               hint={hint}
@@ -480,6 +513,16 @@ export default function App() {
                 </div>
               </form>
             )}
+            {state?.semantic && (
+              <SemanticSettings
+                state={state}
+                busy={waiting}
+                send={(request) => {
+                  if (request.action === "Clear") mode(false);
+                  void command("semantic_control", { request });
+                }}
+              />
+            )}
             {state?.ocr && (
               <OcrSettings
                 state={state}
@@ -497,7 +540,7 @@ export default function App() {
               <div className="health" key={label}>
                 {label}
                 <b>
-                  {[true, !!info, info?.sqlite === 5, info?.fts5][i]
+                  {[true, !!info, info?.sqlite === 6, info?.fts5][i]
                     ? "✓ Ready"
                     : checking
                       ? "Checking…"
@@ -512,11 +555,13 @@ export default function App() {
         ) : (
           <Locations.Provider value={state?.locations ?? []}>
             <Results
+              semantic={semantic}
               text={text}
               category={group > 0 ? "type:" + categories[group] : ""}
               suggest={setHint}
               searchFor={searchFor}
               revision={
+                (semantic ? "s" + state?.semantic?.revision + "|" : "") +
                 (state?.updates?.[group] ?? 0) +
                 "|" +
                 (state?.locations

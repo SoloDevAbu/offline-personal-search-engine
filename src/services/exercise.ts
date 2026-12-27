@@ -364,5 +364,33 @@ async function advanced(field: HTMLInputElement) {
       !matches("Architecture overview"),
   );
   await invoke("ocr_control", { request: { action: "Disable" } });
+  await invoke("probe_folder", { policies: true });
+  click("Settings");
+  await until(
+    () => document.querySelectorAll(".semantic-settings input").length === 2,
+  );
+  const settings = document.querySelector<HTMLElement>(".semantic-settings")!;
+  Array.from(settings.querySelectorAll("label"))
+    .find((l) => l.textContent?.includes("Policies"))!
+    .querySelector("input")!
+    .click();
+  settings.querySelector<HTMLButtonElement>(".primary")!.click();
+  await until(() => settings.textContent?.includes("1 passages"));
+  click("All Files");
+  await until(() => document.querySelector(".list"));
+  const modeSelect = document.querySelector<HTMLSelectElement>(".search-mode")!;
+  modeSelect.value = "semantic";
+  modeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  input(search, "Getting my money back modified December 2025");
+  await until(
+    () =>
+      matches("Customer returns") &&
+      document
+        .querySelector(".semantic-explanation mark")
+        ?.textContent?.includes("Refund") &&
+      document.querySelector(".date-chips"),
+  );
+  await shot("semantic");
+  await invoke("semantic_control", { request: { action: "Clear" } });
   await invoke("frame", { label: "previewEnd" });
 }

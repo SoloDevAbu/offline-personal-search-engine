@@ -91,7 +91,7 @@ def run(first):
                 Path("reports/interaction.json").write_text(json.dumps({"inputToPaintMs":elapsed,"frameMs":frame}))
             elif line.startswith("SHOT "):
                 name = line.split()[1]
-                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan","docx","xlsx","pptx","colors","camera","ocr","scanned","consent","plain","enlarged","audio","video","actions","dates","date-edit"}:
+                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan","docx","xlsx","pptx","colors","camera","ocr","scanned","consent","plain","enlarged","audio","video","actions","dates","date-edit","semantic"}:
                     last_stage = name
                     if sys.platform=="linux":
                         capture(name)
@@ -165,6 +165,11 @@ def main():
                 (fixture/name).write_bytes(archive(parts))
             stamp = datetime(2025,12,15,12).timestamp()
             os.utime(fixture/"Architecture overview.pptx",(stamp, stamp))
+            policies = fixture.with_name("Policies")
+            policies.mkdir()
+            rules = policies / "Customer returns.md"
+            rules.write_text("Refund policy for customer purchases and returns. Reimbursement is issued to the original card.")
+            os.utime(rules,(stamp, stamp))
             pictures={"Coastal tiles.png":"tiles.png","Morning study.jpg":"rotated.jpg","Glaze.png":"gradient.png","Sea glass.png":"alpha.png","Indigo.png":"near.png"}
             for name,source in pictures.items():
                 (fixture/name).write_bytes(Path("fixtures/images",source).read_bytes())
