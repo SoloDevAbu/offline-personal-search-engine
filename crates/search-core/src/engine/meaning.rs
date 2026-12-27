@@ -82,8 +82,11 @@ pub(super) struct Background {
 
 const IDLE: Duration = Duration::from_secs(20);
 impl Background {
-    fn model(&self) -> Result<Arc<Model>> {
+    fn model(&self, epoch: u64) -> Result<Arc<Model>> {
         let mut loaded = self.model.lock().unwrap();
+        if self.epoch.load(Ordering::Acquire) != epoch {
+            return Err(Error::InvalidQuery);
+        }
         let model = if let Some((m, _)) = &*loaded {
             m.clone()
         } else {
@@ -273,6 +276,7 @@ impl Engine {
         let bg = &self.meaning;
         let stop =
             || !bg.running.load(Ordering::Acquire) || bg.epoch.load(Ordering::Acquire) != epoch;
+        let mut source = None;
         let mut notify = Instant::now();
         let reader = Database::reader(&self.file)?;
         while !stop() {
@@ -325,15 +329,20 @@ impl Engine {
             let Some((job, id, ocr, mut pos)) = item else {
                 break;
             };
-            let body:String=reader.connection().query_row("SELECT CASE WHEN ?2 THEN (SELECT body FROM recognized WHERE rowid=?1) ELSE (SELECT body FROM docs WHERE rowid=?1) END
+            // A job ID is never reused. Keep at most one bounded extracted
+            // body between batches instead of rereading it for every window.
+            let body = match source.take() {
+                Some((previous,body)) if previous==job=>body,
+                _=>reader.connection().query_row("SELECT CASE WHEN ?2 THEN (SELECT body FROM recognized WHERE rowid=?1) ELSE (SELECT body FROM docs WHERE rowid=?1) END
        WHERE EXISTS(SELECT 1 FROM sem_sources WHERE file=?1 AND ocr=?2) AND EXISTS(SELECT 1 FROM sem_jobs WHERE job=?3)",
-       (id,ocr,job),|r|r.get(0)).optional()?.unwrap_or_default();
+       (id,ocr,job),|r|r.get::<_,String>(0)).optional()?.unwrap_or_default(),
+            };
             if stop() {
                 break;
             }
             let mut batch = Vec::with_capacity(4);
             if pos < body.len() {
-                let model = bg.model()?;
+                let model = bg.model(epoch)?;
                 for _ in 0..4 {
                     let Some(piece) = model.tokenizer.next(&body, pos) else {
                         pos = body.len();
@@ -362,6 +371,9 @@ impl Engine {
                 (pos, pos >= body.len(), job),
             )? != 0
             {
+                if pos < body.len() {
+                    source = Some((job, body));
+                }
                 for (a, b, v) in batch {
                     storage::search::store_vector(&tx, job, a, b, &v)?;
                 }
@@ -400,7 +412,7 @@ impl Engine {
         bg.querying.store(true, Ordering::Release);
         let result = (|| {
             let model = bg
-                .model()
+                .model(epoch)
                 .map_err(|_| "Semantic model unavailable. Verify the installed resources.")?;
             // Arm idle eviction even when indexing is paused.
             {

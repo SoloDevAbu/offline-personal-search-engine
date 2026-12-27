@@ -8,3 +8,5 @@ publish = false
 matrixmultiply = {version="=0.3.11",default-features=false,features=["std"]}
 unicode-normalization = "=0.1.26"
 sha2 = "0.11"
+memmap2 = "=0.9.12"
+bytemuck = "=1.25.2"

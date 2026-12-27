@@ -201,6 +201,7 @@ markup5ever v0.40.0 MIT OR Apache-2.0
 matrixmultiply v0.3.11 MIT/Apache-2.0
 md-5 v0.11.0 MIT OR Apache-2.0
 memchr v2.8.4 Unlicense OR MIT
+memmap2 v0.9.12 MIT OR Apache-2.0
 memoffset v0.9.1 MIT
 mime v0.3.18 MIT OR Apache-2.0
 miniz_oxide v0.8.9 MIT OR Zlib OR Apache-2.0

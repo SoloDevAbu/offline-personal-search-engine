@@ -1,6 +1,7 @@
 //! Fixed-shape CPU encoder for the single pinned English MiniLM checkpoint.
 //! No executable model graph or user-supplied weights.
 mod tokenizer;
+use memmap2::MmapMut;
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
@@ -35,7 +36,7 @@ pub fn similarity(a: &Vector, b: &Vector) -> f32 {
 
 pub struct Model {
     pub tokenizer: Tokenizer,
-    words: Vec<u8>,
+    words: MmapMut,
     scales: Vec<f32>,
     positions: Vec<f32>,
     norm: Norm,
@@ -56,7 +57,7 @@ struct Norm {
     bias: Vec<f32>,
 }
 struct Linear {
-    weight: Vec<f32>,
+    weight: MmapMut,
     bias: Vec<f32>,
 }
 
@@ -80,9 +81,18 @@ impl<R: Read> Reader<R> {
         let scale = self.floats(output)?;
         let mut bytes = vec![0; input * output];
         self.0.read_exact(&mut bytes)?;
-        let mut weight = Vec::with_capacity(bytes.len());
-        for (row, s) in bytes.chunks_exact(input).zip(scale) {
-            weight.extend(row.iter().map(|v| *v as i8 as f32 * s))
+        // Anonymous pages are released directly to the OS on eviction.
+        // No live mapping of a file that could change after verification.
+        let mut weight = MmapMut::map_anon(bytes.len() * 4)?;
+        let dst: &mut [f32] = bytemuck::cast_slice_mut(&mut weight);
+        for ((row, s), out) in bytes
+            .chunks_exact(input)
+            .zip(scale)
+            .zip(dst.chunks_exact_mut(input))
+        {
+            for (x, y) in out.iter_mut().zip(row) {
+                *x = *y as i8 as f32 * s;
+            }
         }
         Ok(Linear {
             weight,
@@ -98,8 +108,8 @@ impl Model {
         }
         // Verify exactly the bytes used below. Keep the large vocabulary table
         // quantized throughout its lifetime.
-        let mut buf = Vec::with_capacity(BYTES as usize);
-        BufReader::new(file).take(BYTES + 1).read_to_end(&mut buf)?;
+        let mut buf = MmapMut::map_anon(BYTES as usize)?;
+        BufReader::new(file).read_exact(&mut buf)?;
         if Sha256::digest(&buf)
             .iter()
             .map(|v| format!("{v:02x}"))
@@ -108,9 +118,9 @@ impl Model {
         {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        let mut r = Reader(buf.as_slice());
+        let mut r = Reader(&buf[..]);
         let scales = r.floats(VOCAB)?;
-        let mut words = vec![0; DIM * VOCAB];
+        let mut words = MmapMut::map_anon(DIM * VOCAB)?;
         r.0.read_exact(&mut words)?;
         let positions = r.floats(256 * DIM)?;
         let norm = r.norm()?;
@@ -248,12 +258,13 @@ impl Norm {
 impl Linear {
     fn apply(&self, x: &[f32]) -> Vec<f32> {
         let cols = self.bias.len();
-        let dim = self.weight.len() / cols;
+        let weights: &[f32] = bytemuck::cast_slice(&self.weight);
+        let dim = weights.len() / cols;
         let rows = x.len() / dim;
         let mut y = vec![0.; rows * cols];
         multiply(
             (x, dim),
-            (&self.weight, dim),
+            (weights, dim),
             (&mut y, cols),
             [rows, dim, cols],
             true,

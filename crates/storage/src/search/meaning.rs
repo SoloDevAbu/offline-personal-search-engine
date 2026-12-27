@@ -244,3 +244,56 @@ impl Meaning {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn multi_probe_recall_against_exact_cosine() {
+        let model =
+            semantic::Model::load(std::path::Path::new("../../src-tauri/minilm.q8")).unwrap();
+        let encode = |text: &str| model.embed(text, &|| false).unwrap();
+        let mut queries = vec![];
+        let mut vectors = vec![];
+        for line in include_str!("../../../../fixtures/semantic/relevance.tsv").lines() {
+            let mut fields = line.split('\t');
+            queries.push(encode(fields.next().unwrap()));
+            vectors.extend(fields.map(encode));
+        }
+        // Force approximate lookup. The negatives above are genuine competing
+        // passages. Independent noise below exercises the candidate budget.
+        let mut state = 117u32;
+        vectors.extend((0..EXACT).map(|_| {
+            std::array::from_fn(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state as u8
+            })
+        }));
+        let mut db = Connection::open_in_memory().unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch("CREATE TABLE sem_bands(code INTEGER,chunk INTEGER,PRIMARY KEY(code,chunk)) WITHOUT ROWID;").unwrap();
+        for (i, v) in vectors.iter().enumerate() {
+            for (b, band) in project(v).chunks_exact(16).take(TABLES).enumerate() {
+                tx.prepare_cached("INSERT INTO sem_bands VALUES(?,?)")
+                    .unwrap()
+                    .execute((code(b, band), i))
+                    .unwrap();
+            }
+        }
+        let mut same = 0;
+        for v in &queries {
+            let rank = |&a: &usize, &b: &usize| {
+                similarity(v, &vectors[a]).total_cmp(&similarity(v, &vectors[b]))
+            };
+            let exact = (0..vectors.len()).max_by(rank);
+            let ids = shortlist(&tx, v, vectors.len(), &|| false).unwrap();
+            assert!(ids.len() <= EXACT);
+            let ann = ids.into_iter().map(|i| i as usize).max_by(rank);
+            same += usize::from(exact == ann);
+        }
+        println!("top-1 agreement {same}/{}", queries.len());
+        assert!(same * 4 >= queries.len() * 3);
+    }
+}

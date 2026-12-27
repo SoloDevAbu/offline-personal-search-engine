@@ -18,10 +18,7 @@ export function SemanticSettings({
   const [usage, measure] = useState("");
   const paused = ["Paused", "Unavailable"].includes(index.state);
   return (
-    <section
-      className="semantic-settings"
-      aria-labelledby="semantic-title"
-    >
+    <section className="semantic-settings" aria-labelledby="semantic-title">
       <h3 id="semantic-title">Semantic text search</h3>
       <p role="status">
         English · {index.state}
