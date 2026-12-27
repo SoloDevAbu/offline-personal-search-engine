@@ -247,6 +247,7 @@ impl Engine {
         storage::save(&tx, &entry)?;
         tx.commit()?;
         self.ocr.wake();
+        self.meaning.wake();
         let mut changed = [false; 7];
         super::changes::invalidate(&mut changed, entry.category);
         self.previews.changed(id);

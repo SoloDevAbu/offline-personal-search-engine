@@ -1,3 +1,5 @@
+mod meaning;
+pub use meaning::{SemanticAction, SemanticStatus};
 mod preview;
 pub use preview::{MediaChunk, Preview, PreviewRequest, Section};
 mod recognition;
@@ -40,6 +42,7 @@ pub struct Location {
 }
 #[derive(Debug, Serialize)]
 pub struct Snapshot {
+    pub semantic: SemanticStatus,
     pub ocr: OcrStatus,
     pub pdf: Upgrade,
     pub preview: u64,
@@ -69,6 +72,8 @@ pub enum Action {
     PauseWatch,
 }
 pub struct Engine {
+    model_file: PathBuf,
+    meaning: Arc<meaning::Background>,
     previews: preview::Service,
     ocr: recognition::Background,
     upgrade: Mutex<Upgrade>,
@@ -95,6 +100,9 @@ struct Job {
 }
 impl Engine {
     pub fn open(dir: &Path) -> Result<Self> {
+        Self::open_with_model(dir, crate::model_path().unwrap_or_default())
+    }
+    pub fn open_with_model(dir: &Path, model_file: PathBuf) -> Result<Self> {
         fs::create_dir_all(dir).map_err(|_| Error::InvalidPath(dir.into()))?;
         let file = dir
             .canonicalize()
@@ -103,6 +111,8 @@ impl Engine {
         let db = Database::open(&file)?;
         db.connection().execute_batch("UPDATE locations SET state='Interrupted' WHERE state IN ('Queued','Indexing','Cancelling'); CREATE TEMP TABLE seen(id INTEGER PRIMARY KEY)")?;
         Ok(Self {
+            model_file,
+            meaning: Default::default(),
             previews: Default::default(),
             reader: Mutex::new(Database::reader(&file)?),
             upgrade: Default::default(),
@@ -149,6 +159,7 @@ impl Engine {
             [],
             |r| {
                 Ok(Snapshot {
+                    semantic: meaning::status(c)?,
                     ocr: recognition::status(c)?,
                     pdf: *self.upgrade.lock().unwrap(),
                     updates: *self.updates.lock().unwrap(),
@@ -246,6 +257,10 @@ impl Engine {
         )? {
             tx.execute_batch("DELETE FROM links; UPDATE locations SET live_epoch=live_epoch+1,generation=generation+1,state='Queued',processed=0,changed=0,errors=0 WHERE enabled")?;
         }
+        let stop_semantic = cap == 0 && meaning::status(&tx)?.state != "Off";
+        if stop_semantic {
+            meaning::disable(&tx)?;
+        }
         let stop_ocr = cap == 0 && recognition::status(&tx)?.enabled;
         if stop_ocr {
             recognition::disable(&tx)?;
@@ -262,6 +277,9 @@ impl Engine {
             (theme, cap, rules, images),
         )?;
         tx.commit()?;
+        if stop_semantic {
+            self.meaning.configure(false, false)?;
+        }
         if stop_ocr {
             self.ocr.running.store(false, Ordering::Release);
             self.bump([true, true, true, false, false, false, false]);
@@ -275,6 +293,7 @@ impl Engine {
         self.refresh_live()?;
         self.signal();
         self.ocr.wake();
+        self.meaning.wake();
         Ok(())
     }
     fn signal(&self) {
@@ -295,6 +314,7 @@ impl Engine {
             Action::Remove => "DELETE FROM locations WHERE id=?",
             Action::Disable => {
                 tx.execute("DELETE FROM ocr_roots WHERE location=?", [id])?;
+                tx.execute("DELETE FROM sem_roots WHERE location=?", [id])?;
                 tx.execute("DELETE FROM links WHERE location=?", [id])?;
                 "UPDATE locations SET enabled=0,live=0,live_epoch=live_epoch+1,state='Cancelled',generation=generation+1 WHERE id=?"
             }
@@ -321,6 +341,7 @@ impl Engine {
         self.refresh_live()?;
         self.signal();
         self.ocr.wake();
+        self.meaning.wake();
         Ok(())
     }
     pub fn extensions(&self) -> Result<Vec<String>> {
@@ -352,6 +373,9 @@ impl Engine {
         self.run_search(serial, q)
     }
     fn run_search(&self, serial: u64, q: &Query) -> Result<Page, String> {
+        if q.semantic {
+            return self.semantic_search(serial, q);
+        }
         let db = self.reader.lock().unwrap();
         let latest = self.latest.clone();
         if latest.load(Ordering::Acquire) != serial {
@@ -373,6 +397,7 @@ impl Engine {
         self.db.lock().unwrap().connection().execute("UPDATE locations SET generation=generation+1,state='Interrupted' WHERE state IN ('Queued','Indexing','Cancelling')",[])?;
         self.signal();
         self.ocr.close();
+        self.meaning.close();
         self.cancel_search();
         Ok(())
     }
@@ -433,6 +458,7 @@ impl Engine {
                 self.scan(&job, &notify)
             };
             self.ocr.wake();
+            self.meaning.wake();
             if let Err(e) = result {
                 self.db.lock().unwrap().connection().execute(
                     "UPDATE locations SET state='Interrupted' WHERE id=? AND generation=?",

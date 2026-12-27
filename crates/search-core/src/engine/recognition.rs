@@ -178,6 +178,7 @@ impl Engine {
                 Ordering::Release,
             );
             self.ocr.wake();
+            self.meaning.wake();
         }
         Ok(())
     }
@@ -249,6 +250,7 @@ impl Engine {
         self.signal();
         self.bump([true, true, true, false, false, false, false]);
         self.ocr.wake();
+        self.meaning.wake();
         Ok(())
     }
 
@@ -392,6 +394,7 @@ impl Engine {
                     self.ocr.running.store(false, Ordering::Release);
                 }
                 tx.commit()?;
+                self.meaning.wake();
                 if item.pdf {
                     self.previews.changed(item.file);
                 }

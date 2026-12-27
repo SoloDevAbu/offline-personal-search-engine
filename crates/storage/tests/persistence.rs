@@ -19,7 +19,7 @@ fn migrate_query_reopen() {
             .unwrap(),
         "wal"
     );
-    raw.execute_batch("PRAGMA user_version=6").unwrap();
+    raw.execute_batch("PRAGMA user_version=7").unwrap();
     drop(raw);
     assert!(Database::open(&path).is_err());
     dir.close().unwrap();
