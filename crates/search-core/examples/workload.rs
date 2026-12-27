@@ -675,6 +675,61 @@ fn vectors(file: &Path, n: usize, times: usize) {
     println!("vectorBytes {bytes}");
 }
 
+// One vector per JPEG, i.e. 10% of files. Separate timings from text vectors.
+fn visual_vectors(file: &Path, n: usize, times: usize) {
+    use storage::search::{semantic_prompt, store_image, visual_search};
+    let mut db = Database::open(file).unwrap();
+    db.connection()
+        .execute(
+            "UPDATE visual_config SET state='Running',profile=?",
+            [semantic::visual::PROFILE],
+        )
+        .unwrap();
+    db.connection()
+        .execute("INSERT INTO visual_roots VALUES(1)", [])
+        .unwrap();
+    let mut seed = 87u32;
+    let t = Instant::now();
+    let mut samples = vec![];
+    for first in (2..=n).step_by(5120) {
+        let tx = db.transaction().unwrap();
+        for id in (first..=(first + 5119).min(n)).step_by(10) {
+            tx.prepare_cached("INSERT INTO visual_jobs(file) VALUES(?)")
+                .unwrap()
+                .execute([id])
+                .unwrap();
+            let job = tx.last_insert_rowid();
+            let vector = std::array::from_fn(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed as u8
+            });
+            assert!(store_image(&tx, job, id as i64, Some(&vector)).unwrap());
+            if (id - 2) % ((n / times / 10) * 10) == 0 && samples.len() < times {
+                samples.push((id, vector));
+            }
+        }
+        tx.commit().unwrap();
+    }
+    println!("visualBuildMs {}", t.elapsed().as_secs_f64() * 1000.);
+    let mut latency = vec![];
+    for (id, v) in samples {
+        let query = semantic_prompt(&Query {
+            visual: true,
+            text: "scene ext:jpg".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let page = visual_search(&db, query, Some(&v), None, 0, &|| false).unwrap();
+        assert_eq!(page.rows[0].id, id as i64);
+        latency.push(page.ms);
+    }
+    series("visualRetrieval", &latency);
+    let bytes:i64=db.connection().query_row("SELECT sum(pgsize) FROM dbstat WHERE aggregate=1 AND (name GLOB 'visual_*' OR name GLOB 'sqlite_autoindex_visual_*')",[],|r|r.get(0)).unwrap();
+    println!("visualBytes {bytes}");
+}
+
 fn main() {
     let args: Vec<_> = env::args().collect();
     match args[1].as_str() {
@@ -689,6 +744,11 @@ fn main() {
             args[1] == "repeat",
         ),
         "advanced" => advanced(
+            Path::new(&args[2]),
+            args[3].parse().unwrap(),
+            args[4].parse().unwrap(),
+        ),
+        "visual" => visual_vectors(
             Path::new(&args[2]),
             args[3].parse().unwrap(),
             args[4].parse().unwrap(),

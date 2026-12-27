@@ -9,12 +9,13 @@ import threading
 import time
 import psutil
 
-binary = Path("target/release/examples/meaning"+(".exe" if os.name=="nt" else ""))
+visual = "vision" in sys.argv[2:]
+binary = Path("target/release/examples/"+("vision" if visual else "meaning")+(".exe" if os.name=="nt" else ""))
 with tempfile.TemporaryDirectory(dir=".") as root:
     start = time.monotonic()
     child = subprocess.Popen([binary, str(Path(root).resolve()), sys.argv[1]], stdout=subprocess.PIPE, text=True)
     proc = psutil.Process(child.pid)
-    results = {"modelBytes": Path("src-tauri/minilm.q8").stat().st_size}
+    results = {"modelBytes": Path("src-tauri", "tinyclip.q8" if visual else "minilm.q8").stat().st_size}
     stages = []
     def capture():
         for line in child.stdout:
@@ -35,13 +36,26 @@ with tempfile.TemporaryDirectory(dir=".") as root:
             times = proc.cpu_times()
             cpu = max(cpu,times.user+times.system)
             peak = max(peak,rss)
-            if stages and rss and (stages[-1]!="unloaded" or "unloadedMB" not in results):
-                results[stages[-1]+"MB"]=rss
+            if visual and stages:
+                stage = stages[-1]
+                tree = rss
+                for decoder in proc.children():
+                    try:
+                        tree += decoder.memory_info().rss/1e6
+                    except psutil.Error:
+                        pass
+                key = "sharedPeakMB" if stage=="shared" else "visualPeakMB"
+                results[key]=max(results.get(key,0),tree)
+            if stages and rss:
+                stage = stages[-1]
+                key = stage+"MB"
+                if key not in results or (not visual and stage != "unloaded"):
+                    results[key]=rss
         except psutil.NoSuchProcess:
             break
         time.sleep(.01)
     thread.join()
-    assert not child.wait() and results["chunks"]
+    assert not child.wait() and results["images" if visual else "chunks"]
     results.update(peakMB=peak,cpuSeconds=cpu,wallSeconds=time.monotonic()-start)
-    Path("reports/semantic.json").write_text(json.dumps(results,indent=2))
+    Path("reports", "vision.json" if visual else "semantic.json").write_text(json.dumps(results,indent=2))
     print(json.dumps(results))
