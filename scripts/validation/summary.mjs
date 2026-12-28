@@ -140,6 +140,16 @@ if (visible)
     "- Native media audio=" + visible.audio + " video=" + visible.video,
   );
 row("Monitoring", read("monitor"));
+const monitor = read("monitor");
+if (monitor)
+  row(
+    "Resource modes",
+    Object.fromEntries(
+      Object.entries(monitor).filter(([key]) =>
+        /^(Balanced|BatterySaver|Performance|resourceFiles)/.test(key),
+      ),
+    ),
+  );
 for (const [group, metrics] of Object.entries(read("pdf") ?? {}))
   if (typeof metrics === "object") row("PDF " + group, metrics);
 for (const [group, metrics] of Object.entries(read("office") ?? {}))

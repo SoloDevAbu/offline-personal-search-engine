@@ -81,6 +81,25 @@ export async function run(ipc: number, keyboard: boolean) {
     if ((await active())[1]) throw Error("Window still resident");
     await signal("recovered");
     await wait(6200);
+    const configure = async (mode: string, paused: boolean) => {
+      const state = await invoke<{
+        resources: { effective: string; paused: boolean };
+      }>("background_preferences", {
+        preferences: { mode, paused, automatic: false },
+      });
+      if (
+        state.resources.effective !== mode ||
+        state.resources.paused !== paused
+      )
+        throw Error("Policy mismatch");
+    };
+    await configure("BatterySaver", true);
+    await start(6);
+    await signal("recreated");
+    await wait(3600);
+    if ((await active())[1]) throw Error("Saver did not release the panel");
+    await configure("Performance", false);
+    await configure("Balanced", false);
     await invoke("shortcut", { enabled: false, key });
   }
   await invoke("measured", { ipc, render: performance.now(), done: true });
