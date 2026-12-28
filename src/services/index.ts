@@ -83,6 +83,7 @@ export interface Photo {
   palette: { rgb: number; weight: number }[];
 }
 export interface Hit {
+  evidence?: string[];
   visualJob?: number;
   similarity?: number;
   image?: Photo;
@@ -117,6 +118,7 @@ export interface Interpretation {
   chips: DateChip[];
 }
 export interface Page {
+  notes?: string[];
   interpretation?: Interpretation;
   rows: Hit[];
   ms: number;

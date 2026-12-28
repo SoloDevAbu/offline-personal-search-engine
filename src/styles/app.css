@@ -953,3 +953,17 @@ i.pdf:is(.DOCX, .XLSX, .PPTX) {
   color: var(--green);
   font-weight: 600;
 }
+
+.smart-reasons summary {
+  cursor: pointer;
+  color: var(--green);
+  font-weight: 600;
+}
+.smart-reasons[open] summary {
+  margin-bottom: 6px;
+}
+.smart-notes {
+  padding: 5px 18px;
+  background: var(--tint);
+  font-size: 12px;
+}

@@ -50,6 +50,7 @@ const page: Page = {
 };
 let send: (s: Snapshot) => void;
 beforeEach(() => {
+  localStorage.removeItem("searchMode");
   vi.mocked(invoke).mockImplementation(async (name, args) => {
     if (name === "connect") {
       send = (args as { updates: { onmessage: typeof send } }).updates
@@ -897,4 +898,53 @@ it("requires a folder for Visual and searches by an indexed image ID", async () 
     "semantic_control",
     expect.anything(),
   );
+});
+
+it("recommends Smart on first add and explains matches without changing consent", async () => {
+  const u = userEvent.setup();
+  localStorage.clear();
+  const semantic = {
+    state: "Off",
+    revision: 0,
+    roots: [],
+    pending: 0,
+    completed: 0,
+    chunks: 0,
+    discovering: false,
+  };
+  vi.mocked(invoke).mockImplementation(async (name) => {
+    if (name === "connect") return { ...state, semantic };
+    if (name === "diagnostics") return info;
+    if (name === "search")
+      return {
+        ...page,
+        notes: ["No indexed semantic passages."],
+        rows: [
+          { ...page.rows[0], evidence: ["Filename match", "Document content"] },
+        ],
+      };
+    return { ...indexed, semantic };
+  });
+  render(<App />);
+  await u.click(
+    await screen.findByText("Documents", { selector: ".suggest button" }),
+  );
+  await u.click(await screen.findByLabelText("All Files"));
+  const mode = screen.getByLabelText("Search mode") as HTMLSelectElement;
+  expect(mode.value).toBe("smart");
+  await u.type(screen.getByLabelText("Search files"), "annual report");
+  await screen.findByText("No indexed semantic passages.");
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("search", {
+      query: expect.objectContaining({ smart: true, text: "annual report" }),
+    }),
+  );
+  await u.click(await screen.findByText("Why this result?"));
+  expect(document.querySelector("details[open]")?.textContent).toContain(
+    "Filename match · Document content",
+  );
+  await u.selectOptions(mode, "keyword");
+  expect(localStorage.getItem("searchMode")).toBe("keyword");
+  for (const name of ["semantic_control", "ocr_control", "visual_control"])
+    expect(invoke).not.toHaveBeenCalledWith(name, expect.anything());
 });
