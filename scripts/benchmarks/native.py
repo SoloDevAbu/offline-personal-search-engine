@@ -83,6 +83,9 @@ def run(first):
                     raise RuntimeError("Incomplete advanced desktop sample")
                 Path("reports/advanced-visible.json").write_text(json.dumps(dict(
                     samples=values, p50=values[4], p95=values[9], p99=values[9])))
+            elif line.startswith("SHOT smartTiming "):
+                image, text = map(float, line.split()[2:])
+                Path("reports/smart-visible.json").write_text(json.dumps(dict(imageMs=image,textMs=text)))
             elif line.startswith("SHOT previewTiming "):
                 Path("reports/preview-visible.json").write_text(json.dumps(dict(
                     firstTextMs=float(line.split()[2]), audio=line.split()[3], video=line.split()[4])))
@@ -91,7 +94,7 @@ def run(first):
                 Path("reports/interaction.json").write_text(json.dumps({"inputToPaintMs":elapsed,"frameMs":frame}))
             elif line.startswith("SHOT "):
                 name = line.split()[1]
-                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan","docx","xlsx","pptx","colors","camera","ocr","scanned","consent","plain","enlarged","audio","video","actions","dates","date-edit","semantic","visual","similar"}:
+                if name in {"onboarding","locations","indexing","results","inspector","light","dark","advanced","filtered","correction","pdf","pdf-scan","docx","xlsx","pptx","colors","camera","ocr","scanned","consent","plain","enlarged","audio","video","actions","dates","date-edit","semantic","visual","similar","smart","smart-text"}:
                     last_stage = name
                     if sys.platform=="linux":
                         capture(name)

@@ -169,10 +169,45 @@ fn recognize<T: TimeZone>(w: Words<'_>, clock: &Clock<T>) -> Result<Option<Infer
     }))
 }
 
+// Consume a leading file noun only in an unambiguous request frame.
+// Keep quoted values, explicit fields and Boolean text in the original grammar.
+fn subject(w: Words<'_>) -> Option<(&'static str, &'static str, &'static str, usize)> {
+    let article = usize::from(matches!(w.at(0), "the" | "that" | "a" | "my" | "an"));
+    let noun = w.skip(article);
+    let (key, value, label, n) = match noun.at(0) {
+        "screenshot" | "screenshots" => ("", "screen", "Prefer screenshots", 1),
+        "document" => ("type", "document", "Documents", 1),
+        "pdf" => ("ext", "pdf", "PDFs", 1),
+        "presentation" | "powerpoint" => ("ext", "ppt,pptx", "PowerPoint presentations", 1),
+        "spreadsheet" => ("ext", "xls,xlsx,ods,csv,tsv", "Spreadsheets", 1),
+        "photo" | "photograph" | "photographs" | "image" | "picture" | "pictures" => {
+            ("type", "image", "Images", 1)
+        }
+        "png" => ("ext", "png", "PNG images", 1),
+        "jpeg" | "jpg" => ("ext", "jpg,jpeg", "JPEG images", 1),
+        _ => kind(noun)?,
+    };
+    let rest = noun.skip(n);
+    let extra = match (rest.at(0), rest.at(1), rest.at(2), rest.at(3)) {
+        ("where", "i", "read", "about") => 4,
+        ("about" | "of" | "containing" | "showing" | "with", a, _, _) if !a.is_empty() => {
+            1 + usize::from(matches!(a, "a" | "an" | "the"))
+        }
+        ("i", verb, _, _) if intent(verb).1 == 1 => 1,
+        (verb, _, _, _) if intent(verb).1 == 1 => 0,
+        _ => return None,
+    };
+    if rest.at(extra).is_empty() {
+        return None;
+    }
+    Some((key, value, label, article + n + extra))
+}
+
 pub(super) fn interpret<T: TimeZone>(
     mut raw: Vec<Token>,
     q: &crate::search::Query,
     clock: &mut Clock<T>,
+    routing: &mut Intent,
 ) -> Result<(Vec<Token>, Option<Interpretation>), String> {
     let options = &q.dates;
     if options.removed.len() > 24 || options.edits.len() > 24 {
@@ -182,6 +217,36 @@ pub(super) fn interpret<T: TimeZone>(
     let mut chips = vec![];
     let (mut i, mut terms, mut atoms) = (0, 0, 0);
     let mut index = 0;
+    if q.smart {
+        routing.precise = options.literal
+            || q.scope != Scope::All
+            || raw.iter().any(|token| match token {
+                Token::Value(Expr::Text(t)) => t.field != Scope::Path,
+                Token::And | Token::Or | Token::Not | Token::Open | Token::Close => true,
+                _ => false,
+            });
+        if !routing.precise
+            && let Some((key, value, label, n)) = subject(Words(&raw))
+        {
+            if !options.removed.contains(&index) {
+                if key.is_empty() {
+                    routing.screenshot = value == "screen";
+                } else {
+                    out.push(Token::Value(atom(key, value, false, q.scope, clock)?));
+                    atoms += 1;
+                }
+                chips.push(Chip {
+                    index,
+                    label: label.into(),
+                    from: None,
+                    to: None,
+                });
+            }
+            clock.dated = true;
+            index += 1;
+            i = n;
+        }
+    }
     // Describe negation without turning the chips into a separate AND list.
     // The original Boolean grammar still determines which operands it affects.
     let mut groups = vec![false];

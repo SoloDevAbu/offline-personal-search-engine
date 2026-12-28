@@ -21,6 +21,12 @@ run(
   "meaning",
   "--example",
   "vision",
+  "--example",
+  "smart",
+);
+run(
+  process.platform === "win32" ? "python" : "python3",
+  "scripts/benchmarks/test_samples.py",
 );
 run(
   process.platform === "win32" ? "python" : "python3",
@@ -57,4 +63,10 @@ run(
   "scripts/benchmarks/meaning.py",
   process.argv[2],
   "vision",
+);
+run(
+  process.platform === "win32" ? "python" : "python3",
+  "scripts/benchmarks/meaning.py",
+  process.argv[2],
+  "smart",
 );

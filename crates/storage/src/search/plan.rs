@@ -538,6 +538,15 @@ pub(super) fn compile(
     expr: &Expr,
     order: &str,
 ) -> rusqlite::Result<Plan> {
+    excluding(db, q, expr, order, &[])
+}
+pub(super) fn excluding(
+    db: &Connection,
+    q: &Query,
+    expr: &Expr,
+    order: &str,
+    exclude: &[i64],
+) -> rusqlite::Result<Plan> {
     let mut plan = Plan {
         recognized: super::ocr_active(db)?,
         ..Default::default()
@@ -670,6 +679,17 @@ pub(super) fn compile(
             String::new()
         };
         format!("SELECT {columns} FROM files WHERE {predicate} ORDER BY {score}{order}")
+    };
+    // Smart pages after the fused head keep the original lexical order.
+    let sql = if exclude.is_empty() {
+        sql
+    } else {
+        let ids = exclude
+            .iter()
+            .map(|id| plan.bind(*id))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!("SELECT * FROM ({sql}) WHERE id NOT IN ({ids})")
     };
     let limit = plan.bind((PAGE + 1) as i64);
     let offset = plan.bind(q.offset as i64);

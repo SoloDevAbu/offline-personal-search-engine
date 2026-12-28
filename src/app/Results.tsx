@@ -64,6 +64,9 @@ function highlight(text: string, match: RegExp | null) {
     : text;
 }
 export const Results = memo(function Results({
+  smart,
+  inference,
+  indexing,
   semantic,
   visual,
   seed,
@@ -79,6 +82,9 @@ export const Results = memo(function Results({
 }: {
   text: string;
   category: string;
+  smart?: boolean;
+  inference?: boolean;
+  indexing?: boolean;
   semantic?: boolean;
   visual?: boolean;
   seed?: { id: number; name: string };
@@ -243,6 +249,7 @@ export const Results = memo(function Results({
       scope,
       sort,
       offset,
+      smart,
       semantic,
       visual,
       seed?.id,
@@ -287,6 +294,7 @@ export const Results = memo(function Results({
             sort,
             offset,
             request,
+            ...(smart ? { smart: true } : {}),
             ...(semantic ? { semantic: true } : {}),
             ...(visual ? { visual: true, similar: seed?.id } : {}),
             ...dates,
@@ -296,7 +304,11 @@ export const Results = memo(function Results({
             active = false;
             if (stale) return;
             if (import.meta.env.MODE === "probe") performance.mark("reply");
-            receive(visual ? { ...result, request } : result, key, refresh);
+            receive(
+              visual || smart ? { ...result, request } : result,
+              key,
+              refresh,
+            );
           })
           .catch((e) => {
             active = false;
@@ -309,7 +321,9 @@ export const Results = memo(function Results({
             }
           });
       },
-      (semantic || visual) && !refresh ? 160 : delay,
+      (semantic || visual || (smart && inference && text.trim())) && !refresh
+        ? 160
+        : delay,
     );
     return () => {
       stale = true;
@@ -326,13 +340,15 @@ export const Results = memo(function Results({
     choices,
     clock,
     text,
+    smart,
+    inference,
     semantic,
     visual,
     seed,
   ]);
   useEffect(() => {
     setOffset(0);
-  }, [text, category, semantic, visual, seed]);
+  }, [text, category, smart, semantic, visual, seed]);
   const searchColor = useLatestCallback((color: string) =>
     change({ ...advanced, color, dominant: false }, filter),
   );
@@ -503,7 +519,7 @@ export const Results = memo(function Results({
     >
       {!busy && (
         <Preview
-          key={JSON.stringify([current.id, query, scope, semantic])}
+          key={JSON.stringify([current.id, query, scope, semantic, smart])}
           hit={current}
           navigation={navigation}
           large={large}
@@ -684,6 +700,12 @@ export const Results = memo(function Results({
               <Icon name="panel" />
             </button>
           </div>
+          {smart && (page?.notes?.length || indexing) && !error ? (
+            <div className="smart-notes" role="status">
+              {page?.notes?.join(" ")}{" "}
+              {indexing && "Indexing is still in progress."}
+            </div>
+          ) : null}
           {!busy && !page?.rows.length && !error && (
             <p className="empty">
               {visual
@@ -718,7 +740,7 @@ export const Results = memo(function Results({
                 <Row
                   key={h.id}
                   h={h}
-                  request={visual ? page?.request : undefined}
+                  request={visual || smart ? page?.request : undefined}
                   i={start + k}
                   selected={start + k === selected}
                   match={match}
@@ -879,7 +901,9 @@ const Row = memo(function Row({
       <div>
         <strong>{highlight(h.name, match)}</strong>
         <small>{highlight(h.parent, match)}</small>
-        {request && h.similarity !== undefined ? (
+        {h.evidence?.length && !h.snippet ? (
+          <small className="visual-score">{h.evidence.join(" · ")}</small>
+        ) : request && h.similarity !== undefined ? (
           <small className="visual-score">
             Visual match · {h.similarity.toFixed(2)} cosine similarity
           </small>
@@ -889,12 +913,16 @@ const Row = memo(function Row({
         {h.snippet && (
           <small>
             {h.similarity !== undefined && <b>Semantic · </b>}
-            {h.ocrMatch && <b>OCR · </b>}
+            {h.evidence?.length ? (
+              <b className="visual-score">{h.evidence.join(" · ")} · </b>
+            ) : (
+              h.ocrMatch && <b>OCR · </b>
+            )}
             {(h.location || h.page) && <b>{h.location ?? pageLabel(h)} · </b>}
             {excerpt(h, match)}
           </small>
         )}
-        {format(h) && !h.snippet && h.status !== "Indexed" && (
+        {format(h) && !h.snippet && !h.evidence && h.status !== "Indexed" && (
           <small>{h.status}</small>
         )}
       </div>
@@ -944,6 +972,22 @@ const Inspector = memo(function Inspector({
           <Icon name={large ? "close" : "expand"} />
         </button>
       </section>
+      {current.evidence && (
+        <details className="semantic-explanation smart-reasons">
+          <summary>Why this result?</summary>
+          <strong>{current.evidence.join(" · ")}</strong>
+          {current.snippet && <p>{excerpt(current, null)}</p>}
+          {current.evidence.includes("Visual match") && (
+            <p>Similar appearance to the scene you described.</p>
+          )}
+          {current.evidence.includes("Similar meaning") && (
+            <p>
+              A passage relates to your description, even if the wording
+              differs.
+            </p>
+          )}
+        </details>
+      )}
       {current.visualJob !== undefined && (
         <div className="semantic-explanation">
           {current.similarity !== undefined && (

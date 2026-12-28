@@ -11,7 +11,7 @@
 - Phase 9 - [Natural-language dates and times](SEARCH.md#english-dates-and-times)
 - Phase 10 - [Local semantic text search](SEARCH.md#semantic-text-search)
 - Phase 11 - [Visual semantic search](SEARCH.md#visual-search)
-- Phase 12 - Combined intelligent search
+- Phase 12 - [Combined intelligent search](SEARCH.md#smart-search)
 - Phase 13 - Global shortcut and floating launcher
 - Phase 14 - Background resource management
 - Phase 15 - Large-scale performance optimization

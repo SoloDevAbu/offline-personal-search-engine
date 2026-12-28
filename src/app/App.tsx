@@ -58,7 +58,10 @@ export default function App() {
   const [view, show] = useState("All Files");
   const [hint, setHint] = useState<Hint>();
   const [text, setText] = useState("");
-  const [method, mode] = useState("keyword");
+  const [method, mode] = useState(
+    () => localStorage.getItem("searchMode") ?? "keyword",
+  );
+  const smart = method === "smart";
   const [seed, reference] = useState<{ id: number; name: string }>();
   const canSee = !!state?.visual && state.visual.state !== "Off";
   const visual = method === "visual" && canSee;
@@ -152,6 +155,10 @@ export default function App() {
         name === "add_folder" &&
         result.locations.length > (state?.locations.length ?? 0)
       ) {
+        if (!state?.locations.length && !localStorage.getItem("searchMode")) {
+          mode("smart");
+          localStorage.setItem("searchMode", "smart");
+        }
         show("Indexed Locations");
         setText("");
       }
@@ -221,7 +228,15 @@ export default function App() {
               <select
                 className="search-mode"
                 aria-label="Search mode"
-                value={visual ? "visual" : semantic ? "semantic" : "keyword"}
+                value={
+                  smart
+                    ? "smart"
+                    : visual
+                      ? "visual"
+                      : semantic
+                        ? "semantic"
+                        : "keyword"
+                }
                 onChange={(e) => {
                   const choice = e.target.value;
                   if (
@@ -236,6 +251,7 @@ export default function App() {
                     );
                     return;
                   }
+                  localStorage.setItem("searchMode", choice);
                   mode(choice);
                   reference(undefined);
                   setHint(undefined);
@@ -243,6 +259,7 @@ export default function App() {
                   input.current?.focus();
                 }}
               >
+                <option value="smart">Smart</option>
                 <option value="keyword">Keywords</option>
                 <option value="semantic">
                   {available ? "Semantic" : "Semantic…"}
@@ -255,6 +272,7 @@ export default function App() {
               </select>
             )}
             <SearchInput
+              smart={smart}
               visual={visual}
               semantic={semantic}
               input={input}
@@ -289,8 +307,9 @@ export default function App() {
             <FolderArt />
             <h1>Find your files, faster.</h1>
             <p>
-              Add a folder to search filenames and text on this device. You
-              choose what to index. Your original files stay untouched.
+              Add a folder to start with <strong>Smart search</strong>, our
+              recommended mode. Find files by name, text or date. Optional
+              search by meaning and appearance stays off until you enable it.
             </p>
             {addButton}
             <div className="suggest">
@@ -591,6 +610,16 @@ export default function App() {
         ) : (
           <Locations.Provider value={state?.locations ?? []}>
             <Results
+              smart={smart}
+              inference={available || canSee}
+              indexing={
+                smart &&
+                [
+                  state?.semantic?.state,
+                  state?.visual?.state,
+                  state?.ocr?.state,
+                ].some((x) => x === "Running" || x === "Indexing")
+              }
               visual={visual}
               seed={visual ? seed : undefined}
               similar={similar}
@@ -601,13 +630,20 @@ export default function App() {
               suggest={setHint}
               searchFor={searchFor}
               revision={
-                (visual
-                  ? "v" + state?.visual?.revision + "|"
-                  : semantic
-                    ? "s" + state?.semantic?.revision + "|"
-                    : canSee
-                      ? "images:" + state?.visual?.state + "|"
-                      : "") +
+                (smart && text.trim()
+                  ? [
+                      state?.semantic?.state,
+                      state?.semantic?.revision,
+                      state?.visual?.state,
+                      state?.visual?.revision,
+                    ].join(":") + "|"
+                  : visual
+                    ? "v" + state?.visual?.revision + "|"
+                    : semantic
+                      ? "s" + state?.semantic?.revision + "|"
+                      : canSee
+                        ? "images:" + state?.visual?.state + "|"
+                        : "") +
                 (state?.updates?.[group] ?? 0) +
                 "|" +
                 (state?.locations

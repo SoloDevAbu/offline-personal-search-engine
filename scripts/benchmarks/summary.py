@@ -26,14 +26,19 @@ def summarize(data):
         if len(series) < 2:
             continue
         seconds = series[-1][0] - series[0][0]
+        if seconds <= 0:
+            continue
         entry = dict(seconds=seconds, samples=len(series), groups={})
         for group in set.intersection(*(set(g) for _,g in series)):
             samples = [g[group] for _,g in series]
+            if any(not s.get("processes") or any(s.get(k) is None for k in
+                   ("threads","rss","cpu")) for s in samples):
+                continue
             def delta(key):
                 # A group losing a member cannot yield a valid cumulative delta.
-                if any(key not in s for s in samples):
+                if any(s.get(key) is None for s in samples):
                     return None
-                if any(b["processes"] != a["processes"] or b[key] < a[key]
+                if any(b.get("members") != a.get("members") or b["processes"] != a["processes"] or b[key] < a[key]
                        for a,b in zip(samples,samples[1:])):
                     return None
                 return samples[-1][key] - samples[0][key]
@@ -46,8 +51,8 @@ def summarize(data):
                 processes=samples[-1].get("processes"),
                 writes=delta("writes") if "writes" in samples[0] else None,
                 threads=samples[-1]["threads"],
-                **{key:mean(s[key] for s in samples if key in s)/1e6
-                   for key in ("rss","pss","uss","private","footprint") if any(key in s for s in samples)})
+                **{key:mean(s[key] for s in samples if s.get(key) is not None)/1e6
+                   for key in ("rss","pss","uss","private","footprint") if any(s.get(key) is not None for s in samples)})
         usage[name] = entry
     summary = dict(usage=usage)
     events = data["events"]

@@ -391,7 +391,7 @@ async function advanced(field: HTMLInputElement) {
       document.querySelector(".date-chips"),
   );
   await shot("semantic");
-  await invoke("semantic_control", { request: { action: "Clear" } });
+
   click("Settings");
   await until(
     () => document.querySelectorAll(".visual-settings input").length === 2,
@@ -429,6 +429,50 @@ async function advanced(field: HTMLInputElement) {
       document.querySelector(".visual-thumb[data-ready]"),
   );
   await shot("similar");
+  const smartStart = performance.now();
+  modeSelect.value = "smart";
+  modeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+  input(
+    search,
+    "That screenshot containing a blue dashboard modified December 2025",
+  );
+  await until(
+    () =>
+      matches("Study 01") &&
+      document.querySelector(".visual-thumb[data-ready]") &&
+      document.querySelector(".smart-reasons") &&
+      document.querySelector(".date-chips"),
+  );
+  await paint();
+  const imageMs = performance.now() - smartStart;
+  document.querySelector<HTMLDetailsElement>(".smart-reasons")!.open = true;
+  await until(
+    () =>
+      document.querySelectorAll(".visual-thumb[data-ready]").length >= 1 &&
+      document.querySelector(".inspector canvas"),
+  );
+  await shot("smart");
+  const textStart = performance.now();
+  input(search, "Documents about getting my money back");
+  await until(
+    () =>
+      matches("Customer returns") &&
+      document
+        .querySelector(".smart-reasons")
+        ?.textContent?.includes("Similar meaning"),
+  );
+  document.querySelector<HTMLDetailsElement>(".smart-reasons")!.open = true;
+  await paint();
+  await invoke("frame", {
+    label: "smartTiming " + imageMs + " " + (performance.now() - textStart),
+  });
+  await until(() =>
+    document
+      .querySelector('.viewer[aria-busy="false"]')
+      ?.textContent?.includes("Refund"),
+  );
+  await shot("smart-text");
+  await invoke("semantic_control", { request: { action: "Clear" } });
   await invoke("visual_control", { request: { action: "Clear" } });
   await invoke("frame", { label: "previewEnd" });
 }

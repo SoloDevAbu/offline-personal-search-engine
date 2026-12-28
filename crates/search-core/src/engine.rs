@@ -401,7 +401,9 @@ impl Engine {
         result
     }
     fn dispatch_query(&self, serial: u64, q: &Query) -> std::result::Result<Page, String> {
-        if q.visual && q.semantic || q.similar.is_some() && !q.visual {
+        if u8::from(q.visual) + u8::from(q.semantic) + u8::from(q.smart) > 1
+            || q.similar.is_some() && !q.visual
+        {
             return Err("Choose a single search mode.".into());
         }
         if q.visual {
@@ -417,10 +419,30 @@ impl Engine {
         }
         db.connection()
             .progress_handler(1000, Some(move || latest.load(Ordering::Acquire) != serial));
-        let result = db.search(q).and_then(|mut page|{
+        let revision = self.revision.load(Ordering::Acquire);
+        let words = self.meaning.epoch.load(Ordering::Acquire);
+        let images = self.vision.epoch.load(Ordering::Acquire);
+        let stop = || {
+            self.latest.load(Ordering::Acquire) != serial
+                || self.revision.load(Ordering::Acquire) != revision
+                || self.meaning.epoch.load(Ordering::Acquire) != words
+                || self.vision.epoch.load(Ordering::Acquire) != images
+        };
+        let result = if q.smart {
+            db.smart(
+                q,
+                |s| self.meaning.encode(words, &stop, |m| m.embed(s, &stop)),
+                |s| self.vision.encode(images, &stop, |m| m.text(s, &stop)),
+                &stop,
+            )
+        } else {
+            db.search(q)
+        };
+        let result = result.and_then(|mut page| {
             if self.vision.slot.lock().unwrap().active && page.rows.iter().any(|h|h.category=="image"){
                 let ids=page.rows.iter().map(|h|h.id.to_string()).collect::<Vec<_>>().join(",");
-                let mut stmt=db.connection().prepare(&format!("SELECT file,job FROM visual_jobs WHERE file IN ({ids}) AND embedding IS NOT NULL")).map_err(|_|"Visual lookup unavailable")?;
+                let sql=format!("SELECT file,job FROM visual_jobs WHERE file IN ({ids}) AND embedding IS NOT NULL");
+                let mut stmt=db.connection().prepare(&sql).map_err(|_|"Visual lookup unavailable")?;
                 let mut rows=stmt.query([]).map_err(|_|"Cancelled")?;
                 while let Some(row)=rows.next().map_err(|_|"Cancelled")?{
                     let id:i64=row.get(0).map_err(|_|"Visual lookup unavailable")?;
@@ -430,7 +452,11 @@ impl Engine {
             Ok(page)
         });
         db.connection().progress_handler(0, None::<fn() -> bool>);
-        result
+        if q.smart && stop() {
+            Err("Cancelled".into())
+        } else {
+            result
+        }
     }
     pub fn authorized(&self, id: i64) -> Result<PathBuf> {
         Ok(self.preview_source(id)?.path)

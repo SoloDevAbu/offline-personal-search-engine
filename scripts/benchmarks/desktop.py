@@ -61,7 +61,11 @@ if sys.platform == "darwin":
 
 def sample(root, details, usage):
     groups = {}
-    processes = [root, *descendants(root)]
+    try:
+        processes = [root, *descendants(root)]
+    except (psutil.Error, OSError):
+        return {}
+    incomplete = set()
     ids = {p.pid for p in processes}
     # WebKit XPC services can be parented by launchd. Report these
     # separately on disposable macOS hosts. Attribution is approximate.
@@ -69,6 +73,7 @@ def sample(root, details, usage):
         processes.extend(p for p in psutil.process_iter(["name"])
                          if p.pid not in ids and "webkit." in (p.info["name"] or "").lower())
     for proc in processes:
+        kind = None
         try:
             with proc.oneshot():
                 name = proc.name().lower()
@@ -77,35 +82,52 @@ def sample(root, details, usage):
                         "web" if "webkitweb" in name or "webview" in name or "webkit.webcontent" in name else "other")
                 mem = proc.memory_info()
                 cpu = proc.cpu_times()
-                row = groups.setdefault(kind, dict(rss=0, cpu=0, threads=0))
-                row["rss"] += mem.rss
-                row["cpu"] += cpu.user + cpu.system
-                row["threads"] += proc.num_threads()
-                row["processes"] = row.get("processes", 0) + 1
-                if hasattr(mem,"private"):
-                    row["private"] = row.get("private",0) + mem.private
+                # Publish only a complete observation. Never mutate group
+                # counters while a required process query can still fail.
+                row = dict(rss=mem.rss, cpu=cpu.user+cpu.system,
+                           threads=proc.num_threads(), processes=1)
+                if getattr(mem, "private", None) is not None:
+                    row["private"] = mem.private
                 try:
-                    handles = proc.num_handles() if os.name=="nt" else proc.num_fds()
-                    row["handles"] = row.get("handles",0) + handles
-                except psutil.Error:
+                    row["handles"] = proc.num_handles() if os.name=="nt" else proc.num_fds()
+                except (psutil.Error, OSError):
                     pass
                 if usage is None and hasattr(proc, "io_counters"):
-                    row["reads"] = row.get("reads", 0) + proc.io_counters().read_bytes
-                    row["writes"] = row.get("writes", 0) + proc.io_counters().write_bytes
+                    try:
+                        counters = proc.io_counters()
+                        row.update(reads=counters.read_bytes, writes=counters.write_bytes)
+                    except (psutil.Error, OSError):
+                        pass
                 if usage is not None:
                     values = (ctypes.c_uint64 * 3)()
                     if usage(proc.pid, values) == 0:
-                        for key,value in zip(("footprint","reads","writes"),values):
-                            row[key] = row.get(key,0) + value
+                        row.update(zip(("footprint","reads","writes"), values))
                 elif details:
-                    full = proc.memory_full_info()
-                    for key in ("uss","pss"):
-                        if not hasattr(full,key):
-                            continue
-                        row[key] = row.get(key, 0) + getattr(full, key)
+                    try:
+                        full = proc.memory_full_info()
+                        for key in ("uss","pss"):
+                            if getattr(full, key, None) is not None:
+                                row[key] = getattr(full, key)
+                    except (psutil.Error, OSError):
+                        pass
+                identity = (proc.pid, proc.create_time())
         except (psutil.Error, OSError):
+            if kind is None:
+                return {}  # Cannot attribute the missing process.
+            incomplete.add(kind)
             continue
-    return groups
+        groups.setdefault(kind, []).append((identity, row))
+    result = {}
+    for kind, members in groups.items():
+        if kind in incomplete:
+            continue
+        rows = [row for _,row in members]
+        # Optional counters must be available for every member.
+        common = set.intersection(*(set(r) for r in rows))
+        result[kind] = {k:sum(r[k] for r in rows) for k in common
+                        if all(r[k] is not None and r[k] >= 0 for r in rows)}
+        result[kind]["members"] = sorted(pid for pid,_ in members)
+    return result
 
 
 def trace(binary, env, mode, usage):

@@ -53,3 +53,9 @@ Treat vectors, passage offsets and similarity postings as sensitive. They can re
 Visual indexing starts off on both new and upgraded installations. Image analysis and explicit folder selection are required. Choosing Visual alone grants no permission. No OCR or text-embedding consent is inferred or required. Embeddings can disclose image content. Keep the local database and backups private. Neither pixels nor descriptions go to a service. No face identification, captions, model downloads or search history are introduced.
 
 Removing permission from the last eligible owner removes its jobs, vectors and lookup entries. Disabling image analysis or choosing **Disable and clear visual vectors** clears visual consent and data. Pause retains results. As with other SQLite deletions, freed pages, WAL files and backups can retain historical bytes. This is logical removal, not forensic erasure. Preview and thumbnail requests revalidate source access. Closing a row removes pending thumbnail work. No persistent thumbnail cache is written.
+
+## Smart mode
+
+Choosing Smart changes retrieval only. It never enables a watcher, OCR, extraction, image analysis or either embedding index. Each index retains its own folder grants. Standard filename or text matches can appear for a file without visual or semantic consent, but that does not add a vector. An unavailable model cannot bypass an explicit filter. The inspector uses the same bounded passages and authorized image requests as individual search modes.
+
+The frontend stores the selected mode locally. No query text, result history, prompt vectors or ranking feedback are persisted by Smart. The supplementary performance trace uses process identities locally to detect membership changes. Hosted summaries contain aggregates, not the underlying identities or user content.

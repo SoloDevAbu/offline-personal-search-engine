@@ -39,8 +39,19 @@ pub fn visual_search(
     offset: u32,
     stop: &impl Fn() -> bool,
 ) -> Result<Page> {
-    let start = Instant::now();
     let tx = db.connection().unchecked_transaction()?;
+    search_in(&tx, query, description, seed, offset, stop)
+}
+
+pub(super) fn search_in(
+    tx: &Transaction<'_>,
+    query: Meaning,
+    description: Option<&Vector>,
+    seed: Option<i64>,
+    offset: u32,
+    stop: &impl Fn() -> bool,
+) -> Result<Page> {
+    let start = Instant::now();
     let count: usize = tx.query_row(
         "SELECT indexed FROM visual_config WHERE state!='Off' AND profile=?",
         [PROFILE],
@@ -55,9 +66,9 @@ pub fn visual_search(
     plan.by_file = true;
     let predicate = plan.predicate(&query.filter);
     let source = if count > 4096 {
-        let ids = match Domain::Visual.narrow(&tx, &query.filter)? {
+        let ids = match Domain::Visual.narrow(tx, &query.filter)? {
             Some(ids) => ids,
-            None => Domain::Visual.shortlist(&tx, &target, count, stop)?,
+            None => Domain::Visual.shortlist(tx, &target, count, stop)?,
         };
         let list = ids
             .into_iter()
@@ -107,11 +118,13 @@ pub fn visual_search(
         hit.visual_job = Some(job);
         hits.push(hit);
     }
-    crate::images::load(&tx, &mut hits)?;
-    if !hits.is_empty() && ocr_active(&tx)? {
-        recognized_hits(&tx, &mut hits, &[], false)?
+    crate::images::load(tx, &mut hits)?;
+    if !hits.is_empty() && ocr_active(tx)? {
+        recognized_hits(tx, &mut hits, &[], false)?
     }
     Ok(Page {
+        notes: vec![],
+        fusion_ms: 0.,
         rows: hits,
         more,
         ms: start.elapsed().as_secs_f64() * 1000.,

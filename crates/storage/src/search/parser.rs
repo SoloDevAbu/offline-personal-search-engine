@@ -399,13 +399,28 @@ fn parse_at<T: TimeZone>(
     zone: T,
     reference: i64,
 ) -> Result<(Expr, Option<Interpretation>), String> {
+    parse_intent(q, zone, reference, &mut Intent::default())
+}
+
+#[derive(Default)]
+pub(super) struct Intent {
+    pub precise: bool,
+    pub screenshot: bool,
+}
+
+pub(super) fn parse_intent<T: TimeZone>(
+    q: &super::Query,
+    zone: T,
+    reference: i64,
+    intent: &mut Intent,
+) -> Result<(Expr, Option<Interpretation>), String> {
     let mut clock = Clock {
         zone,
         reference,
         dated: false,
     };
     let raw = lex(&q.text, q.scope, &mut clock)?;
-    let (tokens, details) = natural::interpret(raw, q, &mut clock)?;
+    let (tokens, details) = natural::interpret(raw, q, &mut clock, intent)?;
     let mut parser = Parser(tokens.into_iter().peekable());
     if parser.0.peek().is_none() {
         return Ok((Expr::And(vec![]), details));

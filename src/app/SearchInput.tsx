@@ -64,6 +64,7 @@ function completeDate(text: string) {
 }
 
 export function SearchInput({
+  smart,
   semantic,
   visual,
   input,
@@ -71,6 +72,7 @@ export function SearchInput({
   change,
   hint,
 }: {
+  smart?: boolean;
   semantic?: boolean;
   visual?: boolean;
   input: RefObject<HTMLInputElement | null>;
@@ -169,11 +171,13 @@ export function SearchInput({
         ref={input}
         aria-label="Search files"
         placeholder={
-          visual
-            ? "Describe an image, scene or screenshot…"
-            : semantic
-              ? "Describe the passage you need…"
-              : "Search filenames and contents…"
+          smart
+            ? "Describe a file, topic or scene…"
+            : visual
+              ? "Describe an image, scene or screenshot…"
+              : semantic
+                ? "Describe the passage you need…"
+                : "Search filenames and contents…"
         }
         value={text}
         autoComplete="off"

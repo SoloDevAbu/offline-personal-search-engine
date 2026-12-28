@@ -393,6 +393,13 @@ export function Help() {
         dates. Use &lt;, &lt;=, &gt;, &gt;= or .. for ranges.
       </p>
       <p>
+        Smart combines names, folders and indexed text with the optional local
+        indexes you enable. Try “PDF about distributed systems” or “screenshot
+        of a dark editor”. Inferred filters can be removed. Use Search literally
+        to skip interpretation. Quotes, Boolean expressions, explicit text
+        fields and custom sorting keep keyword behavior.
+      </p>
+      <p>
         Choose Semantic after enabling folders in Settings. Use one English
         description and metadata filters with Everything and relevance. Quote
         names of dates to keep them in the description. Use Keywords for Boolean

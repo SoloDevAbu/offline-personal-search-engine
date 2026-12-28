@@ -128,6 +128,27 @@ impl<M: Encoder> Background<M> {
         *loaded = Some((model.clone(), Instant::now()));
         Ok(model)
     }
+    pub(super) fn encode<V>(
+        &self,
+        epoch: u64,
+        stop: &impl Fn() -> bool,
+        encode: impl FnOnce(&M) -> Option<V>,
+    ) -> Option<V> {
+        let _guard = self.foreground.lock().unwrap();
+        if stop() || !self.slot.lock().unwrap().active {
+            return None;
+        }
+        let model = self.model(epoch).ok()?;
+        {
+            let _slot = self.slot.lock().unwrap();
+            self.ready.notify_one();
+        }
+        if stop() {
+            return None;
+        }
+        encode(&model)
+    }
+
     pub(super) fn wake(&self) {
         if self.running.load(Ordering::Acquire) {
             self.slot.lock().unwrap().work = true;
