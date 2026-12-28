@@ -57,7 +57,20 @@ fn mixed_library() {
     let mut names = vec![];
     let mut request = q("employee compensation");
     assert_eq!(e.search(&request).unwrap().rows[0].name, "02.md");
+    // Equal IDs from the two surfaces are independent, even under inference.
+    std::thread::scope(|scope| {
+        let main = scope.spawn(|| e.search_request(498, &request));
+        let launcher = scope.spawn(|| e.launcher_request(498, &request));
+        assert_eq!(
+            main.join().unwrap().unwrap().rows[0].id,
+            launcher.join().unwrap().unwrap().rows[0].id
+        );
+    });
+    e.cancel_launcher(499);
+    assert!(e.launcher_request(499, &request).is_err());
+    assert!(e.search_request(499, &request).is_ok());
     e.cancel_request(500);
+    assert!(e.launcher_request(500, &request).is_ok());
     assert!(e.search_request(499, &request).is_err());
     e.ocr_control(OcrAction::Disable).unwrap();
     assert!(find("ocr:\"payment successful\"").rows.is_empty());
@@ -101,5 +114,11 @@ fn mixed_library() {
     assert_eq!(names.len(), n);
     e.control(id, Action::Disable).unwrap();
     assert!(find("employee compensation").rows.is_empty());
+    assert!(
+        e.launcher_request(600, &q("employee compensation"))
+            .unwrap()
+            .rows
+            .is_empty()
+    );
     e.interrupt().unwrap();
 }

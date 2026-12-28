@@ -219,14 +219,19 @@ impl Engine {
         Some((src, rgb))
     }
 
-    pub(super) fn visual_query(&self, serial: u64, q: &Query) -> std::result::Result<Page, String> {
+    pub(super) fn visual_query(
+        &self,
+        latest: &Arc<AtomicU64>,
+        serial: u64,
+        q: &Query,
+    ) -> std::result::Result<Page, String> {
         let start = Instant::now();
         let prompt = storage::search::semantic_prompt(q)?;
         let bg = &self.vision;
         let epoch = bg.epoch.load(Ordering::Acquire);
         let rev = self.revision.load(Ordering::Acquire);
         let cancelled = || {
-            self.latest.load(Ordering::Acquire) != serial
+            latest.load(Ordering::Acquire) != serial
                 || bg.epoch.load(Ordering::Acquire) != epoch
                 || self.revision.load(Ordering::Acquire) != rev
         };
@@ -254,7 +259,7 @@ impl Engine {
             None
         };
         let reader = Database::reader(&self.file).map_err(|_| "Cannot open the visual index.")?;
-        let latest = self.latest.clone();
+        let latest = latest.clone();
         reader
             .connection()
             .progress_handler(1000, Some(move || latest.load(Ordering::Acquire) != serial));
@@ -282,10 +287,16 @@ impl Engine {
 
     // The client supplies only an indexed ID, immutable job and request token.
     pub fn visual_thumbnail(&self, id: i64, job: i64, request: u64) -> Result<Vec<u8>> {
+        self.thumbnail(&self.latest, id, job, request)
+    }
+    pub fn launcher_thumbnail(&self, id: i64, job: i64, request: u64) -> Result<Vec<u8>> {
+        self.thumbnail(&self.launcher, id, job, request)
+    }
+    fn thumbnail(&self, latest: &AtomicU64, id: i64, job: i64, request: u64) -> Result<Vec<u8>> {
         let _permit = self.thumbnails.lock().unwrap();
         let epoch = self.vision.epoch.load(Ordering::Acquire);
         let stop = || {
-            self.latest.load(Ordering::Acquire) != request.saturating_mul(2)
+            latest.load(Ordering::Acquire) != request.saturating_mul(2)
                 || self.vision.epoch.load(Ordering::Acquire) != epoch
         };
         if stop() {

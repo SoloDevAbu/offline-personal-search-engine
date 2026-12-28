@@ -88,6 +88,7 @@ pub struct Engine {
     reader: Mutex<Database>,
     file: PathBuf,
     latest: Arc<AtomicU64>,
+    launcher: Arc<AtomicU64>,
     sequence: AtomicU64,
     revision: AtomicU64,
     worker: Mutex<()>,
@@ -131,6 +132,7 @@ impl Engine {
             file,
             db: Mutex::new(db),
             latest: Arc::default(),
+            launcher: Arc::default(),
             sequence: AtomicU64::new(0),
             revision: AtomicU64::new(0),
             worker: Mutex::new(()),
@@ -375,10 +377,11 @@ impl Engine {
     }
     pub fn cancel_search(&self) {
         self.latest.fetch_add(1, Ordering::SeqCst);
+        self.launcher.fetch_add(1, Ordering::SeqCst);
     }
     pub fn search(&self, q: &Query) -> Result<Page, String> {
         let serial = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
-        self.run_search(serial, q)
+        self.run_search(&self.latest, serial, q)
     }
     // IPC delivery and blocking-pool scheduling can reorder requests. Odd
     // values retire only their corresponding even request and older work.
@@ -388,42 +391,58 @@ impl Engine {
         }
     }
     pub fn search_request(&self, request: u64, q: &Query) -> Result<Page, String> {
+        self.scoped(&self.latest, request, q)
+    }
+    pub fn launcher_request(&self, request: u64, q: &Query) -> Result<Page, String> {
+        self.scoped(&self.launcher, request, q)
+    }
+    pub fn cancel_launcher(&self, request: u64) {
+        if let Some(serial) = request.checked_mul(2) {
+            self.launcher.fetch_max(serial + 1, Ordering::AcqRel);
+        }
+    }
+    fn scoped(&self, latest: &Arc<AtomicU64>, request: u64, q: &Query) -> Result<Page, String> {
         let serial = request.checked_mul(2).ok_or("Invalid request")?;
-        if self.latest.fetch_max(serial, Ordering::AcqRel) >= serial {
+        if latest.fetch_max(serial, Ordering::AcqRel) >= serial {
             return Err("Cancelled".into());
         }
-        self.run_search(serial, q)
+        self.run_search(latest, serial, q)
     }
-    fn run_search(&self, serial: u64, q: &Query) -> Result<Page, String> {
+    fn run_search(&self, latest: &Arc<AtomicU64>, serial: u64, q: &Query) -> Result<Page, String> {
         self.interactive.fetch_add(1, Ordering::AcqRel);
-        let result = self.dispatch_query(serial, q);
+        let result = self.dispatch_query(latest, serial, q);
         self.interactive.fetch_sub(1, Ordering::AcqRel);
         result
     }
-    fn dispatch_query(&self, serial: u64, q: &Query) -> std::result::Result<Page, String> {
+    fn dispatch_query(
+        &self,
+        latest: &Arc<AtomicU64>,
+        serial: u64,
+        q: &Query,
+    ) -> std::result::Result<Page, String> {
         if u8::from(q.visual) + u8::from(q.semantic) + u8::from(q.smart) > 1
             || q.similar.is_some() && !q.visual
         {
             return Err("Choose a single search mode.".into());
         }
         if q.visual {
-            return self.visual_query(serial, q);
+            return self.visual_query(latest, serial, q);
         }
         if q.semantic {
-            return self.semantic_search(serial, q);
+            return self.semantic_search(latest, serial, q);
         }
         let db = self.reader.lock().unwrap();
-        let latest = self.latest.clone();
+        let check = latest.clone();
         if latest.load(Ordering::Acquire) != serial {
             return Err("Cancelled".into());
         }
         db.connection()
-            .progress_handler(1000, Some(move || latest.load(Ordering::Acquire) != serial));
+            .progress_handler(1000, Some(move || check.load(Ordering::Acquire) != serial));
         let revision = self.revision.load(Ordering::Acquire);
         let words = self.meaning.epoch.load(Ordering::Acquire);
         let images = self.vision.epoch.load(Ordering::Acquire);
         let stop = || {
-            self.latest.load(Ordering::Acquire) != serial
+            latest.load(Ordering::Acquire) != serial
                 || self.revision.load(Ordering::Acquire) != revision
                 || self.meaning.epoch.load(Ordering::Acquire) != words
                 || self.vision.epoch.load(Ordering::Acquire) != images

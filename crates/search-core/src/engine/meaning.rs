@@ -442,6 +442,7 @@ impl Engine {
 
     pub(super) fn semantic_search(
         &self,
+        latest: &Arc<AtomicU64>,
         serial: u64,
         q: &Query,
     ) -> std::result::Result<Page, String> {
@@ -451,7 +452,7 @@ impl Engine {
         let epoch = bg.epoch.load(Ordering::Acquire);
         let revision = self.revision.load(Ordering::Acquire);
         let cancelled = || {
-            self.latest.load(Ordering::Acquire) != serial
+            latest.load(Ordering::Acquire) != serial
                 || bg.epoch.load(Ordering::Acquire) != epoch
                 || self.revision.load(Ordering::Acquire) != revision
         };
@@ -475,7 +476,7 @@ impl Engine {
                 .embed(&query.prompt, &cancelled)
                 .ok_or("Use a shorter description (up to 254 word pieces).")?;
             let db = Database::reader(&self.file).map_err(|_| "Cannot open the semantic index.")?;
-            let latest = self.latest.clone();
+            let latest = latest.clone();
             db.connection()
                 .progress_handler(1000, Some(move || latest.load(Ordering::Acquire) != serial));
             let mut page = query
