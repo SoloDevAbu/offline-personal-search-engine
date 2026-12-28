@@ -224,3 +224,23 @@ Expand **Why this result?** for evidence from one or more sources. The top resul
 ![Synthetic Smart search with an inferred date and a visual preference](phase12/smart.png)
 
 ![A matching passage without shared query terms](phase12/smart-text.png)
+
+## Floating search
+
+Open **Settings → Floating search** and turn on **Enable global shortcut**. While the app is running, press **Command + Shift + Space** on macOS or **Ctrl + Alt + Space** on Windows and X11. The shortcut is off by default. Select the key combination to record a new one, then press a modified letter, digit or Space. Escape cancels recording. **Reset shortcut** restores the suggestion. A failed change leaves the current working binding in place. If another app claims the shortcut before startup, choose another or free the binding and enable it again. Linux requires X11.
+
+The launcher starts empty each time. It uses the main theme and search mode. Switch modes in the launcher or type a query with filters such as `report ext:pdf modified:month`. All four modes have the same indexing requirements as the main window. The compact list shows up to eight matches.
+
+| Keys or action                | Result                                                                |
+| ----------------------------- | --------------------------------------------------------------------- |
+| ↑ / ↓ in the search field     | Select a match                                                        |
+| Enter or double-click         | Open the selected file                                                |
+| Ctrl / Command + Enter        | Reveal in the file manager                                            |
+| Ctrl / Command + Shift + C    | Copy the full path                                                    |
+| Tab / Shift + Tab             | Move between controls                                                 |
+| Actions or right-click        | Choose a file action                                                  |
+| View all results              | Bring the main window forward with this search and its inline filters |
+| Escape                        | Close the action menu, then dismiss                                   |
+| Shortcut again or switch away | Dismiss and clear the launcher                                        |
+
+View all starts a fresh results view. Filters set only in the main window stay there during independent searches and are replaced on explicit handoff. Use the main window for detailed previews, editing date chips and additional actions. Closing the main window quits the app and releases the shortcut.

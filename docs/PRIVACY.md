@@ -59,3 +59,9 @@ Removing permission from the last eligible owner removes its jobs, vectors and l
 Choosing Smart changes retrieval only. It never enables a watcher, OCR, extraction, image analysis or either embedding index. Each index retains its own folder grants. Standard filename or text matches can appear for a file without visual or semantic consent, but that does not add a vector. An unavailable model cannot bypass an explicit filter. The inspector uses the same bounded passages and authorized image requests as individual search modes.
 
 The frontend stores the selected mode locally. No query text, result history, prompt vectors or ranking feedback are persisted by Smart. The supplementary performance trace uses process identities locally to detect membership changes. Hosted summaries contain aggregates, not the underlying identities or user content.
+
+## Global shortcut
+
+Only a user-enabled chord is registered with the OS. The recorder uses key events on its focused control. There is no general input listener outside the app. Only the binding and enable flag are saved in the app data file `shortcut.v1`. The launcher uses local, authorized data with the same independent indexing permissions as the main window. It starts blank without a recent-file query. Dismissal retires requests, removes results and thumbnail canvases, and clears the input. No launcher history is saved. Explicit handoff places the query in the main search field. Copy path writes to the system clipboard only on request.
+
+The launcher has its own native command allowlist. It cannot configure settings, pick folders, change indexing permissions or pass a path to the file opener. The main window's capabilities and CSP remain unchanged. File actions resolve record IDs against current native authorization. Index and permission changes trigger refresh while active. Clearing the interface does not guarantee immediate reclamation of WebView memory.

@@ -84,3 +84,9 @@ The native interaction run selects a folder, searches a synthetic dashboard with
 - Frontend tests cover first-folder selection, explanations and independent permissions. The native release probe uses actual IPC, models, dates, thumbnails and previews. Existing installed binary and model checks remain in the public PR matrix.
 
 Machine-readable results include reports/smart.json, reports/smart-visible.json and the smartMs fields of reports/search.json. Do not publish local raw traces or installers.
+
+## Launcher regression checks
+
+Rust tests exercise registration rollback, invalid and conflicting bindings, persistence, release, display bounds and independent engine cancellation. Frontend tests simulate input, IME composition, navigation, action errors, delayed responses, refresh, empty states and handoff. The full native probe runs both WebViews against synthetic files, restarts after saving a binding, opens six times, checks selection and concurrent main searches, dismisses, hands off and verifies teardown. Linux on a private Xvfb display sends the registered chord and a printable key through XTEST. Hosted Windows uses keybd_event for the chord when OS interactions are enabled. macOS and other sessions register natively and dispatch the activation through the probe command without requiring input automation privileges.
+
+On physical Windows and Apple Silicon devices, check external foreground apps, reserved shortcuts, repeat while holding the chord, minimized main window, Escape, switching apps, IME, copying, reveal, file opening, closing the main window with the panel open, lock and wake, spaces, mixed DPI and unplugging the active display. Check that the input takes actual keystrokes and that outside clicks never refocus the old foreground app. Verify permission changes clear old matches. Simulated DOM events alone cannot verify these behaviors.
