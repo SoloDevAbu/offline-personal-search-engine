@@ -186,6 +186,7 @@ impl Engine {
         };
         // Later selections cancel a blocked decoder before waiting for the slot.
         let _slot = service.slot.lock().unwrap();
+        let _urgent = self.policy.foreground();
         if stop() {
             return Err(CANCELLED);
         }

@@ -183,6 +183,8 @@ fn isolated_pixels_cache_and_cancellation() {
         }
     }
     assert_eq!(e.preview_cache().0, 6);
+    e.release_idle();
+    assert_eq!(e.preview_cache(), (0, 0));
     for (i, term) in ["oversize", "broken", "vector"].into_iter().enumerate() {
         assert!(e.preview(request(&e, term, 8 + i as u64)).is_err());
     }

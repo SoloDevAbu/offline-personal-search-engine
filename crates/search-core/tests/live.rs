@@ -352,3 +352,74 @@ fn boolean_path_and_location_results_track_commits() {
     until(&e, || hits(&e, &q).is_empty());
     e.stop_live();
 }
+
+#[test]
+fn global_pause_keeps_bounded_events_and_respects_individual_controls() {
+    use search_core::{ResourceMode, ResourcePreferences};
+    let t = fixture();
+    let (e, r, id) = start(t.path(), 4);
+    let mut prefs = ResourcePreferences {
+        automatic: true,
+        paused: true,
+        mode: ResourceMode::Performance,
+    };
+    e.set_resources(prefs);
+    e.power_source(Some(true));
+    assert_eq!(e.resources().effective, ResourceMode::BatterySaver);
+    e.power_source(Some(false));
+    assert!(e.resources().preferences.paused);
+    assert_eq!(e.resources().effective, ResourceMode::Performance);
+    e.power_source(None);
+    for i in 0..48 {
+        fs::write(r.join(format!("{i}.txt")), "deferredtext").unwrap();
+    }
+    until(&e, || e.live_metrics().events != 0);
+    assert!(hits(&e, "deferredtext").is_empty());
+    assert!(e.live_metrics().peak <= 4);
+    prefs.paused = false;
+    e.set_resources(prefs);
+    until(&e, || hits(&e, "deferredtext").len() == 48);
+    e.control(id, PauseWatch).unwrap();
+    prefs.paused = true;
+    e.set_resources(prefs);
+    e.control(id, Rescan).unwrap();
+    let task = e.clone();
+    let worker = thread::spawn(move || task.drain(|_| {}).unwrap());
+    until(&e, || e.resources().waiting > 0);
+    e.control(id, Pause).unwrap();
+    worker.join().unwrap();
+    prefs.paused = false;
+    e.set_resources(prefs);
+    let s = e.snapshot().unwrap();
+    assert_eq!(s.locations[0].state, "Paused");
+    assert_eq!(s.locations[0].live, "Paused");
+    assert_eq!(e.resources().waiting, 0);
+    e.control(id, Remove).unwrap();
+    assert!(hits(&e, "deferredtext").is_empty());
+    e.interrupt().unwrap();
+}
+
+#[test]
+fn paused_import_releases_on_interrupt_and_recovers() {
+    let t = fixture();
+    let (e, r, id) = start(t.path(), 4);
+    e.control(id, Unwatch).unwrap();
+    e.set_resources(search_core::ResourcePreferences {
+        paused: true,
+        ..Default::default()
+    });
+    fs::write(r.join("test.txt"), "resumable").unwrap();
+    e.control(id, Rescan).unwrap();
+    let task = e.clone();
+    let worker = thread::spawn(move || task.drain(|_| {}).unwrap());
+    until(&e, || e.resources().waiting > 0);
+    e.interrupt().unwrap();
+    worker.join().unwrap();
+    drop(e);
+    let e = open(t.path(), 4);
+    assert_eq!(e.snapshot().unwrap().locations[0].state, "Interrupted");
+    e.control(id, Rescan).unwrap();
+    e.drain(|_| {}).unwrap();
+    assert_eq!(hits(&e, "resumable").len(), 1);
+    e.interrupt().unwrap();
+}
