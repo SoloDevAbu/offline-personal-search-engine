@@ -93,6 +93,8 @@ row("Dates during scan", search?.physical?.dateDuring);
 row("Date cancellation", search?.physical?.dateCancel);
 for (const tier of search?.tiers ?? []) {
   row(String(tier.count), tier);
+  row("Smart lookup " + tier.count, tier.smartMs?.smartRetrieval);
+  row("Fusion " + tier.count, tier.smartMs?.fusion);
   row("Visual " + tier.count, tier.visualMs);
   row("Vision search " + tier.count, tier.visualMs?.visualRetrieval);
   row("Semantic " + tier.count, tier.semanticMs);
@@ -126,6 +128,8 @@ for (const tier of search?.tiers ?? []) {
 row("OCR accuracy", read("ocr-accuracy"));
 row("OCR", read("ocr"));
 row("Vision", read("vision"));
+row("Smart", read("smart"));
+row("Smart visible", read("smart-visible"));
 row("Semantic", read("semantic"));
 row("Preview", read("preview"));
 const visible = read("preview-visible");

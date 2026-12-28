@@ -119,6 +119,7 @@ for size in sizes:
             con.close()
             tier["visualMs"]=run("visual",working,size,3 if sys.argv[1]=="smoke" else 16)
             tier["semanticMs"]=run("vectors",working,size,3 if sys.argv[1]=="smoke" else 16)
+            tier["smartMs"]=run("smart",working,size,3 if sys.argv[1]=="smoke" else 16)
             target={100000:50,1000000:150}.get(size)
             if target:
                 tier["targetMisses"]=[k for k,v in tier["searchMs"].items() if isinstance(v,dict) and v["p95"]>=target]

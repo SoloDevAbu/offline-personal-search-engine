@@ -730,6 +730,44 @@ fn visual_vectors(file: &Path, n: usize, times: usize) {
     println!("visualBytes {bytes}");
 }
 
+// Reuse both seeded vector indexes on the disposable copy. No inference.
+fn smart(file: &Path, n: usize, times: usize) {
+    let db = Database::open(file).unwrap();
+    let mut timings = Vec::new();
+    let mut fusion = Vec::new();
+    let read = |sql: &str, id: usize| {
+        db.connection()
+            .query_row(sql, [id], |r| r.get::<_, Vec<u8>>(0))
+            .unwrap()
+    };
+    for i in 0..times {
+        let id = 1 + i * (n / times / 10) * 10;
+        let v = read("SELECT embedding FROM visual_jobs WHERE file=?", id + 1)
+            .try_into()
+            .unwrap();
+        let t=read("SELECT embedding FROM sem_vectors v JOIN sem_jobs j USING(job) WHERE j.file=? AND start=0",id).try_into().unwrap();
+        let page = db
+            .smart(
+                &Query {
+                    smart: true,
+                    text: "distributed systems".into(),
+                    ..Default::default()
+                },
+                |_| Some(t),
+                |_| Some(v),
+                &|| false,
+            )
+            .unwrap();
+        for expected in [id, id + 1] {
+            assert!(page.rows.iter().any(|h| h.id == expected as i64));
+        }
+        fusion.push(page.fusion_ms);
+        timings.push(page.ms);
+    }
+    series("smartRetrieval", &timings);
+    series("fusion", &fusion);
+}
+
 fn main() {
     let args: Vec<_> = env::args().collect();
     match args[1].as_str() {
@@ -749,6 +787,11 @@ fn main() {
             args[4].parse().unwrap(),
         ),
         "visual" => visual_vectors(
+            Path::new(&args[2]),
+            args[3].parse().unwrap(),
+            args[4].parse().unwrap(),
+        ),
+        "smart" => smart(
             Path::new(&args[2]),
             args[3].parse().unwrap(),
             args[4].parse().unwrap(),
