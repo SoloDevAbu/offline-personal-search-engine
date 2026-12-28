@@ -1,7 +1,8 @@
 import { SemanticSettings } from "./SemanticSettings";
 import { OcrSettings } from "./OcrSettings";
 import { useCallback, useState, useEffect, useRef } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { Shortcut } from "./Shortcut";
+import { invoke, Channel } from "@tauri-apps/api/core";
 import {
   connect,
   message,
@@ -84,6 +85,42 @@ export default function App() {
   const [theme, appearance] = useState("System");
   const [waiting, wait] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const [transfer, handoff] = useState<{
+    id: number;
+    text: string;
+    reference?: number;
+  }>();
+  function link() {
+    const c = new Channel<{ text: string; mode: string; reference?: number }>();
+    c.onmessage = (item) => {
+      if (item.mode === "error") {
+        fail("Could not open floating search. Try the shortcut again.");
+        return;
+      }
+      reference(undefined);
+      setHint(undefined);
+      fail("");
+      setText(item.text);
+      mode(item.mode);
+      show("All Files");
+      handoff((prev) => ({ ...item, id: (prev?.id ?? 0) + 1 }));
+      requestAnimationFrame(() => input.current?.focus());
+    };
+    void invoke("link_launcher", { main: c }).catch(() => {});
+  }
+  const effective = smart
+    ? "smart"
+    : visual
+      ? "visual"
+      : semantic
+        ? "semantic"
+        : "keyword";
+  useEffect(() => {
+    if (state)
+      void invoke("launcher_preferences", { theme, mode: effective }).catch(
+        () => {},
+      );
+  }, [!!state, theme, effective]);
   const group = groups.indexOf(view);
   const job =
     state?.locations.find((l) => l.state === "Indexing") ??
@@ -120,6 +157,7 @@ export default function App() {
     void diagnose();
     connect(update)
       .then((snapshot) => {
+        link();
         update(snapshot);
         appearance(snapshot.theme);
       })
@@ -485,6 +523,7 @@ export default function App() {
                 ))}
               </select>
             </label>
+            <Shortcut mac={info?.platform === "macos"} />
             {state && (
               <form
                 key={state.exclusions + state.cap + String(state.images)}
@@ -610,6 +649,10 @@ export default function App() {
         ) : (
           <Locations.Provider value={state?.locations ?? []}>
             <Results
+              key={transfer?.id}
+              initialReference={
+                transfer?.text === text ? transfer.reference : undefined
+              }
               smart={smart}
               inference={available || canSee}
               indexing={

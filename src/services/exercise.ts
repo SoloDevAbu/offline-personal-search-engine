@@ -23,6 +23,8 @@ const click = (label: string) =>
     .click();
 export async function exercise(ipc: number) {
   const mode = await invoke<string>("profile_mode");
+  if (mode.startsWith("launcher"))
+    return (await import("./launcherTest")).run(ipc, mode === "launcher-key");
   if (mode) return (await import("./profile")).profile(mode, ipc);
   await until(() => document.querySelector(".welcome"));
   await shot("onboarding");

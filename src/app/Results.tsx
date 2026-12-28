@@ -64,6 +64,7 @@ function highlight(text: string, match: RegExp | null) {
     : text;
 }
 export const Results = memo(function Results({
+  initialReference,
   smart,
   inference,
   indexing,
@@ -82,6 +83,7 @@ export const Results = memo(function Results({
 }: {
   text: string;
   category: string;
+  initialReference?: number;
   smart?: boolean;
   inference?: boolean;
   indexing?: boolean;
@@ -211,8 +213,10 @@ export const Results = memo(function Results({
     tick((n) => n + 1);
   }, []);
   useDateBoundary(busy ? undefined : page?.interpretation, resetClock);
+  const opening = useRef(initialReference);
   useEffect(() => {
-    reference.current = undefined;
+    reference.current = opening.current;
+    opening.current = undefined;
     setOverrides(undefined);
   }, [text]);
   const lastInput = useRef(-Infinity);
