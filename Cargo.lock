@@ -2552,12 +2552,14 @@ name = "offline-search"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "gio",
  "global-hotkey",
  "gtk",
  "objc2-app-kit",
  "rfd",
  "search-core",
  "serde",
+ "serde_json",
  "storage",
  "tauri",
  "tauri-build",

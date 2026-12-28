@@ -1,3 +1,4 @@
+import { ResourceSettings } from "./ResourceSettings";
 import { SemanticSettings } from "./SemanticSettings";
 import { OcrSettings } from "./OcrSettings";
 import { useCallback, useState, useEffect, useRef } from "react";
@@ -82,6 +83,7 @@ export default function App() {
     show("All Files");
     input.current?.focus();
   }, []);
+  const [hidden, hide] = useState(document.hidden);
   const [theme, appearance] = useState("System");
   const [waiting, wait] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -179,8 +181,16 @@ export default function App() {
         input.current?.focus();
       }
     };
+    const visibility = () => {
+      hide(document.hidden);
+      void invoke("idle_window", { hidden: document.hidden }).catch(() => {});
+    };
+    document.addEventListener("visibilitychange", visibility);
     window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
+    return () => {
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("keydown", handler);
+    };
   }, []);
   async function command(name: string, args: Record<string, unknown>) {
     fail("");
@@ -523,6 +533,15 @@ export default function App() {
                 ))}
               </select>
             </label>
+            {state?.resources && (
+              <ResourceSettings
+                state={state}
+                busy={waiting}
+                save={(preferences) =>
+                  void command("background_preferences", { preferences })
+                }
+              />
+            )}
             <Shortcut mac={info?.platform === "macos"} />
             {state && (
               <form
@@ -649,6 +668,7 @@ export default function App() {
         ) : (
           <Locations.Provider value={state?.locations ?? []}>
             <Results
+              hidden={hidden}
               key={transfer?.id}
               initialReference={
                 transfer?.text === text ? transfer.reference : undefined
@@ -706,6 +726,9 @@ export default function App() {
             ? state.total.toLocaleString() + " files indexed"
             : "Index unavailable"}
         </span>
+        {state?.resources?.paused && (
+          <button onClick={() => show("Settings")}>Background paused</button>
+        )}
         {!job && pdf?.state === "Running" && (
           <button onClick={() => show("Indexed Locations")}>
             Index upgrade · {pdf.processed} checked
