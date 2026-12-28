@@ -110,3 +110,11 @@ One optimized Linux x64 comparison on the same preprocessed 224-pixel crops, wit
 | auto ViT-22M-32 Text-10M LAION400M |      58,223,902 |    54.1 |     619.4 |    86.3 |    12/13 |    13/13 | 0.962 |
 
 The selected 32-pixel patches produce 50 visual tokens including the class token, versus 197 for the smaller checkpoint. The larger file and slower text tower buy faster image backfill and better results on this set. It confused the two editor themes. This is a small development comparison, not a general accuracy claim or a new baseline. Peak memory and packaging are tracked for the selected implementation. No native timing is inferred from Linux results.
+
+## Combined search
+
+The release Smart benchmark creates one temporary mixed library per run from [fixed judgments](../fixtures/smart/README.md). It performs real extraction, OCR, consented MiniLM and TinyCLIP backfill, then compares the same user strings across four modes. The full tier waits 21 seconds for both normal idle deadlines before timing a cold description. Smoke skips that wait. Warm samples use mixed routing. Eight overlapping requests exercise supersession. A visual rebuild runs alongside foreground Smart queries. The engine report includes sampled RSS, process-tree peak, host CPU seconds and elapsed time including waits. The serializer omits internal fusion timing from user IPC.
+
+The native desktop exercise measures time from input to the first useful final selection after two animation frames for a visual description and a document paraphrase. These observations include debounce and observer granularity. There is no provisional list. They differ from backend timings.
+
+The five existing database tiers reuse the disposable copies after both seeded indexes have been built. Each hybrid lookup searches text and both stored vector spaces, using known synthetic query vectors to isolate retrieval. Report total lookup and fusion p50, p95 and p99 separately. At one million file records this includes 200,000 synthetic passage vectors and 100,000 synthetic visual vectors. It does not run inference on a million physical files. Retain keyword, semantic and visual workloads and all current thresholds.

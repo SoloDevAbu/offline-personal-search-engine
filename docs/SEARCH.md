@@ -160,7 +160,7 @@ Select a row to read the preview. Drag the divider or focus it and use Left and 
 
 ## Semantic text search
 
-Keywords is the default. For English descriptions, open **Settings → Semantic text search**, choose indexed folders and select **Enable semantic indexing**. A nonzero text limit is required. Keep the app open for the initial pass. You can search completed passages while it runs. Progress counts ordinary text and recognized text separately, so one PDF can have two sources. **Pause** keeps the existing index searchable. **Rebuild vectors** starts over with the same permissions. **Disable and clear vectors** removes semantic data and turns off this mode.
+For English descriptions, open **Settings → Semantic text search**, choose indexed folders and select **Enable semantic indexing**. A nonzero text limit is required. Keep the app open for the initial pass. You can search completed passages while it runs. Progress counts ordinary text and recognized text separately, so one PDF can have two sources. **Pause** keeps the existing index searchable. **Rebuild vectors** starts over with the same permissions. **Disable and clear vectors** removes semantic data and turns off this mode.
 
 Choose **Semantic** beside the search box. Try these descriptions.
 
@@ -181,7 +181,7 @@ Coverage follows extracted text, including plain text, Markdown, supported sourc
 
 ## Visual search
 
-In Settings, turn on image analysis, choose the folders under **Visual image search** and select **Enable visual indexing**. Existing images are processed locally. You can pause and resume, measure database space, rebuild after an error, or disable and clear the visual index. A paused index still allows searches of completed images. Keywords remains the default mode.
+In Settings, turn on image analysis, choose the folders under **Visual image search** and select **Enable visual indexing**. Existing images are processed locally. You can pause and resume, measure database space, rebuild after an error, or disable and clear the visual index. A paused index still allows searches of completed images.
 
 Choose **Visual**. Try these English descriptions.
 
@@ -199,3 +199,28 @@ PNG, JPEG, GIF, BMP, WebP and TIFF use the first supported frame or page. Small 
 ![Visual search on original synthetic dashboard fixtures](phase11/visual.png)
 
 ![Using an indexed dashboard as reference](phase11/similar.png)
+
+## Smart search
+
+Smart is recommended when you add your first folder. Existing libraries keep Keywords until you select another mode. The dropdown remembers your explicit choice on this device. You can use Smart without enabling a model. It searches filenames, paths and indexed text, including permitted OCR. If you enable Semantic or Visual for a folder, Smart can also find related passages or images by appearance.
+
+| Try                                              | How Smart interprets it                                                         |
+| ------------------------------------------------ | ------------------------------------------------------------------------------- |
+| `The presentation I edited last Tuesday`         | PPT or PPTX, modified on the previous Tuesday                                   |
+| `The PDF where I read about distributed systems` | PDF files about distributed systems                                             |
+| `Amazon invoice from last month`                 | The description within the previous calendar month                              |
+| `That screenshot containing a blue dashboard`    | Prefer visual matches for the scene. No screenshot tag or blue palette required |
+| `Screenshot of a dark-themed code editor`        | Prefer a screenshot, with text matches still eligible                           |
+| `Documents about employee compensation`          | Documents, with related passages when permitted                                 |
+| `Photos of mountains taken last year`            | Images with a recorded capture date in the prior calendar year                  |
+| `blue dashboard ext:png width:>=1200 color:blue` | Restrict to matching PNG dimensions and palette                                 |
+
+Recognized file requests begin with a noun or an article and noun, followed by a connector such as “about”, “containing” or “of”, or a date cue. This is a limited English grammar. No access history, inferred downloads or image labels are stored. Use the chips to remove inferred restrictions or adjust dates. To replace a type, remove its chip and choose another under Advanced. **Search literally** restores the original words. Explicit filters remain mandatory even if they conflict.
+
+Quotes, Boolean operators, exclusions, grouping, text field scopes and explicit sorting keep the keyword engine's rules. An explicit path can restrict a description. Choose **Keywords** for exact syntax or **Semantic** or **Visual** for a dedicated ranking. Dates, terms and query limits follow the rules above.
+
+Expand **Why this result?** for evidence from one or more sources. The top results use the order within each source. No probability of correctness is implied. Only indexed and authorized material is available. Pausing leaves completed entries searchable. A message may indicate that one source is unavailable. Check Settings for folder permissions and progress. For a reference image, use **Find similar images**, which switches to Visual.
+
+![Synthetic Smart search with an inferred date and a visual preference](phase12/smart.png)
+
+![A matching passage without shared query terms](phase12/smart-text.png)

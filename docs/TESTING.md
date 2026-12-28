@@ -75,3 +75,12 @@ Use `cargo test --locked -p semantic`, `cargo test --locked -p storage --lib mul
 Use `cargo test --locked -p search-core --test vision -- --nocapture` for real decoding, ranking, structured filters, consent, cancellation, incremental changes and pause across restart. Use `cargo test --locked -p storage --lib search::meaning -- --nocapture` for selective search, missing or corrupt weights, approximation and cancellation. The evaluation checks at least 11 of 13 targets in the top three and MRR above 0.8. Approximate top-one agreement must be at least 75% on the noise fixture. See [benchmark methodology](BENCHMARKS.md#visual-retrieval).
 
 The native interaction run selects a folder, searches a synthetic dashboard with a calendar filter, waits for a thumbnail and requests similar images. Existing production and installer checks verify the installed model against the source resource, decode a dashboard through the installed preview worker, and feed only the 224-pixel RGB buffer into the installed visual inference command. It must rank the dashboard description above coffee. This runs alongside MiniLM. Neither command uses a network or model cache. A successful command alone does not establish OS-level network isolation.
+
+## Smart search and supplementary sampling
+
+- `python3 scripts/benchmarks/test_samples.py` reproduces disappearing processes, inaccessible counters, changed group membership and an incomplete sequence. It runs from the existing benchmark command on all platforms.
+- `cargo test --locked -p storage --test advanced smart_` checks routing without inference, paging across a fused head, failure of a provider, evidence, filters and deterministic deduplication.
+- `cargo test --locked -p search-core --test smart -- --nocapture` exercises real extraction and both models on an isolated library, then changes files, removes OCR and visual consent, checks cancellation and disables the root.
+- Frontend tests cover first-folder selection, explanations and independent permissions. The native release probe uses actual IPC, models, dates, thumbnails and previews. Existing installed binary and model checks remain in the public PR matrix.
+
+Machine-readable results include reports/smart.json, reports/smart-visible.json and the smartMs fields of reports/search.json. Do not publish local raw traces or installers.
