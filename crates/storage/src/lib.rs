@@ -44,16 +44,25 @@ impl Database {
         }
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let old = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
-        match old {
-            0 | 1 => {
-                tx.execute_batch(include_str!("schema.sql"))?;
-                tx.execute_batch(include_str!("live.sql"))?;
+        // Creating final columns directly avoids four schema reparses and
+        // constraint checks on new databases. Upgrades still migrate in place.
+        if !(0..=VERSION).contains(&old) {
+            return Err(Error::InvalidQuery);
+        }
+        if old < 2 {
+            tx.execute_batch(include_str!("settings.sql"))?;
+            tx.execute_batch(include_str!("schema.sql"))?;
+        }
+        if old < 3 {
+            if old == 2 {
+                tx.execute_batch(include_str!("upgrade_live.sql"))?;
             }
-            2 => tx.execute_batch(include_str!("live.sql"))?,
-            3 | 4 | 5 | 6 | VERSION => (),
-            _ => return Err(Error::InvalidQuery),
+            tx.execute_batch(include_str!("live.sql"))?;
         }
         if old < 4 {
+            if old >= 2 {
+                tx.execute_batch(include_str!("upgrade_images.sql"))?;
+            }
             tx.execute_batch(include_str!("images.sql"))?;
         }
         if old < 5 {
