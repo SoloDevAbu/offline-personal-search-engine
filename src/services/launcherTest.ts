@@ -12,7 +12,8 @@ export async function run(ipc: number, keyboard: boolean) {
   await wait(6200);
   const key = "Ctrl+Alt+KeyJ";
   if (!config.enabled) {
-    await invoke("probe_folder");
+    if (document.querySelectorAll(".list [role=option]").length !== 6)
+      throw Error("Missing seed");
     await invoke("shortcut", { enabled: true, key });
     await signal("saved");
   } else {

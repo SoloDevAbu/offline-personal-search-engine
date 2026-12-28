@@ -39,7 +39,7 @@ def inject(letter=False):
         x.XCloseDisplay(display)
 
 def measure(binary,base,metrics,enabled,keyboard):
-    env = dict(os.environ, PROFILE_MODE="launcher", PROBE_DB=str(base/"profile"),
+    env = dict(os.environ, PROFILE_MODE="launcher-seed" if enabled is None else "launcher", PROBE_DB=str(base/"profile"),
                OFFLINE_SEARCH_FIXTURE=str(base/"Field notes"), XDG_DATA_HOME=str(base),
                HTTP_PROXY="http://127.0.0.1:1", HTTPS_PROXY="http://127.0.0.1:1")
     if keyboard:
@@ -115,9 +115,12 @@ def measure(binary,base,metrics,enabled,keyboard):
             elif label=="panelDisposed":
                 disposed=True
                 phase="disposed"
-            elif label in ("recovered","saved"):
+            elif label in ("recovered","saved","seeded"):
                 phase=label
         assert child.returncode==0
+        if enabled is None:
+            assert phase=="seeded"
+            return
         if not enabled:
             assert phase=="saved" and "offStartupMs" in metrics
         else:
@@ -159,7 +162,7 @@ def run(binary,private):
                 ext="txt" if i==2 else "md"
                 (folder/f"{name} report {i}.{ext}").write_text("Quarterly report for "+name.lower()+".")
         metrics={}
-        for enabled in [False,True]:
+        for enabled in [None,False,True]:
             measure(binary,base,metrics,enabled,keyboard)
         Path("reports/launcher.json").write_text(json.dumps(metrics,indent=2))
         print("Launcher",metrics)

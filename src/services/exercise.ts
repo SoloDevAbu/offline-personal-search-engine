@@ -23,6 +23,15 @@ const click = (label: string) =>
     .click();
 export async function exercise(ipc: number) {
   const mode = await invoke<string>("profile_mode");
+  if (mode === "launcher-seed") {
+    await invoke("probe_folder");
+    await until(
+      () => document.querySelectorAll(".list [role=option]").length === 6,
+    );
+    await shot("seeded");
+    await invoke("measured", { ipc, render: performance.now(), done: true });
+    return;
+  }
   if (mode.startsWith("launcher"))
     return (await import("./launcherTest")).run(ipc, mode === "launcher-key");
   if (mode) return (await import("./profile")).profile(mode, ipc);
