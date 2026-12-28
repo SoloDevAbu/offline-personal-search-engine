@@ -61,10 +61,6 @@ pub fn populate(dir: &Path, repo: &Path) -> (Arc<Engine>, i64) {
     drop(out);
     for (file, body) in [
         (
-            "02.md",
-            "Payroll schedule, salaries, wages and staff benefits.",
-        ),
-        (
             "02-other.md",
             "Staff parking permits, cafeteria and meeting room access for employees.",
         ),
@@ -110,6 +106,15 @@ pub fn populate(dir: &Path, repo: &Path) -> (Arc<Engine>, i64) {
     );
     e.listen(Default::default(), |_| {}).unwrap();
     let id = e.add(&root).unwrap();
+    e.drain(|_| {}).unwrap();
+    // Index the payroll passage after all images. A visual neighbor then
+    // has a smaller ID regardless of the host's directory enumeration order.
+    fs::write(
+        root.join("02.md"),
+        "Payroll schedule, salaries, wages and staff benefits.",
+    )
+    .unwrap();
+    e.control(id, search_core::Action::Rescan).unwrap();
     e.drain(|_| {}).unwrap();
     (e, id)
 }

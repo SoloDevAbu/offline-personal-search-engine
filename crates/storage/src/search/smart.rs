@@ -34,6 +34,7 @@ struct Ranked {
     hit: Hit,
     exact: u8,
     score: u32,
+    support: u8,
 }
 fn exact(name: &str, prompt: &str) -> u8 {
     let name = name.to_lowercase();
@@ -62,6 +63,15 @@ fn fuse(page: &mut Page, semantic: Vec<Hit>, visual: Vec<Hit>, prompt: &str, scr
         for (rank, mut hit) in rows.into_iter().enumerate() {
             let points = weight * 100_000 / (16 + rank as u32 + 1);
             let priority = exact(&hit.name, prompt);
+            // Use independent in-model bands only for ties. At equal
+            // support prefer an inspectable passage over a visual vote.
+            let support = match source {
+                "Similar meaning" if hit.similarity.is_some_and(|s| s >= 0.50) => 4,
+                "Visual match" if hit.similarity.is_some_and(|s| s >= 0.30) => 3,
+                "Similar meaning" => 2,
+                "Visual match" => 1,
+                _ => 5,
+            };
             hit.similarity = None;
             if source == "Similar meaning" && hit.ocr_match {
                 hit.evidence.push("Recognized text");
@@ -76,6 +86,7 @@ fn fuse(page: &mut Page, semantic: Vec<Hit>, visual: Vec<Hit>, prompt: &str, scr
                         hit,
                         exact: priority,
                         score: points,
+                        support,
                     });
                 }
                 std::collections::btree_map::Entry::Occupied(mut e) => {
@@ -84,6 +95,7 @@ fn fuse(page: &mut Page, semantic: Vec<Hit>, visual: Vec<Hit>, prompt: &str, scr
                         continue;
                     }
                     r.score += points;
+                    r.support = r.support.max(support);
                     if hit.ocr_match && !r.hit.evidence.contains(&"Recognized text") {
                         r.hit.evidence.push("Recognized text");
                     }
@@ -100,7 +112,8 @@ fn fuse(page: &mut Page, semantic: Vec<Hit>, visual: Vec<Hit>, prompt: &str, scr
         }
     }
     let mut ranked = pool.into_values().collect::<Vec<_>>();
-    ranked.sort_unstable_by_key(|r| (std::cmp::Reverse((r.exact, r.score)), r.hit.id));
+    // File allocation order must not decide between the two towers.
+    ranked.sort_unstable_by_key(|r| (std::cmp::Reverse((r.exact, r.score, r.support)), r.hit.id));
     page.rows = ranked.into_iter().map(|r| r.hit).collect();
     page.fusion_ms = start.elapsed().as_secs_f64() * 1000.;
 }

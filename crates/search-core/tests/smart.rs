@@ -14,7 +14,9 @@ fn mixed_library() {
     let (e, id) = populate(dir.path(), Path::new("../.."));
     let find = |text: &str| e.search(&q(text)).unwrap();
     let pdf = find("The PDF where I read about distributed systems");
+    assert_eq!(pdf.rows[0].name, "02.pdf");
     assert_eq!(pdf.rows[0].page, Some(1));
+    assert!(pdf.rows[0].evidence.contains(&"Document content"));
     assert_eq!(pdf.interpretation.unwrap().chips[0].label, "PDFs");
     assert_eq!(
         find("The presentation I edited last Tuesday").rows[0].name,
