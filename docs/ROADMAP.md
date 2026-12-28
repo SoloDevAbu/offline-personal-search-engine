@@ -12,7 +12,7 @@
 - Phase 10 - [Local semantic text search](SEARCH.md#semantic-text-search)
 - Phase 11 - [Visual semantic search](SEARCH.md#visual-search)
 - Phase 12 - [Combined intelligent search](SEARCH.md#smart-search)
-- Phase 13 - Global shortcut and floating launcher
+- Phase 13 - [Global shortcut and floating launcher](SEARCH.md#floating-search)
 - Phase 14 - Background resource management
 - Phase 15 - Large-scale performance optimization
 - Phase 16 - Privacy and index management

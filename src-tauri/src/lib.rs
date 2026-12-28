@@ -1,4 +1,6 @@
+mod launcher;
 mod preview;
+use launcher::Desk;
 use search_core::{Action, Diagnostics, Engine, Failure, Snapshot};
 use std::{
     path::PathBuf,
@@ -8,7 +10,19 @@ use storage::search::{Page, Query};
 use tauri::{Manager, ipc::Channel};
 
 type Index = Arc<Engine>;
-type Updates = Arc<Mutex<Option<Channel<Snapshot>>>>;
+#[derive(Clone, Default)]
+struct Updates {
+    main: Arc<Mutex<Option<Channel<Snapshot>>>>,
+    launcher: Desk,
+}
+impl Updates {
+    fn publish(&self, s: Snapshot) {
+        self.launcher.lock().unwrap().refresh(&s);
+        if let Some(channel) = self.main.lock().unwrap().as_ref() {
+            let _ = channel.send(s);
+        }
+    }
+}
 type CommandResult<T> = Result<T, String>;
 
 #[tauri::command]
@@ -20,7 +34,7 @@ async fn diagnostics(app: tauri::AppHandle) -> Result<Diagnostics, Failure> {
 }
 #[tauri::command]
 async fn connect(app: tauri::AppHandle, updates: Channel<Snapshot>) -> CommandResult<Snapshot> {
-    *app.state::<Updates>().lock().unwrap() = Some(updates);
+    *app.state::<Updates>().main.lock().unwrap() = Some(updates);
     upgrade(&app);
     app.state::<Index>()
         .snapshot()
@@ -32,9 +46,7 @@ fn upgrade(app: &tauri::AppHandle) {
     tauri::async_runtime::spawn_blocking(move || {
         if engine
             .backfill(|s| {
-                if let Some(channel) = sink.lock().unwrap().as_ref() {
-                    let _ = channel.send(s);
-                }
+                sink.publish(s);
             })
             .is_err()
         {
@@ -63,7 +75,8 @@ async fn semantic_control(
             .semantic_control(request)
             .map_err(|_| "Check the selected folders and text budget.")?;
         let state = e.snapshot().map_err(|_| "Cannot read index")?;
-        if let Some(channel) = app.state::<Updates>().lock().unwrap().as_ref() {
+        launcher::revoke(&app);
+        if let Some(channel) = app.state::<Updates>().main.lock().unwrap().as_ref() {
             let _ = channel.send(e.snapshot().map_err(|_| "Cannot read index")?);
         }
         Ok(state)
@@ -92,7 +105,8 @@ async fn visual_control(
             .visual_control(request)
             .map_err(|_| "Check the selected folders and image analysis setting.")?;
         let state = e.snapshot().map_err(|_| "Cannot read index")?;
-        if let Some(channel) = app.state::<Updates>().lock().unwrap().as_ref() {
+        launcher::revoke(&app);
+        if let Some(channel) = app.state::<Updates>().main.lock().unwrap().as_ref() {
             let _ = channel.send(e.snapshot().map_err(|_| "Cannot read index")?);
         }
         Ok(state)
@@ -126,7 +140,8 @@ async fn ocr_control(
         e.ocr_control(request)
             .map_err(|_| "Check the text budget, enabled folders and OCR choices.")?;
         let snap = e.snapshot().map_err(|_| "Cannot read index")?;
-        if let Some(channel) = app.state::<Updates>().lock().unwrap().as_ref() {
+        launcher::revoke(&app);
+        if let Some(channel) = app.state::<Updates>().main.lock().unwrap().as_ref() {
             let _ = channel.send(e.snapshot().map_err(|_| "Cannot read index")?);
         }
         Ok(snap)
@@ -142,6 +157,9 @@ async fn copy_recognized(app: tauri::AppHandle, id: i64) -> CommandResult<()> {
         .await
         .map_err(|_| "Copy failed")?
         .map_err(|_| "Recognized text unavailable")?;
+    clipboard(app, text).await
+}
+async fn clipboard(app: tauri::AppHandle, text: String) -> CommandResult<()> {
     let (tx, rx) = tauri::async_runtime::channel(1);
     app.run_on_main_thread(move || {
         #[cfg(target_os = "linux")]
@@ -189,7 +207,8 @@ async fn retry_pdf(app: tauri::AppHandle, id: i64) -> CommandResult<()> {
             |_| "Check that the file is available, indexing is enabled and the indexer is idle.",
         )?;
         let snapshot = engine.snapshot().map_err(|_| "Cannot read index")?;
-        if let Some(channel) = app.state::<Updates>().lock().unwrap().as_ref() {
+        launcher::revoke(&app);
+        if let Some(channel) = app.state::<Updates>().main.lock().unwrap().as_ref() {
             let _ = channel.send(snapshot);
         }
         Ok(())
@@ -201,6 +220,7 @@ async fn retry_pdf(app: tauri::AppHandle, id: i64) -> CommandResult<()> {
 fn launch(app: &tauri::AppHandle) -> CommandResult<Snapshot> {
     let engine = app.state::<Index>().inner().clone();
     let sink = app.state::<Updates>().inner().clone();
+    launcher::revoke(app);
     let snapshot = engine.snapshot().map_err(|_| "Cannot read index")?;
     if snapshot
         .locations
@@ -210,9 +230,7 @@ fn launch(app: &tauri::AppHandle) -> CommandResult<Snapshot> {
         tauri::async_runtime::spawn_blocking(move || {
             if engine
                 .drain(|s| {
-                    if let Some(channel) = sink.lock().unwrap().as_ref() {
-                        let _ = channel.send(s);
-                    }
+                    sink.publish(s);
                 })
                 .is_err()
             {
@@ -482,6 +500,9 @@ fn profile_mode() -> String {
     if dir.is_absolute() && dir.ends_with("profile") && fixture == dir.with_file_name("Field notes")
     {
         let mode = std::env::var("PROFILE_MODE").unwrap_or_default();
+        if mode == "launcher" && std::env::var_os("PROBE_KEY").is_some() {
+            return "launcher-key".into();
+        }
         if matches!(mode.as_str(), "os" | "picker")
             && (std::env::var("OS_INTERACTIONS").as_deref() != Ok("1")
                 || std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true"))
@@ -581,22 +602,21 @@ pub fn run() {
             let updates = Updates::default();
             let sink = updates.clone();
             engine.listen(Default::default(), move |s| {
-                if let Some(channel) = sink.lock().unwrap().as_ref() {
-                    let _ = channel.send(s);
-                }
+                sink.publish(s);
             })?;
             app.manage(engine);
             app.manage(dir);
+            app.manage(updates.launcher.clone());
             app.manage(updates);
+            launcher::shortcut::start(app.handle());
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                let _ = window.state::<Index>().interrupt();
-            }
-        });
+        .on_window_event(launcher::event);
     #[cfg(feature = "probe")]
-    let builder = builder.invoke_handler(tauri::generate_handler![
+    let main_handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        launcher::shortcut::shortcut,
+        launcher::link_launcher,
+        launcher::launcher_preferences,
         diagnostics,
         connect,
         pdf_control,
@@ -621,12 +641,16 @@ pub fn run() {
         measured,
         frame,
         profile_mode,
+        launcher::probe_toggle,
         probe_state,
         background,
         probe_folder
-    ]);
+    ];
     #[cfg(not(feature = "probe"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![
+    let main_handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        launcher::shortcut::shortcut,
+        launcher::link_launcher,
+        launcher::launcher_preferences,
         diagnostics,
         connect,
         pdf_control,
@@ -648,8 +672,35 @@ pub fn run() {
         cancel_search,
         extensions,
         file_action
-    ]);
+    ];
+    #[cfg(feature = "probe")]
+    let panel_handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        launcher::listen_launcher,
+        launcher::present_launcher,
+        launcher::close_launcher,
+        launcher::find,
+        launcher::cancel,
+        launcher::thumbnail,
+        launcher::act,
+        frame,
+        launcher::probe_focus
+    ];
+    #[cfg(not(feature = "probe"))]
+    let panel_handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        launcher::listen_launcher,
+        launcher::present_launcher,
+        launcher::close_launcher,
+        launcher::find,
+        launcher::cancel,
+        launcher::thumbnail,
+        launcher::act
+    ];
     builder
+        .invoke_handler(move |invoke| match invoke.message.webview_ref().label() {
+            "main" => main_handler(invoke),
+            "launcher" => panel_handler(invoke),
+            _ => false,
+        })
         .run(tauri::generate_context!())
         .expect("desktop runtime failed")
 }

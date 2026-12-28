@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Offline Search Launcher</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <svg
+          aria-hidden="true"
+          width="26"
+          height="26"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.9"
+          stroke-linecap="round"
+        >
+          <circle cx="10" cy="10" r="7.4" />
+          <path d="m16 16 5 5" />
+        </svg>
+        <input
+          type="text"
+          role="combobox"
+          aria-label="Search indexed files"
+          placeholder="Search your files…"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          aria-controls="matches"
+          aria-expanded="false"
+          maxlength="512"
+        />
+        <select aria-label="Search mode">
+          <option value="smart">Smart</option>
+          <option value="keyword">Keywords</option>
+          <option value="semantic">Semantic</option>
+          <option value="visual">Visual</option>
+        </select>
+        <button
+          id="dismiss"
+          title="Dismiss launcher"
+          aria-label="Dismiss launcher"
+        >
+          esc
+        </button>
+      </header>
+      <p id="status" role="status"></p>
+      <section
+        id="matches"
+        role="listbox"
+        aria-label="Matching files"
+      ></section>
+      <footer hidden>
+        <span id="keys">↑ ↓ &nbsp; Select &nbsp; · &nbsp; ↵ &nbsp; Open</span>
+        <button id="all">View all results <span>↗</span></button>
+        <button id="more" aria-expanded="false" aria-controls="actions">
+          Actions <span>⌃</span>
+        </button>
+      </footer>
+      <aside id="actions" aria-label="File actions" hidden>
+        <button data-act="open">Open file <kbd>↵</kbd></button>
+        <button data-act="reveal">Reveal in folder <kbd>Ctrl ↵</kbd></button>
+        <button data-act="copy">Copy full path <kbd>Ctrl ⇧ C</kbd></button>
+      </aside>
+    </main>
+    <script type="module" src="/src/launcher.ts"></script>
+  </body>
+</html>

@@ -138,6 +138,9 @@ export function measure(kind) {
         "scripts/benchmarks/native.py",
         bin,
         kind === "full" ? "4" : "1",
+        ...(platform === "linux" && !process.env.DISPLAY
+          ? ["--private-xvfb"]
+          : []),
       ],
       { stdio: "inherit", timeout: 900000, killSignal: "SIGKILL" },
     );

@@ -128,6 +128,7 @@ for (const tier of search?.tiers ?? []) {
 row("OCR accuracy", read("ocr-accuracy"));
 row("OCR", read("ocr"));
 row("Vision", read("vision"));
+row("Launcher", read("launcher"));
 row("Smart", read("smart"));
 row("Smart visible", read("smart-visible"));
 row("Semantic", read("semantic"));
