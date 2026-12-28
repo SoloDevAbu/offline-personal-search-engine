@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import psutil
 import desktop
+import native
 from summary import summarize
 
 
@@ -25,6 +26,26 @@ def process(pid):
 def report(*rows):
     data = dict(samples=[(i,"search",{"web":r}) for i,r in enumerate(rows)], events=[])
     return summarize(data)["usage"]["search"]["groups"]
+
+
+class NativeTiming(unittest.TestCase):
+    def test_coalesced_ticks_never_replay_measurements(self):
+        timer = Mock()
+        timer.control.return_value = [SimpleNamespace(flags=0, data=3)]
+        with unittest.mock.patch.object(native.select, "KQ_EV_ERROR", 0x4000, create=True):
+            native.wait_tick(timer)
+            timer.control.assert_called_once_with(None, 1, 1.)
+            timer.control.return_value = []
+            with self.assertRaises(RuntimeError):
+                native.wait_tick(timer)
+
+    def test_launcher_runs_once_and_prior_failure_still_fails(self):
+        with unittest.mock.patch.object(native, "desktop_checks", side_effect=RuntimeError("incomplete")), \
+             unittest.mock.patch.object(native.sys, "argv", ["native.py", "binary", "4"]), \
+             unittest.mock.patch("launcher.run") as run:
+            with self.assertRaisesRegex(RuntimeError, "incomplete"):
+                native.main()
+            run.assert_called_once_with("binary", False)
 
 
 class Samples(unittest.TestCase):

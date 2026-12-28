@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import select
 import subprocess
 import sys
 import tempfile
@@ -64,6 +65,31 @@ def read_tree(process, root):
             time.sleep(.005)
 
 
+def darwin_timer():
+    # Keep the clock in the sampler only. NOTE_CRITICAL requests minimal
+    # coalescing (Darwin sys/event.h). One timer event can represent several
+    # expired intervals. Always take just one actual reading when woken.
+    timer = select.kqueue()
+    try:
+        event = select.kevent(1, filter=select.KQ_FILTER_TIMER,
+                              flags=select.KQ_EV_ADD | select.KQ_EV_ENABLE,
+                              fflags=0x20, data=100)
+        timer.control([event], 0, 0)
+        return timer
+    except BaseException:
+        timer.close()
+        raise
+
+
+def wait_tick(timer):
+    if timer is None:
+        time.sleep(.1)
+        return
+    events = timer.control(None, 1, 1.)
+    if not events or events[0].flags & select.KQ_EV_ERROR:
+        raise RuntimeError("Native sampling timer unavailable")
+
+
 def run(first):
     env = dict(os.environ, HTTP_PROXY="http://127.0.0.1:1", HTTPS_PROXY="http://127.0.0.1:1")
     start = time.monotonic()
@@ -108,7 +134,11 @@ def run(first):
     peak = 0
     ready = None
     idle = []
+    timer = None
+    read_ms = gap_ms = 0.
     try:
+        if sys.platform == "darwin":
+            timer = darwin_timer()
         while process.poll() is None:
             now = time.monotonic()
             if now - start > 30:
@@ -117,33 +147,37 @@ def run(first):
                 ready, ipc, render = events.get()
                 if first and (sys.platform == "linux" or os.getenv("CAPTURE_TEST_DESKTOP") == "1"):
                     capture()
+            before = time.monotonic()
             sample = read_tree(process, root)
             if sample is None:
                 break
             rss, cpu, backend = sample
             peak = max(peak, rss)
             if ready and 1.5 < now - ready < 5.5:
+                if idle:
+                    gap_ms = max(gap_ms, (now-idle[-1][0])*1000)
+                read_ms = max(read_ms, (time.monotonic()-before)*1000)
                 idle.append((now, cpu, rss, backend))
-            # Include sampling overhead in the interval. Never invent missed samples.
-            delay = .1 - (time.monotonic() - now) if sys.platform == "darwin" else .1
-            time.sleep(max(0, delay))
+            wait_tick(timer)
         if process.returncode or not ready or len(idle) < 20:
-            raise RuntimeError(f"Native probe failed (exit {process.returncode}, ready {bool(ready)}, idle samples {len(idle)})")
+            raise RuntimeError(f"Native probe failed (exit {process.returncode}, ready {bool(ready)}, idle samples {len(idle)}, max gap {gap_ms:.1f} ms, max read {read_ms:.1f} ms)")
         delta = idle[-1][0] - idle[0][0]
         return {**({"softwarePaint": int(software.is_set())} if sys.platform=="linux" else {}),
-                "idleSamples":len(idle),
+                "idleSamples":len(idle), "maxIdleGapMs":gap_ms, "maxTreeReadMs":read_ms,
                 "backendMB": sum(x[3] for x in idle)/len(idle)/1e6,
                 "childrenMB": sum(x[2]-x[3] for x in idle)/len(idle)/1e6,
                 "startupMs": (ready-start)*1000, "ipcMs": ipc, "renderMs": render,
                 "idleCpuPct": sum(max(0, b[1]-a[1]) for a,b in zip(idle,idle[1:]))*100/delta,
                 "idleMB": sum(x[2] for x in idle)/len(idle)/1e6, "peakMB": peak/1e6}
     finally:
+        if timer is not None:
+            timer.close()
         if process.poll() is None:
             process.kill()
             process.wait()
 
 
-def main():
+def desktop_checks():
     # Windows TEMP usually lives under AppData, which the engine rejects.
     with tempfile.TemporaryDirectory(dir=Path("reports").resolve() if os.name == "nt" else None) as data:
         os.environ["XDG_DATA_HOME"] = data
@@ -199,8 +233,17 @@ def main():
                 for name in [*office,*pictures,*extra,*clips]:
                     (fixture/name).unlink()
                 profile(sys.argv[1], data, fixture)
-                from launcher import run as probe_launcher
-                probe_launcher(sys.argv[1], "--private-xvfb" in sys.argv)
+
+
+def main():
+    # Independent temporary profile. Preserve any preceding failure even
+    # when the launcher can still supply useful native verification.
+    try:
+        desktop_checks()
+    finally:
+        if int(sys.argv[2]) == 4:
+            from launcher import run as probe_launcher
+            probe_launcher(sys.argv[1], "--private-xvfb" in sys.argv)
 
 
 if __name__ == "__main__":
