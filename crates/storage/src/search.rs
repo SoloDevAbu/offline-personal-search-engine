@@ -1,5 +1,6 @@
 mod meaning;
 mod pictures;
+mod smart;
 pub use meaning::{Meaning, semantic_prompt, store_vector};
 pub use pictures::{store_image, visual_search};
 mod parser;
@@ -14,6 +15,8 @@ use std::time::Instant;
 
 #[derive(Serialize, Debug)]
 pub struct Hit {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none", rename = "visualJob")]
     pub visual_job: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -50,6 +53,8 @@ pub struct Hit {
 #[derive(Deserialize, Default, Clone, Debug)]
 pub struct Query {
     #[serde(default)]
+    pub smart: bool,
+    #[serde(default)]
     pub semantic: bool,
     #[serde(default)]
     pub visual: bool,
@@ -64,6 +69,10 @@ pub struct Query {
 }
 #[derive(Serialize, Debug)]
 pub struct Page {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<&'static str>,
+    #[serde(skip)]
+    pub fusion_ms: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interpretation: Option<Interpretation>,
     pub rows: Vec<Hit>,
@@ -199,17 +208,33 @@ impl Database {
     pub fn search(&self, q: &Query) -> Result<Page, String> {
         let now = Instant::now();
         let (expr, interpretation) = parser::parse(q)?;
+        let tx = self
+            .0
+            .unchecked_transaction()
+            .map_err(|_| "Cannot read the search index")?;
+        Self::keyword(&tx, q, expr, interpretation, now, &[])
+    }
+
+    fn keyword(
+        tx: &rusqlite::Transaction<'_>,
+        q: &Query,
+        expr: parser::Expr,
+        interpretation: Option<Interpretation>,
+        now: Instant,
+        exclude: &[i64],
+    ) -> Result<Page, String> {
         let order = plan::ordering(q)?;
         let mut positive = vec![];
         expr.terms(&mut positive);
         let terms = positive.iter().map(|t| t.text.clone()).collect::<Vec<_>>();
         let get = || -> rusqlite::Result<(Vec<Hit>, Vec<String>)> {
-            let tx = self.0.unchecked_transaction()?;
-            let active = ocr_active(&tx)?;
-            let ordered = if active {
-                plan::ordered_prefix(&tx, q, &expr, order)?
+            let active = ocr_active(tx)?;
+            let ordered = if !exclude.is_empty() {
+                None
+            } else if active {
+                plan::ordered_prefix(tx, q, &expr, order)?
             } else if let Some(plain) = expr.plain() {
-                ordered_page(&tx, q, &plain)?
+                ordered_page(tx, q, &plain)?
             } else if let parser::Expr::Text(t) = &expr
                 && t.field == Scope::Content
                 && t.contents()
@@ -220,7 +245,7 @@ impl Database {
                 Some(tx.prepare_cached("SELECT rowid FROM docs WHERE docs MATCH ? ORDER BY rowid DESC LIMIT ? OFFSET ?")?
                 .query_map((quote(&t.text),PAGE+1,q.offset),|r|r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?)
             } else {
-                plan::ordered_prefix(&tx, q, &expr, order)?
+                plan::ordered_prefix(tx, q, &expr, order)?
             };
             let (sql, args) = if let Some(ids) = ordered {
                 if ids.is_empty() {
@@ -238,7 +263,7 @@ impl Database {
                     args,
                 )
             } else {
-                let plan = plan::compile(&tx, q, &expr, order)?;
+                let plan = plan::excluding(tx, q, &expr, order, exclude)?;
                 (plan.sql, plan.args)
             };
             let mut stmt = tx.prepare_cached(&sql)?;
@@ -247,7 +272,7 @@ impl Database {
             while let Some(row) = rows.next()? {
                 hits.push(read_hit(row)?);
             }
-            crate::images::load(&tx, &mut hits)?;
+            crate::images::load(tx, &mut hits)?;
             // Retrieve all snippets in a single page-bounded FTS statement.
             let content = positive
                 .iter()
@@ -334,10 +359,10 @@ impl Database {
                     .map(|t| quote(&t.text))
                     .collect::<Vec<_>>();
                 let explicit = positive.iter().any(|t| t.field == Scope::Ocr);
-                recognized_hits(&tx, &mut hits, &words, explicit)?;
+                recognized_hits(tx, &mut hits, &words, explicit)?;
             }
             let corrections = if hits.is_empty() && q.offset == 0 {
-                suggest::corrections(&tx, &expr)?
+                suggest::corrections(tx, &expr)?
             } else {
                 vec![]
             };
@@ -347,6 +372,8 @@ impl Database {
         let more = rows.len() > PAGE;
         rows.truncate(PAGE);
         Ok(Page {
+            notes: vec![],
+            fusion_ms: 0.,
             interpretation,
             rows,
             more,
@@ -505,6 +532,7 @@ fn read_hit(row: &rusqlite::Row<'_>) -> rusqlite::Result<Hit> {
     let raw: String = row.get(6)?;
     let (pages, units, status) = document_status(&raw);
     Ok(Hit {
+        evidence: vec![],
         visual_job: None,
         similarity: None,
         image: None,

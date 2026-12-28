@@ -166,6 +166,29 @@ impl Domain {
         for leaf in leaves {
             let mut plan = plan::Plan::default();
             let sql = match leaf {
+                Expr::Meta(Filter::Range(column @ (Column::Width | Column::Taken), lo, hi)) => {
+                    let field = if *column == Column::Width {
+                        "width"
+                    } else {
+                        "taken"
+                    };
+                    let mut clauses = vec![];
+                    if let Some(v) = lo {
+                        clauses.push(format!("{field}>={}", plan.bind(*v)))
+                    }
+                    if let Some(v) = hi {
+                        clauses.push(format!("{field}<={}", plan.bind(*v)))
+                    }
+                    if clauses.is_empty() {
+                        continue;
+                    }
+                    format!("SELECT file FROM images WHERE {}", clauses.join(" AND "))
+                }
+                Expr::Meta(Filter::Feature(visual::Feature::Dimensions(w, h))) => format!(
+                    "SELECT file FROM images WHERE width={} AND height={}",
+                    plan.bind(*w),
+                    plan.bind(*h)
+                ),
                 Expr::Meta(Filter::Location(id)) => {
                     format!("SELECT file FROM links WHERE location={}", plan.bind(*id))
                 }
@@ -204,12 +227,21 @@ impl Meaning {
         stop: &impl Fn() -> bool,
     ) -> Result<Page> {
         let tx = db.connection().unchecked_transaction()?;
+        self.search_in(&tx, v, offset, stop)
+    }
+    pub(super) fn search_in(
+        self,
+        tx: &Transaction<'_>,
+        v: &Vector,
+        offset: u32,
+        stop: &impl Fn() -> bool,
+    ) -> Result<Page> {
         let count = tx.query_row(
             "SELECT chunks FROM sem_config WHERE state!='Off' AND profile=?",
             [semantic::PROFILE],
             |r| r.get::<_, usize>(0),
         )?;
-        self.retrieve(&tx, v, offset, count, count > EXACT, stop)
+        self.retrieve(tx, v, offset, count, count > EXACT, stop)
     }
     fn retrieve(
         self,
@@ -297,6 +329,8 @@ impl Meaning {
             recognized_hits(db, &mut hits, &[], false)?
         }
         Ok(Page {
+            notes: vec![],
+            fusion_ms: 0.,
             rows: hits,
             more,
             ms: now.elapsed().as_secs_f64() * 1e3,

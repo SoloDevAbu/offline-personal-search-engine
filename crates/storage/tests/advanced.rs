@@ -437,3 +437,100 @@ fn date_prefilter_preserves_prefix_order_and_falls_back_when_broad() {
     assert!(!uses_filter(&d, &q));
     assert_eq!(page(&d, &q).len(), 11);
 }
+
+#[test]
+fn smart_ranked_tail_permissions_and_optional_providers() {
+    let mut d = db();
+    let id = add(
+        &mut d,
+        "Kite report.txt",
+        "a yellow kite rises",
+        42,
+        100,
+        None,
+    );
+    let alternative = add(&mut d, "Sky.txt", "wind and clouds", 28, 100, None);
+    for i in 0..142 {
+        add(&mut d, &format!("{i}.txt"), "a yellow kite", 12, 100, None);
+    }
+    let query = |s: &str| Query {
+        smart: true,
+        text: s.into(),
+        ..Default::default()
+    };
+    let precise = |q: &Query| {
+        d.smart(
+            q,
+            |_| panic!("unexpected MiniLM"),
+            |_| panic!("unexpected TinyCLIP"),
+            &|| false,
+        )
+        .unwrap()
+    };
+    assert_eq!(precise(&query("yellow kite")).rows.len(), 60);
+    let c = d.connection();
+    c.execute(
+        "UPDATE sem_config SET state='Running',profile=?",
+        [semantic::PROFILE],
+    )
+    .unwrap();
+    c.execute("INSERT INTO sem_roots VALUES(1)", []).unwrap();
+    let v = [16u8; 384];
+    let tx = c.unchecked_transaction().unwrap();
+    for f in [id, alternative] {
+        tx.execute("INSERT INTO sem_jobs(file,ocr) VALUES(?,0)", [f])
+            .unwrap();
+        let job = tx.last_insert_rowid();
+        for (a, b) in [(0, 4), (5, 10)] {
+            storage::search::store_vector(&tx, job, a, b, &v).unwrap();
+        }
+    }
+    tx.commit().unwrap();
+    for text in [
+        "Kite report.txt",
+        "ext:txt",
+        "yellow AND kite",
+        "\"yellow kite\"",
+        "kite -yellow",
+        "content:kite",
+        "(kite OR clouds)",
+    ] {
+        let hits = precise(&query(text));
+        assert_eq!(
+            hits.rows.iter().map(|h| h.id).collect::<Vec<_>>(),
+            ids(&d, text)
+        );
+    }
+    let degraded = d
+        .smart(&query("yellow kite"), |_| None, |_| None, &|| false)
+        .unwrap();
+    assert!(degraded.notes.iter().any(|n| n.contains("unavailable")));
+    assert!(!degraded.rows.is_empty());
+    let search = |q: &Query| d.smart(q, |_| Some(v), |_| None, &|| false).unwrap();
+    let top = search(&query("yellow kite"));
+    assert!(top.rows.iter().any(|h| h.id == alternative));
+    assert!(search(&query("yellow kite path:elsewhere")).rows.is_empty());
+    let both = search(&query("kite rises"));
+    assert!(both.rows[0].evidence.contains(&"Similar meaning"));
+    assert!(both.rows[0].evidence.contains(&"Document content"));
+    let all = || {
+        let mut list = vec![];
+        let mut q = query("yellow kite");
+        loop {
+            let page = search(&q);
+            list.extend(page.rows.into_iter().map(|h| h.id));
+            if !page.more {
+                break;
+            }
+            q.offset += 60;
+            assert!(q.offset < 200);
+        }
+        list
+    };
+    let mut found = all();
+    assert_eq!(found, all());
+    assert_eq!(found.len(), 144);
+    found.sort();
+    found.dedup();
+    assert_eq!(found.len(), 144);
+}
