@@ -24,6 +24,10 @@ run(
 );
 run(
   process.platform === "win32" ? "python" : "python3",
+  "scripts/benchmarks/test_samples.py",
+);
+run(
+  process.platform === "win32" ? "python" : "python3",
   "scripts/benchmarks/search.py",
   process.argv[2],
 );
