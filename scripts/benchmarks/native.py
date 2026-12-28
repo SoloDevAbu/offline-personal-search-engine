@@ -199,6 +199,8 @@ def main():
                 for name in [*office,*pictures,*extra,*clips]:
                     (fixture/name).unlink()
                 profile(sys.argv[1], data, fixture)
+                from launcher import run as probe_launcher
+                probe_launcher(sys.argv[1], "--private-xvfb" in sys.argv)
 
 
 if __name__ == "__main__":

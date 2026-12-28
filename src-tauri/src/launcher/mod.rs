@@ -183,7 +183,9 @@ pub fn present_launcher(
                     if copy.state::<Desk>().lock().unwrap().check(session).is_ok()
                         && let Ok(widget) = copy.gtk_window()
                     {
+                        widget.set_accept_focus(true);
                         widget.present();
+                        let _ = copy.with_webview(|view| view.inner().grab_focus());
                         if let Some(surface) = widget.window() {
                             surface.focus(0);
                         }
@@ -248,7 +250,6 @@ fn toggle(app: &AppHandle) {
                 .title("Offline Search Launcher")
                 .inner_size(684., 68.)
                 .visible(false)
-                .focused(false)
                 .decorations(false)
                 .shadow(true)
                 .resizable(false)
@@ -377,8 +378,30 @@ pub fn event(window: &tauri::Window, event: &tauri::WindowEvent) {
             if *focus {
                 p.focused = true;
             } else if p.focused {
-                drop(p);
-                dismiss(app, None, false);
+                p.focused = false;
+                let session = p.session;
+                let handle = app.clone();
+                // Mapping a resized WebView and opening native menus can emit
+                // transient blur. Only dismiss a still-unfocused current session.
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(85)).await;
+                    let app = handle.clone();
+                    let _ = handle.run_on_main_thread(move || {
+                        let desk = app.state::<Desk>();
+                        {
+                            let p = desk.lock().unwrap();
+                            if p.session != session || p.focused {
+                                return;
+                            }
+                        }
+                        if app
+                            .get_webview_window(LABEL)
+                            .is_some_and(|w| !w.is_focused().unwrap_or(false))
+                        {
+                            dismiss(&app, Some(session), false);
+                        }
+                    });
+                });
             }
         }
         CloseRequested { api, .. } => {
