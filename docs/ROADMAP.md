@@ -13,7 +13,7 @@
 - Phase 11 - [Visual semantic search](SEARCH.md#visual-search)
 - Phase 12 - [Combined intelligent search](SEARCH.md#smart-search)
 - Phase 13 - [Global shortcut and floating launcher](SEARCH.md#floating-search)
-- Phase 14 - Background resource management
+- Phase 14 - [Background resource management](RESOURCES.md)
 - Phase 15 - Large-scale performance optimization
 - Phase 16 - Privacy and index management
 - Phase 17 - Customization and accessibility
