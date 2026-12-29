@@ -7,6 +7,8 @@ import {
   useMemo,
   useCallback,
   useLayoutEffect,
+  useImperativeHandle,
+  type Ref,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { bytes, date, message, type Page, type Hit } from "../services";
@@ -126,10 +128,9 @@ export const Results = memo(function Results({
   useLayoutEffect(() => {
     cursor.current = selected;
   }, [page, selected]);
-  const [start, setStart] = useState(0);
   const [retrying, retry] = useState<number>();
   const [copied, setCopied] = useState(false);
-  const list = useRef<HTMLDivElement>(null);
+  const list = useRef<ListHandle>(null);
   const [advanced, update] = useState<Filters>(initial);
   const [panel, expand] = useState("");
   const query = useMemo(
@@ -178,8 +179,8 @@ export const Results = memo(function Results({
     else if (menu && !popup.current?.open) popup.current?.showModal?.();
   }, [large, menu, current]);
   useEffect(() => {
+    if (!large && !menu) return;
     const escape = (e: KeyboardEvent) => {
-      if (!large && !menu) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
@@ -234,10 +235,7 @@ export const Results = memo(function Results({
       select(next < 0 ? 0 : next);
       if (next < 0 || current?.path !== result.rows[next]?.path)
         setCopied(false);
-      if (!refresh) {
-        setStart(0);
-        if (list.current) list.current.scrollTop = 0;
-      }
+      if (!refresh) list.current?.reset();
       reference.current = result.interpretation?.reference;
       displayed.current = key;
       suggest(
@@ -500,13 +498,7 @@ export const Results = memo(function Results({
         ),
       );
       choose(i);
-      const el = list.current;
-      if (el) {
-        const top = i * rowHeight;
-        if (top < el.scrollTop) el.scrollTop = top;
-        else if (top + rowHeight > el.scrollTop + el.clientHeight)
-          el.scrollTop = top + rowHeight - el.clientHeight;
-      }
+      list.current?.reveal(i);
     }
   });
   useEffect(() => {
@@ -727,40 +719,16 @@ export const Results = memo(function Results({
                   : "No matching files. Try another term or filter."}
             </p>
           )}
-          <div
+          <VirtualList
             ref={list}
-            className="list"
-            tabIndex={0}
-            role="listbox"
-            aria-activedescendant={
-              selected >= start && selected < start + 24 && current
-                ? "file" + selected
-                : undefined
-            }
-            aria-label="Search results"
-            onScroll={(e) => {
-              const next = windowStart(e.currentTarget.scrollTop);
-              if (next !== start) setStart(next);
-            }}
-          >
-            <div style={{ height: (page?.rows.length ?? 0) * rowHeight }}>
-              {page?.rows.slice(start, start + 24).map((h, k) => (
-                <Row
-                  key={h.id}
-                  h={h}
-                  request={
-                    !hidden && (visual || smart) ? page?.request : undefined
-                  }
-                  i={start + k}
-                  selected={start + k === selected}
-                  match={match}
-                  choose={choose}
-                  context={context}
-                  action={action}
-                />
-              ))}
-            </div>
-          </div>
+            rows={page?.rows}
+            request={!hidden && (visual || smart) ? page?.request : undefined}
+            selected={selected}
+            match={match}
+            choose={choose}
+            context={context}
+            action={action}
+          />
         </div>
         {present &&
           (large ? (
@@ -863,6 +831,93 @@ const reasons: Record<string, string> = {
   Unreadable: "The file changed or could not be read.",
   "Metadata only": "Waiting for upgrade or text indexing is disabled.",
 };
+// Only the visible row range changes while scrolling. Keep this state out of
+// the search coordinator so scrolling never rebuilds the selected preview.
+type ListHandle = {
+  focus(): void;
+  reset(): void;
+  reveal(i: number): void;
+};
+const noRows: Hit[] = [];
+const VirtualList = memo(function VirtualList({
+  ref,
+  rows = noRows,
+  selected,
+  request,
+  match,
+  choose,
+  context,
+  action,
+}: {
+  ref: Ref<ListHandle>;
+  rows?: Hit[];
+  selected: number;
+  request?: number;
+  match: RegExp | null;
+  choose: (i: number) => void;
+  context: (i: number, x: number, y: number) => void;
+  action: Action;
+}) {
+  if (import.meta.env.MODE === "probe") performance.mark("listRender");
+  const [start, setStart] = useState(0);
+  const viewport = useRef<HTMLDivElement>(null);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus() {
+        viewport.current?.focus();
+      },
+      reset() {
+        setStart(0);
+        if (viewport.current) viewport.current.scrollTop = 0;
+      },
+      reveal(i) {
+        const el = viewport.current;
+        if (!el) return;
+        const top = i * rowHeight;
+        if (top < el.scrollTop) el.scrollTop = top;
+        else if (top + rowHeight > el.scrollTop + el.clientHeight)
+          el.scrollTop = top + rowHeight - el.clientHeight;
+      },
+    }),
+    [],
+  );
+  return (
+    <div
+      ref={viewport}
+      className="list"
+      tabIndex={0}
+      role="listbox"
+      aria-activedescendant={
+        selected >= start && selected < start + 24 && rows[selected]
+          ? "file" + selected
+          : undefined
+      }
+      aria-label="Search results"
+      onScroll={(e) => {
+        const next = windowStart(e.currentTarget.scrollTop);
+        if (next !== start) setStart(next);
+      }}
+    >
+      <div style={{ height: rows.length * rowHeight }}>
+        {rows.slice(start, start + 24).map((h, k) => (
+          <Row
+            key={h.id}
+            h={h}
+            request={request}
+            i={start + k}
+            selected={start + k === selected}
+            match={match}
+            choose={choose}
+            context={context}
+            action={action}
+          />
+        ))}
+      </div>
+    </div>
+  );
+});
+
 const Row = memo(function Row({
   h,
   request,

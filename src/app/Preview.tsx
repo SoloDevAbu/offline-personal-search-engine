@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { message, type Hit } from "../services";
@@ -11,7 +12,6 @@ import {
   closePreview,
   loadPreview,
   nextRequest,
-  type View,
   type DocumentView,
   type Stream,
   type Pixels,
@@ -39,9 +39,12 @@ export function Preview({
     page(n);
   }
   const [zoom, scale] = useState(0);
+  // The canvas retains a copy after putImageData. Keep up to 16 MiB of
+  // transferred RGBA data out of the current and previous React states.
+  const pending = useRef<ImageData | null>(null);
   const [response, set] = useState<{
     key: string;
-    view?: View;
+    view?: DocumentView | Stream | Omit<Pixels, "data">;
     error?: string;
   }>();
   const edge = zoom ? 2048 : large ? 1440 : 680;
@@ -57,12 +60,18 @@ export function Preview({
   ]);
   const key = JSON.stringify([id, version, edge, part, location, matched]);
   useEffect(() => {
+    set(undefined);
     const request = nextRequest();
     let stale = false;
     const timer = setTimeout(() => {
       loadPreview({ request, id, edge, part, location, matched })
         .then((view) => {
-          if (!stale) set({ key, view });
+          if (stale) return;
+          if (view.kind === "image") {
+            const { data, ...frame } = view;
+            pending.current = data;
+            set({ key, view: frame });
+          } else set({ key, view });
         })
         .catch((e) => {
           if (!stale) set({ key, error: message(e) });
@@ -70,6 +79,7 @@ export function Preview({
     }, 90);
     return () => {
       stale = true;
+      pending.current = null;
       clearTimeout(timer);
       closePreview(request);
     };
@@ -81,7 +91,7 @@ export function Preview({
       {!view ? (
         <p role="status">{active?.error ?? "Loading preview…"}</p>
       ) : view.kind === "image" ? (
-        <Picture frame={view} zoom={zoom} scale={scale} />
+        <Picture frame={view} pending={pending} zoom={zoom} scale={scale} />
       ) : view.kind === "media" ? (
         <Player stream={view} small={hit.size <= 1 << 20} />
       ) : (
@@ -93,18 +103,30 @@ export function Preview({
 
 function Picture({
   frame,
+  pending,
   zoom,
   scale,
 }: {
-  frame: Pixels;
+  frame: Omit<Pixels, "data">;
+  pending: RefObject<ImageData | null>;
   zoom: number;
   scale: (n: number) => void;
 }) {
   const drag = useRef<{ x: number; y: number } | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
-    canvas.current?.getContext("2d")?.putImageData(frame.data, 0, 0);
-  }, [frame]);
+    if (pending.current) {
+      canvas.current?.getContext("2d")?.putImageData(pending.current, 0, 0);
+      pending.current = null;
+    }
+  }, [frame, pending]);
+  useEffect(() => {
+    const el = canvas.current;
+    return () => {
+      // Release WebKit's backing surface even if a detached node is retained.
+      if (el && !el.isConnected) el.width = el.height = 0;
+    };
+  }, []);
   function step(by: number) {
     const el = canvas.current!;
     const ratio = Math.min(
@@ -324,13 +346,20 @@ function Reader({
   const body = sections.map(({ text, label, line }, i) =>
     plain ? (
       <code key={i}>
-        {text.split("\n").map((s, j) => (
-          <span key={j}>
-            {numbers && <b aria-hidden="true">{j + line}</b>}
-            {highlight(s)}
+        {numbers ? (
+          text.split("\n").map((s, j) => (
+            <span key={j}>
+              <b aria-hidden="true">{j + line}</b>
+              {highlight(s)}
+              {"\n"}
+            </span>
+          ))
+        ) : (
+          <>
+            {highlight(text)}
             {"\n"}
-          </span>
-        ))}
+          </>
+        )}
       </code>
     ) : (
       <section
