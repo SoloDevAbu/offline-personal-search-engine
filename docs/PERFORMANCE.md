@@ -346,3 +346,61 @@ Local `pnpm verify:full` passed all 15 stages at 81fac21. The frontend grew by 2
 The first Windows run at 4667c1b took 51.025 ms for SQLite initialization against the 50 ms limit. [Phase 13](https://github.com/SoloDevAbu/offline-personal-search-engine/pull/17) reached 49.045 ms on a different machine key. This isolated benchmark opens 25 fresh databases without the scheduler. Fresh creation now defines the four later columns up front, eliminating table alterations and their schema parsing. Existing databases still use the same migrations. The schema, journal and synchronous policies are unchanged. Three consecutive local release benchmark medians before the change were 5.45, 5.06 and 5.19 ms. The first rebuilt run was 5.25 ms, followed by 4.27, 3.98 and 4.44 ms. These Linux timings do not predict the Windows gate.
 
 Two macOS attempts returned only 19 real idle readings in a four-second interval. One occurred on the feature run, one on startup. Both processes reported ready and exited cleanly. The old logs do not distinguish timer drift from collection delay. The test harness now requests periodic kernel wakeups and records the longest sampling gap and tree read. The 100 ms cadence, measurement window and minimum of 20 samples remain unchanged.
+
+## Desktop resource measurements for Phase 14.1
+
+Local Linux release measurements use the same `linux-x64-e9bbe607f0ac-full` key, EPYC 9V74, 5 logical cores, 33 GiB class, private Xvfb, v1 protocol and 1,200 physical desktop fixtures. The Phase 14 measurement commit `5c382c8` has the same tree as merge `bad8388`. The Phase 14.1 application is `2551799`. Changes are signed relative to Phase 14 with positive numbers indicating increases. These are individual observations on shared hardware. No new baseline is approved.
+
+| Local release metric               |   Phase 14 | Phase 14.1 |  Change |
+| ---------------------------------- | ---------: | ---------: | ------: |
+| Frontend bytes                     |    291,957 |    292,892 |   +0.3% |
+| Executable bytes                   | 18,417,088 | 18,419,840 |   +0.0% |
+| Cold start ms                      |   1,274.66 |   1,472.06 |  +15.5% |
+| Warm start ms                      |   1,065.64 |   1,184.76 |  +11.2% |
+| IPC ms                             |      12.00 |      25.00 | +108.3% |
+| Second frame ms                    |     187.00 |     228.00 |  +21.9% |
+| SQLite ms                          |       5.22 |       7.05 |  +35.0% |
+| Idle CPU %                         |       0.26 |       1.00 | +291.6% |
+| Idle RSS MB                        |     384.45 |     380.79 |   -1.0% |
+| Empty host RSS MB                  |     148.79 |     142.67 |   -4.1% |
+| Empty WebKit RSS MB                |     184.13 |     184.17 |   +0.0% |
+| Search RSS MB                      |     443.74 |     438.49 |   -1.2% |
+| Search USS MB                      |     235.81 |     227.37 |   -3.6% |
+| Search PSS MB                      |     310.81 |     303.18 |   -2.5% |
+| Search host RSS MB                 |     165.98 |     166.88 |   +0.5% |
+| Search other RSS MB                |      53.81 |      54.74 |   +1.7% |
+| Search WebKit RSS MB               |     223.95 |     216.87 |   -3.2% |
+| Populated RSS MB                   |     397.02 |     394.91 |   -0.5% |
+| Hidden RSS MB                      |     398.48 |     401.10 |   +0.7% |
+| Minimize request RSS MB            |     429.72 |     432.79 |   +0.7% |
+| Cooldown RSS MB                    |     431.25 |     431.63 |   +0.1% |
+| Early recovery RSS MB              |     434.42 |     430.86 |   -0.8% |
+| Late recovery RSS MB               |     435.21 |     433.49 |   -0.4% |
+| Scroll p95 ms                      |      14.00 |      14.00 |   +0.0% |
+| Interaction p95 ms                 |      95.00 |     116.00 |  +22.1% |
+| 100K filename p95 ms               |       4.42 |       6.88 |  +55.7% |
+| 1M filename p95 ms                 |      11.26 |       8.31 |  -26.2% |
+| Launcher warm visibility median ms |      12.65 |      20.21 |  +59.7% |
+| Launcher cold focus ms             |     382.18 |     418.91 |   +9.6% |
+| Launcher warm focus worst ms       |      41.55 |      43.59 |   +4.9% |
+| Launcher warm focus median ms      |      23.56 |      34.81 |  +47.8% |
+| Concurrent main search median ms   |      37.00 |      43.00 |  +16.2% |
+| Launcher peak RSS MB               |     584.99 |     592.27 |   +1.2% |
+| Launcher hidden RSS MB             |     583.42 |     589.43 |   +1.0% |
+| Launcher recovered RSS MB          |     402.09 |     406.23 |   +1.0% |
+
+### What accounts for the cost
+
+With the same engine and window, the minimal probe and empty app measured 358.75 and 380.79 MB RSS, 235.04 and 256.22 MB PSS, 167.01 and 188.05 MB USS, and 0.26% CPU each. Of the 22.04 MB RSS difference, 21.02 MB was in WebKit. The control already exceeded both desktop memory targets even by PSS. The Rust host process also contains native UI libraries. Process RSS is distinct from engine allocations and can double count shared pages.
+
+The first full launch spent 262 ms reaching native setup, 10.9 ms opening the engine and under 1 ms combined on resource policy, listeners and shortcuts. The WebView reached module entry at 60 ms, mount at 171 ms and the second frame at 243 ms on its own clock. These intervals overlap. The control's second frame was earlier than the empty app's (69 vs 223 ms), yet its process-to-ready time was longer (1,280 vs 1,175 ms). A single cold start cannot isolate JS cost.
+
+In 31 alternating empty-database checks, reusing the writer reduced readiness p50 from 0.600 to 0.243 ms and p95 from 0.848 to 0.451 ms. This saves connection work without increasing the engine's connection count. It cannot explain hundreds of milliseconds of startup variance. Twenty progress updates now cause zero redundant renders of both navigation and input, previously 20 each. In a 200-line fixture with 96 scroll events, selected-preview reads fell from 22 to zero, elements inside code from 202 to two, and both highlights remained. A re-entering thumbnail issued one request instead of two. These are deterministic React tests. The native trace still updated the virtual list 22 times and scroll p95 stayed at 14 ms. Interaction p95 rose, including presentation p95 from 19 to 36 ms, with IPC p95 unchanged at 11 ms.
+
+To investigate the slower startup, a separate fresh-profile experiment alternated order across six pairs of Phase 14 and Phase 14.1 release probes on the same isolated display. Conventional paired-run medians were 1,133.66 vs 1,102.71 ms to ready (−2.7%), 387.13 vs 380.14 MB idle RSS (−1.8%) and 0.000 vs 0.514% initial CPU. The OS counter resolution was about 0.26 percentage points over these short windows. The startup slowdown did not reproduce consistently. CPU still missed the target. The supplemental results do not replace the full run.
+
+### Recovery and unresolved costs
+
+The six-window early-to-late RSS change rose from +0.79 to +2.64 MB. Phase 14.1 PSS grew 2.28 MB and USS 1.85 MB. Live DOM counts ended unchanged across both the six recoveries and three preview cycles. No JS heap reading was available on WebKitGTK. The launcher received native focus seven times and returned from 589.43 MB hidden to 406.23 MB after disposal. The 100 ms warm target held. Retain Phase 14's disposal timing. Xvfb accepted minimize requests without confirming a minimized window. The monitored index reached 1,201 records before restore and the selected preview and query survived.
+
+Restored idle averaged 3.10% of one core over 21.65 s (host 1.11%, WebKit 1.99%). The first half measured 6.19% and the second had no measurable CPU delta. There were zero app, result or list renders, snapshot deliveries, dispatched searches or measured writes over this interval. This separates transient native or rendering work from recurring React work. The initial idle CPU and memory targets remain open. The evidence does not justify destroying the WebView, changing acceleration or suspending the main event loop. Recheck native composition and process-private allocations on dedicated hosts before considering a lighter native shell. For Phase 15, first separate query scheduling, serialization and presentation under concurrent indexing, then profile SQLite cache and retrieval costs at scale.
