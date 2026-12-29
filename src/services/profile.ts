@@ -380,9 +380,11 @@ async function lifecycle() {
   await toggleMonitor("Watching");
   input("revisiontoken5");
   await until(selected);
+  counts();
   await signal("hiddenIndex");
   await invoke("background", { minimize: true });
   await signal("restoring");
+  const visibility = counts();
   await until(selected);
   if (
     document.querySelector<HTMLInputElement>(".search input")?.value !==
@@ -403,7 +405,7 @@ async function lifecycle() {
   counts();
   await signal("restoredIdle");
   await wait(22000);
-  await report({ previews: marks, idle: counts() });
+  await report({ previews: marks, visibility, idle: counts() });
 }
 
 // Exercise the actual controls and observe commits through the normal channel.

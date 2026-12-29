@@ -1,7 +1,7 @@
 import { ResourceSettings } from "./ResourceSettings";
 import { SemanticSettings } from "./SemanticSettings";
 import { OcrSettings } from "./OcrSettings";
-import { useCallback, useState, useEffect, useRef } from "react";
+import { memo, useCallback, useState, useEffect, useRef } from "react";
 import { Shortcut } from "./Shortcut";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import {
@@ -14,7 +14,7 @@ import {
 import { capture, check, type Report } from "../services/diagnostics";
 import { FolderArt, Icon } from "./icons";
 import { Locations } from "./Advanced";
-import { SearchInput, type Hint } from "./SearchInput";
+import { SearchInput as Input, type Hint } from "./SearchInput";
 import { Results } from "./Results";
 
 const groups = [
@@ -48,14 +48,53 @@ function locationActions(l: Location) {
       : [pauseAction(l), "Cancel"];
   return [...jobs, "Disable", "Remove"];
 }
+const SearchInput = memo(Input);
+const Navigation = memo(function Navigation({
+  view,
+  select,
+}: {
+  view: string;
+  select: (label: string) => void;
+}) {
+  const nav = (label: string, icon: string) => (
+    <button
+      key={label}
+      title={label}
+      aria-label={label}
+      aria-current={view === label ? "page" : undefined}
+      onClick={() => select(label)}
+    >
+      <Icon name={icon} />
+      <span>{label}</span>
+    </button>
+  );
+  return (
+    <nav>
+      <div className="brand">
+        <i>
+          <Icon name="search" />
+        </i>
+        <b>Offline Search</b>
+      </div>
+      <small>Library</small>
+      {groups.map((label, i) => nav(label, categories[i]))}
+      <hr />
+      {nav("Indexed Locations", "folder")}
+      {nav("Settings", "settings")}
+    </nav>
+  );
+});
 export default function App() {
+  if (import.meta.env.MODE === "probe") performance.mark("appRender");
   const [state, setSnapshot] = useState<Snapshot>();
-  const update = (next: Snapshot) =>
+  const update = (next: Snapshot) => {
+    if (import.meta.env.MODE === "probe") performance.mark("snapshot");
     setSnapshot((prev) =>
       prev && prev.sequence > next.sequence ? prev : next,
     );
+  };
   const [info, setInfo] = useState<Report>();
-  const [checking, setChecking] = useState(false);
+  const [checking, setChecking] = useState(true);
   const [error, fail] = useState("");
   const [view, show] = useState("All Files");
   const [hint, setHint] = useState<Hint>();
@@ -137,14 +176,16 @@ export default function App() {
     state?.locations.find((l) => l.live === "Watching");
   const pdf = state?.pdf;
   const welcome = !state?.locations.length && !text && group === 0;
-  async function diagnose() {
-    setChecking(true);
-    fail("");
-    setInfo(undefined);
+  async function diagnose(initial = false) {
+    if (!initial) {
+      setChecking(true);
+      fail("");
+      setInfo(undefined);
+    }
     try {
-      const { data, ipc } = await check();
+      const { data, ipc } = await check(initial);
       setInfo(data);
-      if (data.fts5 && data.sqlite === 7) capture(ipc);
+      if (initial && data.fts5 && data.sqlite === 7) capture(ipc);
     } catch (e) {
       fail(
         ["Directory", "SQLite", "Fts5", "Shutdown"].includes(String(e))
@@ -156,7 +197,7 @@ export default function App() {
     }
   }
   useEffect(() => {
-    void diagnose();
+    void diagnose(true);
     connect(update)
       .then((snapshot) => {
         link();
@@ -182,6 +223,8 @@ export default function App() {
       }
     };
     const visibility = () => {
+      if (import.meta.env.MODE === "probe")
+        performance.mark(document.hidden ? "hidden" : "visible");
       hide(document.hidden);
       void invoke("idle_window", { hidden: document.hidden }).catch(() => {});
     };
@@ -238,36 +281,22 @@ export default function App() {
       Add Folder
     </button>
   );
-  const nav = (label: string, icon: string) => (
-    <button
-      key={label}
-      title={label}
-      aria-label={label}
-      aria-current={view === label ? "page" : undefined}
-      onClick={() => {
-        show(label);
-        fail("");
-      }}
-    >
-      <Icon name={icon} />
-      <span>{label}</span>
-    </button>
+  const select = useCallback((label: string) => {
+    show(label);
+    fail("");
+  }, []);
+  const change = useCallback(
+    (value: string) => {
+      if (group < 0) show("All Files");
+      reference(undefined);
+      setText(value);
+      setHint(undefined);
+    },
+    [group],
   );
   return (
     <div className="shell" data-theme={theme}>
-      <nav>
-        <div className="brand">
-          <i>
-            <Icon name="search" />
-          </i>
-          <b>Offline Search</b>
-        </div>
-        <small>Library</small>
-        {groups.map((label, i) => nav(label, categories[i]))}
-        <hr />
-        {nav("Indexed Locations", "folder")}
-        {nav("Settings", "settings")}
-      </nav>
+      <Navigation view={view} select={select} />
       <main>
         <header>
           <div className="search">
@@ -326,12 +355,7 @@ export default function App() {
               input={input}
               text={text}
               hint={hint}
-              change={(value) => {
-                if (group < 0) show("All Files");
-                reference(undefined);
-                setText(value);
-                setHint(undefined);
-              }}
+              change={change}
             />
             {text ? (
               <button

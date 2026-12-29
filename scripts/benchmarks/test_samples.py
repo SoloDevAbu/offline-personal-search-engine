@@ -29,6 +29,19 @@ def report(*rows):
 
 
 class NativeTiming(unittest.TestCase):
+    def test_control_and_app_startup_are_distinct(self):
+        stages = {}
+        self.assertTrue(native.timing("SHOT startupTiming 500 0.2 10 1 0.5 0.3", stages))
+        self.assertTrue(native.timing("SHOT bootTiming -1 25 8", stages))
+        self.assertNotIn("appModuleMs", stages)
+        self.assertEqual(stages["engineOpenMs"], 10)
+        self.assertTrue(native.timing("SHOT bootTiming 40 60 99", stages))
+        self.assertEqual(stages["appModuleMs"], 40)
+        self.assertEqual(stages["elements"], 99)
+        self.assertFalse(native.timing("SHOT results", stages))
+        with self.assertRaises(ValueError):
+            native.timing("SHOT startupTiming 55", stages)
+
     def test_coalesced_ticks_never_replay_measurements(self):
         timer = Mock()
         timer.control.return_value = [SimpleNamespace(flags=0, data=3)]

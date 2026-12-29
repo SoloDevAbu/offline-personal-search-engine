@@ -6,22 +6,33 @@ export interface Report {
   sqlite: number;
   fts5: boolean;
 }
-export async function check() {
+export async function check(initial = false) {
   const start = performance.now();
-  const data = await invoke<Report>("diagnostics");
+  if (initial && import.meta.env.MODE === "probe") performance.mark("appMount");
+  const data = await invoke<Report>("diagnostics", { initial });
   return { data, ipc: performance.now() - start };
 }
 export function capture(ipc: number) {
   if (import.meta.env.MODE === "probe") {
     requestAnimationFrame(() =>
       requestAnimationFrame(async () => {
-        if (
-          await invoke<boolean>("measured", {
-            ipc,
-            render: performance.now(),
-            done: false,
-          })
-        ) {
+        const render = performance.now();
+        const exercise = await invoke<boolean>("measured", {
+          ipc,
+          render,
+          done: false,
+        });
+        const entry = performance.getEntriesByName("appModule")[0];
+        const mounted = performance.getEntriesByName("appMount")[0];
+        await invoke("frame", {
+          label: [
+            "bootTiming",
+            entry?.startTime ?? -1,
+            mounted.startTime,
+            document.getElementsByTagName("*").length,
+          ].join(" "),
+        });
+        if (exercise) {
           await (await import("./exercise")).exercise(ipc);
         }
       }),

@@ -30,6 +30,13 @@ def retention(data, usage):
             for key in ("elements", "heapMB"):
                 if all(key in row for row in rows):
                     result[prefix+"Delta_"+key] = rows[-1][key] - rows[0][key]
+        if "visibility" in views:
+            result["hiddenEvents"] = views["visibility"].get("hidden", 0)
+        if "controller" in data:
+            result["controllerHides"] = data["controller"].count(True)
+            result["controllerShows"] = data["controller"].count(False)
+        result["idleAppRenders"] = views["idle"].get("appRender", 0)
+        result["idleSnapshots"] = views["idle"].get("snapshot", 0)
         result["idleRenders"] = views["idle"].get("render", 0)
         result["idleListRenders"] = views["idle"].get("listRender", 0)
         result["idleSearches"] = views["idle"].get("dispatch", 0)

@@ -235,6 +235,7 @@ def profile(binary, directory, fixture):
             raise RuntimeError("Incomplete feature trace")
         Path("reports/desktop.json").write_text(json.dumps(result))
     interactions(binary,env,fixture)
+    return usage
 
 
 def populate(fixture):
