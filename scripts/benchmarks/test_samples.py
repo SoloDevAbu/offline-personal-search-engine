@@ -88,6 +88,14 @@ class RecoveryWindows(unittest.TestCase):
         self.assertEqual(r["minimizedDuringIndex"], 0)
         self.assertEqual(r["recordsBeforeRestore"], 1201)
 
+    def test_idle_split_preserves_all_cpu_time(self):
+        sample = lambda cpu: dict(host=dict(processes=1, threads=4, rss=100, cpu=cpu))
+        data = dict(events=[], samples=[(t, "restoredIdle", sample(c))
+                    for t, c in [(0, 2), (4, 4), (11, 6), (21, 7), (22, 8)]])
+        usage = summarize(data)["usage"]
+        self.assertEqual([usage["restored"+phase]["groups"]["host"]["cpuSeconds"]
+                          for phase in ("Idle", "First", "Second")], [6, 4, 2])
+
     def test_incomplete_group_omits_delta(self):
         data = self.fixture()
         del data["samples"][8][2]["web"]

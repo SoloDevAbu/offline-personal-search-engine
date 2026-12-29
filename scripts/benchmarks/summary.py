@@ -56,6 +56,14 @@ def summarize(data):
             series = phases[name]
             start = series[0][0]
             phases[name+"Idle"] = [(t, g) for t, g in series if .5 <= t-start <= 7.25]
+    # Keep the full post-restore reading. Show an equal-time split as a
+    # diagnostic for work continuing briefly after the last UI interaction.
+    if "restoredIdle" in phases:
+        series = phases["restoredIdle"]
+        middle = (series[0][0] + series[-1][0]) / 2
+        pivot = min(range(len(series)), key=lambda i: abs(series[i][0]-middle))
+        phases["restoredFirst"] = series[:pivot+1]
+        phases["restoredSecond"] = series[pivot:]
     usage = {}
     for name, series in phases.items():
         if len(series) < 2:
