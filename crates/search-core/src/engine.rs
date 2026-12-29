@@ -1,3 +1,6 @@
+mod resources;
+use resources::{Policy, Work};
+pub use resources::{ResourceMode, ResourcePreferences, Resources};
 mod meaning;
 mod vision;
 pub use meaning::{SemanticAction, SemanticStatus};
@@ -44,6 +47,7 @@ pub struct Location {
 }
 #[derive(Debug, Serialize)]
 pub struct Snapshot {
+    pub resources: Resources,
     pub semantic: SemanticStatus,
     pub visual: VisualStatus,
     pub ocr: OcrStatus,
@@ -78,9 +82,9 @@ pub struct Engine {
     model_file: PathBuf,
     meaning: Arc<meaning::Background>,
     vision: Arc<meaning::Background<semantic::visual::Clip>>,
-    inference: Mutex<()>,
+    policy: Policy,
     thumbnails: Mutex<()>,
-    interactive: AtomicU64,
+
     previews: preview::Service,
     ocr: recognition::Background,
     upgrade: Mutex<Upgrade>,
@@ -122,9 +126,9 @@ impl Engine {
             model_file,
             meaning: Default::default(),
             vision: Default::default(),
-            inference: Default::default(),
+            policy: Default::default(),
             thumbnails: Default::default(),
-            interactive: Default::default(),
+
             previews: Default::default(),
             reader: Mutex::new(Database::reader(&file)?),
             upgrade: Default::default(),
@@ -172,6 +176,7 @@ impl Engine {
             [],
             |r| {
                 Ok(Snapshot {
+                    resources: self.resources(),
                     semantic: meaning::status(c)?,
                     visual: vision::status(c)?,
                     ocr: recognition::status(c)?,
@@ -321,6 +326,7 @@ impl Engine {
     fn signal(&self) {
         self.previews.revoke();
         self.revision.fetch_add(1, Ordering::Release);
+        self.policy.signal();
     }
     pub fn control(&self, id: i64, op: Action) -> Result<()> {
         let mut lock = self.db.lock().unwrap();
@@ -409,10 +415,8 @@ impl Engine {
         self.run_search(latest, serial, q)
     }
     fn run_search(&self, latest: &Arc<AtomicU64>, serial: u64, q: &Query) -> Result<Page, String> {
-        self.interactive.fetch_add(1, Ordering::AcqRel);
-        let result = self.dispatch_query(latest, serial, q);
-        self.interactive.fetch_sub(1, Ordering::AcqRel);
-        result
+        let _urgent = self.policy.foreground();
+        self.dispatch_query(latest, serial, q)
     }
     fn dispatch_query(
         &self,
@@ -481,6 +485,7 @@ impl Engine {
         Ok(self.preview_source(id)?.path)
     }
     pub fn interrupt(&self) -> Result<()> {
+        self.policy.shutdown();
         self.close_preview(u64::MAX / 2, true);
         self.pdf_control(PdfAction::Cancel)?;
         self.stop_live();
@@ -548,6 +553,7 @@ impl Engine {
                     .execute_batch("DELETE FROM seen")?;
                 self.scan(&job, &notify)
             };
+            self.wake_live();
             self.ocr.wake();
             self.meaning.wake();
             self.vision.wake();
@@ -621,7 +627,24 @@ impl Engine {
                     }
                     true
                 });
+            let mut turn = None;
+            let mut count = 0;
             for item in walk {
+                if self.policy.paused() {
+                    parsers.close();
+                    turn.take();
+                }
+                if count == 0 {
+                    turn.take();
+                }
+                if turn.is_none() {
+                    let Some(next) = self.policy.enter(Work::Scan, || !active()) else {
+                        return Ok(());
+                    };
+                    count = next.limit;
+                    turn = Some(next);
+                }
+                count -= 1;
                 let current = self.revision.load(Ordering::Acquire);
                 if current != revision {
                     if !active() {
@@ -694,7 +717,11 @@ impl Engine {
                     bytes += entry.text.as_ref().map_or(0, String::len);
                     batch.push(Item::New(entry))
                 }
-                if batch.len() >= 128
+                let limit = turn.as_ref().unwrap().limit;
+                if is_parsed(p) || self.policy.busy() {
+                    count = 0;
+                }
+                if batch.len() >= limit
                     || bytes >= 2 * 1024 * 1024
                     || last.elapsed() >= Duration::from_millis(250)
                 {
@@ -710,6 +737,10 @@ impl Engine {
                 }
             }
         }
+        parsers.close();
+        let Some(_turn) = self.policy.enter(Work::Scan, || !active()) else {
+            return Ok(());
+        };
         if !self.flush(j, &batch, errors)? {
             return Ok(());
         }

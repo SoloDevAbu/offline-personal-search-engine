@@ -19,7 +19,20 @@ export interface Location {
   pending?: number | null;
   last_sync?: number | null;
 }
+export type ResourcePreferences = {
+  mode: "Balanced" | "BatterySaver" | "Performance";
+  automatic: boolean;
+  paused: boolean;
+};
 export interface Snapshot {
+  resources?: ResourcePreferences & {
+    effective: ResourcePreferences["mode"];
+    battery: boolean | null;
+    waiting: number;
+    active: string | null;
+    text_loaded: boolean;
+    visual_loaded: boolean;
+  };
   visual?: {
     state: string;
     indexed: number;

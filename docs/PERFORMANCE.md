@@ -278,4 +278,71 @@ The Phase 11 local mixed-model peak was 160.51 MB. Smart reuses the same workers
 
 The suggested warm activation goal is 100 ms to visibility and input readiness. Report cold activation separately. See the [workload](BENCHMARKS.md#floating-search-workload) for measurement boundaries. Shortcut registration does not construct the second WebView, open a second index or initialize a model. The launcher debounces typed keywords by 55 ms and other modes by 145 ms. An empty field starts no query. One serial thumbnail loop serves at most eight displayed results with a maximum of 200 KiB of raw display pixels, excluding WebView and decoder overhead.
 
-A hidden WebView still costs substantial process memory. The 30-second one-shot eviction trades repeat activation latency for recovery, including on systems that retain WebKit processes. Measure the main application, short reuse interval and post-destruction plateau separately. The existing desktop budget and comparative baseline issues remain open.
+A hidden WebView still costs substantial process memory. The mode-dependent one-shot eviction trades repeat activation latency for recovery, including on systems that retain WebKit processes. Measure the main application, short reuse interval and post-destruction plateau separately. The existing desktop budget and comparative baseline issues remain open.
+
+## Phase 14 resource management
+
+Local Linux x64 release runs on the same Codex Xvfb machine (AMD EPYC 9V74, five visible cores, 33 GiB). Phase 13 uses ba0f895 and the matched launcher profile at 369f22a. Phase 14 uses 81fac21. See [resource modes](RESOURCES.md) and the [benchmark protocol](BENCHMARKS.md#resource-modes). Initial figures use the protocol median. First-session figures use a single interval. CPU is percent of one core. RSS counts shared pages more than once across processes. Linux PSS apportions them. Missing samples are dashes. Single runs include host and cache variability.
+
+### Where the memory went
+
+The Phase 13 [hosted review](https://github.com/SoloDevAbu/offline-personal-search-engine/pull/17) found 337 MB Windows and 447 MB Ubuntu idle RSS, 450 and 511 MB while searching, and 818 MB peak with the Ubuntu launcher. The first Windows fresh sample attributed about 35 MB to the host and 305 MB to child processes. Locally, WebKit accounted for about 68 MB of the 84 MB increase from the first session to active search. Process accounting cannot split the React heap from native WebView allocations. The initial high footprint predates loading any optional weights. Adding model, OCR child, parser or monitor measurements to these desktop numbers would double count separate experiments.
+
+The floating WebView previously missed the main window's software painting policy on GPU-less Linux. With the same guard on both, two Phase 14 runs peaked at 586 and 587 MB versus 699 MB in Phase 13. Both fell back to about 402–403 MB after disposal. Balanced kept the window for about 7.94 seconds after the last hide marker. Median warm input readiness was 39 ms. Recreation took 491 ms. This supports keeping a short reuse interval for repeated invocations. It does not establish an optimal interval on hardware with a GPU.
+
+Initial CPU and second-round search RSS fell in this run. The main idle footprint barely changed, and six-cycle cooldown RSS increased by about 7 MB. The 120 MB idle and 200 MB search targets remain open even with proportional accounting. Populated restart and shortcut samples exceeded the 0.5% CPU goal. Hidden CPU covers a shorter, less settled interval and increased. Xvfb did not confirm minimization. True minimized behavior, physical battery transitions, sleep/wake, OS pressure signals and sustained frame rates require device evaluation.
+
+| Local Linux release                               |                  Phase 13 |                  Phase 14 |
+| ------------------------------------------------- | ------------------------: | ------------------------: |
+| Cold / warm launch ms                             |       1,333.66 / 1,052.36 |       1,299.05 / 1,111.71 |
+| SQLite initialization ms                          |                      5.81 |                      4.73 |
+| Initial idle CPU % / RSS MB                       |             0.77 / 384.88 |             0.26 / 385.02 |
+| First session host / WebKit / other RSS MB        |   148.24 / 182.75 / 54.20 |   148.72 / 182.96 / 54.09 |
+| First session CPU % / RSS / PSS MB                |    1.17 / 385.19 / 257.46 |    0.39 / 385.78 / 258.45 |
+| Second active search host / WebKit / other RSS MB |   164.28 / 250.69 / 54.25 |   165.01 / 228.85 / 54.15 |
+| Second active search CPU % / RSS / PSS MB         |   73.28 / 469.22 / 332.63 |   74.98 / 448.01 / 320.35 |
+| Populated restart CPU % / RSS / PSS MB            |    9.35 / 397.21 / 269.66 |    5.26 / 397.33 / 270.33 |
+| After six cycles CPU % / RSS / PSS MB             |    0.55 / 429.19 / 299.35 |    0.37 / 436.30 / 306.00 |
+| Minimize request CPU % / RSS / PSS MB             |    7.52 / 431.46 / 301.52 |    6.90 / 438.70 / 308.50 |
+| Minimization confirmed                            |                     False |                     False |
+| Scroll p95 / p99 ms                               |                   13 / 24 |                   14 / 15 |
+| Launcher off / on startup ms                      |       1,312.06 / 1,177.94 |       1,056.00 / 1,132.00 |
+| Launcher cold / median warm visible ms            |            663.73 / 54.44 |            326.64 / 28.34 |
+| Launcher cold / median / worst warm ready ms      |   676.17 / 65.26 / 170.45 |    338.26 / 38.91 / 50.08 |
+| Launcher cold / median warm to results ms         |           454.50 / 195.66 |           241.71 / 185.34 |
+| Concurrent main median / max ms                   |            41.00 / 126.00 |             40.00 / 63.00 |
+| Shortcut off / on / peak RSS MB                   |  391.42 / 391.06 / 698.78 |  391.45 / 391.37 / 586.98 |
+| Hidden / recovered RSS MB                         |           693.44 / 403.14 |           586.09 / 402.98 |
+| Off / on / hidden / recovered CPU %               | 8.14 / 8.30 / 2.41 / 1.44 | 5.28 / 7.08 / 6.08 / 0.78 |
+| Observed hidden lifetime / recreated focus ms     |                     — / — |         7,940.12 / 490.84 |
+| Filename p95 at 100K / 1M ms                      |              4.28 / 30.43 |              6.56 / 18.07 |
+| Live 1K / 10K additions per second                |       1,801.24 / 3,743.79 |       2,126.07 / 4,463.17 |
+| Live search p95 ms / idle CPU % / idle DB changes |           5.62 / 0.00 / 0 |           3.44 / 0.00 / 0 |
+| Preview peak / closed MB                          |              15.53 / 9.23 |              15.24 / 9.41 |
+| OCR batch files/s / keyword p95 ms / peak MB      |       9.57 / 1.38 / 29.81 |      12.39 / 0.85 / 30.00 |
+| Semantic per second / concurrent keyword p95 ms   |              20.49 / 0.50 |              19.73 / 0.65 |
+| Semantic warm p95 ms / active / unloaded MB       |      15.22 / 66.44 / 9.68 |      12.92 / 69.24 / 9.70 |
+| Vision per second / concurrent keyword p95 ms     |              10.47 / 0.99 |              11.17 / 1.45 |
+| Vision warm p95 ms / active / unloaded MB         |      9.58 / 73.28 / 15.39 |     10.76 / 73.63 / 15.74 |
+| Smart warm p95 ms / active / unloaded MB          |    20.76 / 143.87 / 29.29 |    23.45 / 142.85 / 28.27 |
+| Frontend / executable bytes                       |         289530 / 18311424 |         291957 / 18416832 |
+
+| Policy       | Rebuild files/s |  CPU % | Keyword p95 ms | Searches | Pause sample ms |
+| ------------ | --------------: | -----: | -------------: | -------: | --------------: |
+| Balanced     |       14,494.95 |  90.53 |           2.93 |     7.00 |            5.15 |
+| BatterySaver |        1,058.57 |  23.96 |           3.01 |    85.00 |            5.12 |
+| Performance  |       13,555.27 | 105.80 |           4.25 |     7.00 |            5.19 |
+
+### How to read the results
+
+All five database tiers ran. Both gated scales reported empty keyword and advanced miss lists. Compared to the previous run, 100K filename, visual and Smart warm p95 increased and text embedding throughput decreased. Background keyword latency remained under 1.5 ms during each isolated inference workload. Smart active memory fell to 28.27 MB after eviction in the standalone engine. These separate measurements cannot predict desktop memory under continuous mixed use.
+
+The new rebuild test uses 1,281 real files with concurrent search in a fixed order. The pause column times admission into the waiting state, including the test's observation delay. Saver lowered average CPU demand and throughput. Energy use was not measured. Performance's shorter inference delays offer no inherent benefit on this text-only rebuild. Balanced and Performance finished with only seven search samples each. Treat their p95 as the observed maximum. Do not extrapolate the difference to long imports.
+
+Local `pnpm verify:full` passed all 15 stages at 81fac21. The frontend grew by 2,427 bytes and the Linux executable by 105,408 bytes. The 300,000-byte frontend and 50 ms SQLite initialization gates held. `pnpm perf:compare` exited 1 because `benchmarks/linux-x64-e9bbe607f0ac-full.json` is absent. Historical relative comparisons against 197,652 frontend bytes (+5%) and 13,105,864 executable bytes (+10%) still exceed limits. No new baseline is approved.
+
+### Native verification follow-up
+
+The first Windows run at 4667c1b took 51.025 ms for SQLite initialization against the 50 ms limit. [Phase 13](https://github.com/SoloDevAbu/offline-personal-search-engine/pull/17) reached 49.045 ms on a different machine key. This isolated benchmark opens 25 fresh databases without the scheduler. Fresh creation now defines the four later columns up front, eliminating table alterations and their schema parsing. Existing databases still use the same migrations. The schema, journal and synchronous policies are unchanged. Three consecutive local release benchmark medians before the change were 5.45, 5.06 and 5.19 ms. The first rebuilt run was 5.25 ms, followed by 4.27, 3.98 and 4.44 ms. These Linux timings do not predict the Windows gate.
+
+Two macOS attempts returned only 19 real idle readings in a four-second interval. One occurred on the feature run, one on startup. Both processes reported ready and exited cleanly. The old logs do not distinguish timer drift from collection delay. The test harness now requests periodic kernel wakeups and records the longest sampling gap and tree read. The 100 ms cadence, measurement window and minimum of 20 samples remain unchanged.

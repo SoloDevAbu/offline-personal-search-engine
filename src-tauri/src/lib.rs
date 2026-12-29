@@ -1,5 +1,6 @@
 mod launcher;
 mod preview;
+mod resources;
 use launcher::Desk;
 use search_core::{Action, Diagnostics, Engine, Failure, Snapshot};
 use std::{
@@ -12,12 +13,16 @@ use tauri::{Manager, ipc::Channel};
 type Index = Arc<Engine>;
 #[derive(Clone, Default)]
 struct Updates {
+    hidden: Arc<std::sync::atomic::AtomicBool>,
     main: Arc<Mutex<Option<Channel<Snapshot>>>>,
     launcher: Desk,
 }
 impl Updates {
     fn publish(&self, s: Snapshot) {
         self.launcher.lock().unwrap().refresh(&s);
+        if self.hidden.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
         if let Some(channel) = self.main.lock().unwrap().as_ref() {
             let _ = channel.send(s);
         }
@@ -571,27 +576,32 @@ fn software_paint(dri: &std::path::Path) -> bool {
     }
 }
 
+fn configure_rendering(_target: &tauri::WebviewWindow) -> tauri::Result<()> {
+    // Without a GPU the accelerated compositor can spin several
+    // software raster threads for seconds after each scroll.
+    #[cfg(target_os = "linux")]
+    if software_paint(std::path::Path::new("/dev/dri"))
+        && !std::path::Path::new("/dev/nvidia0").exists()
+        && std::env::var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_none()
+    {
+        _target.with_webview(|webview| {
+            use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+            if let Some(settings) = webview.inner().settings() {
+                #[cfg(feature = "probe")]
+                println!("SOFTWARE_PAINT");
+                settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+            }
+        })?;
+    }
+    Ok(())
+}
+
 pub fn run() {
     let builder = tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("localmedia", preview::serve)
         .setup(|app| {
-            // Without a GPU the accelerated compositor can spin several
-            // software raster threads for seconds after each scroll.
-            #[cfg(target_os = "linux")]
-            if software_paint(std::path::Path::new("/dev/dri"))
-                && !std::path::Path::new("/dev/nvidia0").exists()
-                && std::env::var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_none()
-                && let Some(window) = app.get_webview_window("main")
-            {
-                window.with_webview(|webview| {
-                    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
-                    if let Some(settings) = webview.inner().settings() {
-                        #[cfg(feature = "probe")]
-                        println!("SOFTWARE_PAINT");
-                        settings
-                            .set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
-                    }
-                })?;
+            if let Some(window) = app.get_webview_window("main") {
+                configure_rendering(&window)?;
             }
             let dir = app.path().app_local_data_dir()?;
             #[cfg(feature = "probe")]
@@ -599,6 +609,7 @@ pub fn run() {
                 .map(PathBuf::from)
                 .unwrap_or(dir);
             let engine = Arc::new(Engine::open(&dir)?);
+            resources::init(app, &engine, &dir);
             let updates = Updates::default();
             let sink = updates.clone();
             engine.listen(Default::default(), move |s| {
@@ -614,6 +625,8 @@ pub fn run() {
         .on_window_event(launcher::event);
     #[cfg(feature = "probe")]
     let main_handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        resources::background_preferences,
+        resources::idle_window,
         launcher::shortcut::shortcut,
         launcher::link_launcher,
         launcher::launcher_preferences,
@@ -648,6 +661,8 @@ pub fn run() {
     ];
     #[cfg(not(feature = "probe"))]
     let main_handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        resources::background_preferences,
+        resources::idle_window,
         launcher::shortcut::shortcut,
         launcher::link_launcher,
         launcher::launcher_preferences,

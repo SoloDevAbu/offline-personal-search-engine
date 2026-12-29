@@ -149,6 +149,17 @@ impl<M: Encoder> Background<M> {
         encode(&model)
     }
 
+    pub(super) fn resident(&self) -> bool {
+        self.model.try_lock().map_or(true, |m| m.is_some())
+    }
+    pub(super) fn release_idle(&self) {
+        if let Ok(mut m) = self.model.try_lock()
+            && m.as_ref()
+                .is_some_and(|(model, _)| Arc::strong_count(model) == 1)
+        {
+            m.take();
+        }
+    }
     pub(super) fn wake(&self) {
         if self.running.load(Ordering::Acquire) {
             self.slot.lock().unwrap().work = true;
@@ -208,11 +219,19 @@ impl<M: Encoder> Background<M> {
                         .map(|(_, t)| M::IDLE.saturating_sub(t.elapsed()));
                     if time == Some(Duration::ZERO) {
                         loaded.take();
-                        None
+                        Some(Duration::ZERO)
                     } else {
                         time
                     }
                 };
+                if remaining == Some(Duration::ZERO) {
+                    drop(slot);
+                    if let Some(engine) = self.owner.get().and_then(Weak::upgrade) {
+                        engine.notify_ocr();
+                    }
+                    slot = self.slot.lock().unwrap();
+                    continue;
+                }
                 slot = if let Some(t) = remaining {
                     self.ready.wait_timeout(slot, t).unwrap().0
                 } else {
@@ -328,10 +347,10 @@ impl Engine {
         let mut notify = Instant::now();
         let reader = Database::reader(&self.file)?;
         while !stop() {
-            if self.interactive.load(Ordering::Acquire) > 0 || self.indexing.try_lock().is_err() {
-                thread::sleep(Duration::from_millis(30));
-                continue;
-            }
+            let Some(_turn) = self.policy.enter(Work::Semantic, stop) else {
+                break;
+            };
+
             if notify.elapsed() >= Duration::from_millis(400) {
                 self.notify_ocr();
                 notify = Instant::now();
@@ -390,11 +409,6 @@ impl Engine {
             }
             let mut batch = Vec::with_capacity(4);
             if pos < body.len() {
-                let Ok(_permit) = self.inference.try_lock() else {
-                    source = Some((job, body));
-                    thread::sleep(Duration::from_millis(15));
-                    continue;
-                };
                 let model = bg.model(epoch)?;
                 for _ in 0..4 {
                     let Some(piece) = model.tokenizer.next(&body, pos) else {
@@ -406,7 +420,7 @@ impl Engine {
                     };
                     batch.push((piece.start, piece.end, vector));
                     pos = piece.next;
-                    if self.interactive.load(Ordering::Acquire) > 0 {
+                    if self.policy.busy() {
                         break;
                     }
                 }
@@ -435,7 +449,6 @@ impl Engine {
             }
             tx.commit()?;
             drop(lock);
-            thread::sleep(Duration::from_millis(2));
         }
         Ok(())
     }

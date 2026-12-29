@@ -992,3 +992,7 @@ i.pdf:is(.DOCX, .XLSX, .PPTX) {
   background: var(--tint);
   color: var(--green);
 }
+.shortcut > small {
+  display: block;
+  margin-top: 6px;
+}

@@ -337,12 +337,10 @@ impl Engine {
                 self.revision.load(Ordering::Acquire) != revision
                     || self.ocr.shutdown.load(Ordering::Acquire)
             };
-            if self.indexing.try_lock().is_err() || self.interactive.load(Ordering::Acquire) > 0 {
-                // Ordinary scanning and live updates get the next slot.
-                drop(process.take());
-                thread::sleep(Duration::from_millis(80));
-                continue;
-            }
+            let Some(_turn) = self.policy.enter(Work::Ocr, stop) else {
+                break;
+            };
+
             if last.elapsed() > Duration::from_millis(250) {
                 self.notify_ocr();
                 last = Instant::now();
@@ -362,12 +360,9 @@ impl Engine {
                 process = None;
                 budget = item.remaining;
             }
-            let Ok(permit) = self.inference.try_lock() else {
-                thread::sleep(Duration::from_millis(20));
-                continue;
-            };
+
             let reading = item.read(&mut process, &stop);
-            drop(permit);
+
             if stop() {
                 break;
             }

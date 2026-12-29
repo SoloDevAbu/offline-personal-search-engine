@@ -88,6 +88,7 @@ impl Batch {
 }
 #[derive(Default)]
 struct Queue {
+    paused: bool,
     desired: BTreeMap<i64, Arc<Spec>>,
     pending: BTreeMap<i64, Batch>,
     status: BTreeMap<i64, &'static str>,
@@ -135,6 +136,7 @@ impl Engine {
                 }),
             })
             .map_err(|_| Error::InvalidQuery)?;
+        self.wake_live();
         self.start_recognition()?;
         self.start_meaning()?;
         self.start_vision()?;
@@ -145,6 +147,13 @@ impl Engine {
             && let Ok(s) = self.snapshot()
         {
             (live.shared.notify)(s)
+        }
+    }
+    pub(super) fn wake_live(&self) {
+        if let Some(l) = self.live.get() {
+            let mut q = l.shared.queue.lock().unwrap();
+            q.paused = self.policy.paused();
+            l.shared.wake.notify_one();
         }
     }
     pub fn live_metrics(&self) -> LiveMetrics {
@@ -479,6 +488,10 @@ fn run(owner: Weak<Engine>, shared: Arc<Shared>) {
             }
             continue;
         }
+        if q.paused {
+            drop(shared.wake.wait(q).unwrap());
+            continue;
+        }
         let Some((id, due)) = q
             .pending
             .iter()
@@ -516,37 +529,50 @@ fn run(owner: Weak<Engine>, shared: Arc<Shared>) {
             }
         };
         progress();
+        let paused = std::cell::Cell::new(false);
+        let permitted = || {
+            if e.policy.paused() {
+                paused.set(true);
+                return false;
+            }
+            current()
+        };
         let result = loop {
-            if !current() {
+            // Check availability under the same queue lock as the release
+            // notification. Never hold that lock during indexing or wait on
+            // the writer while holding it.
+            let guard = shared.queue.lock().unwrap();
+            if !guard.current(&s) {
+                break Err(Error::InvalidQuery);
+            }
+            if guard.paused {
+                paused.set(true);
                 break Err(Error::InvalidQuery);
             }
             if let Ok(_guard) = e.indexing.try_lock() {
-                break e.apply_changes(reg, &batch, &current, &mut progress);
+                drop(guard);
+                break e.apply_changes(reg, &batch, &permitted, &mut progress);
             }
-            // Wait only while a manual scan owns the worker. Removal still cancels.
-            let guard = shared.queue.lock().unwrap();
-            drop(
-                shared
-                    .wake
-                    .wait_timeout(guard, Duration::from_millis(100))
-                    .unwrap(),
-            );
+            drop(shared.wake.wait(guard).unwrap());
         };
         if !current() {
             continue;
         }
         // A file may have changed between extraction and commit. Recover with
         // a bounded number of debounced passes, then require explicit retry.
-        if result.is_err() && !batch.fault && reg.retries < 2 && s.available() {
-            reg.retries += 1;
+        if paused.get() || (result.is_err() && !batch.fault && reg.retries < 2 && s.available()) {
+            if !paused.get() {
+                reg.retries += 1;
+            }
             let mut q = shared.queue.lock().unwrap();
             if q.current(&s) {
                 let mut retry = Batch::new(Instant::now());
                 retry.reconcile = true;
                 retry.lost = true;
+                retry.fault = batch.fault;
                 if let Some(old) = q.pending.insert(id, retry) {
                     q.depth -= old.paths.len();
-                    q.pending.get_mut(&id).unwrap().fault = old.fault;
+                    q.pending.get_mut(&id).unwrap().fault |= old.fault;
                 }
             }
             continue;

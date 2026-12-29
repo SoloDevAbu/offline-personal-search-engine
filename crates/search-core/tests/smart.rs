@@ -24,7 +24,16 @@ fn mixed_library() {
     );
     assert!(find("Payment successful").rows.is_empty());
     assert_eq!(find("Amazon invoice").rows[0].name, "Amazon invoice.txt");
+    // No optional work before explicit resume, even with valid grants.
+    e.set_resources(search_core::ResourcePreferences {
+        automatic: true,
+        ..Default::default()
+    });
+    e.power_source(Some(true));
     enable(&e, id);
+    assert!(!e.resources().text_loaded && !e.resources().visual_loaded);
+    assert_eq!(e.snapshot().unwrap().ocr.completed, 0);
+    e.power_source(Some(false));
     ready(&e);
     println!("{}", measure(&e));
     let ocr = find("Payment successful ext:png");
@@ -57,6 +66,11 @@ fn mixed_library() {
     let mut names = vec![];
     let mut request = q("employee compensation");
     assert_eq!(e.search(&request).unwrap().rows[0].name, "02.md");
+    assert!(e.resources().text_loaded);
+    e.release_idle();
+    assert!(!e.resources().text_loaded && !e.resources().visual_loaded);
+    assert_eq!(e.search(&request).unwrap().rows[0].name, "02.md");
+    assert!(e.resources().text_loaded);
     // Equal IDs from the two surfaces are independent, even under inference.
     std::thread::scope(|scope| {
         let main = scope.spawn(|| e.search_request(498, &request));

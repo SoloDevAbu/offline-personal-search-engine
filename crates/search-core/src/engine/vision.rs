@@ -125,10 +125,10 @@ impl Engine {
             || bg.epoch.load(Ordering::Acquire) != epoch || !bg.running.load(Ordering::Acquire);
         let mut last = Instant::now();
         while !stop() {
-            if self.interactive.load(Ordering::Acquire) != 0 || self.indexing.try_lock().is_err() {
-                thread::sleep(Duration::from_millis(35));
-                continue;
-            }
+            let Some(_turn) = self.policy.enter(Work::Visual, stop) else {
+                break;
+            };
+
             if last.elapsed() > Duration::from_millis(450) {
                 self.notify_ocr();
                 last = Instant::now()
@@ -161,10 +161,7 @@ impl Engine {
                 .optional()?
             };
             let Some((job, id)) = next else { break };
-            let Ok(permit) = self.inference.try_lock() else {
-                thread::sleep(Duration::from_millis(25));
-                continue;
-            };
+
             let vector = if let Some((src, pixels)) = self.visual_pixels(id, job, &stop) {
                 if stop() {
                     break;
@@ -177,7 +174,7 @@ impl Engine {
             } else {
                 None
             };
-            drop(permit);
+
             let mut db = self.db.lock().unwrap();
             if stop() {
                 break;
@@ -186,7 +183,6 @@ impl Engine {
             storage::search::store_image(&tx, job, id, vector.as_ref())?;
             tx.commit()?;
             drop(db);
-            thread::sleep(Duration::from_millis(6));
         }
         Ok(())
     }
@@ -294,6 +290,7 @@ impl Engine {
     }
     fn thumbnail(&self, latest: &AtomicU64, id: i64, job: i64, request: u64) -> Result<Vec<u8>> {
         let _permit = self.thumbnails.lock().unwrap();
+        let _urgent = self.policy.foreground();
         let epoch = self.vision.epoch.load(Ordering::Acquire);
         let stop = || {
             latest.load(Ordering::Acquire) != request.saturating_mul(2)

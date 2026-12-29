@@ -948,3 +948,29 @@ it("recommends Smart on first add and explains matches without changing consent"
   for (const name of ["semantic_control", "ocr_control", "visual_control"])
     expect(invoke).not.toHaveBeenCalledWith(name, expect.anything());
 });
+
+it("suspends previews while hidden and restores the current search", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  const field = screen.getByRole("textbox") as HTMLInputElement;
+  await user.type(field, "report");
+  await screen.findByLabelText("File preview");
+  const hidden = vi.spyOn(document, "hidden", "get");
+  try {
+    hidden.mockReturnValue(true);
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(invoke).toHaveBeenCalledWith("idle_window", { hidden: true });
+    expect(screen.queryByLabelText("File preview")).toBeNull();
+    hidden.mockReturnValue(false);
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(invoke).toHaveBeenCalledWith("idle_window", { hidden: false });
+    await screen.findByLabelText("File preview");
+    expect(field.value).toBe("report");
+  } finally {
+    hidden.mockRestore();
+  }
+});

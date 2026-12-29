@@ -74,6 +74,13 @@ impl Work<'_> {
         if !m.is_file() || unsafe_entry(m) {
             return Ok(());
         }
+        let Some(_turn) = self
+            .engine
+            .policy
+            .enter(resources::Work::Live, || !(self.active)())
+        else {
+            return Err(Error::InvalidQuery);
+        };
         let known =
             self.engine
                 .db
@@ -255,6 +262,13 @@ impl Work<'_> {
     fn prune(&mut self, scopes: &[PathBuf]) -> Result<()> {
         let mut offset = 0;
         while offset < scopes.len() {
+            let Some(_turn) = self
+                .engine
+                .policy
+                .enter(resources::Work::Live, || !(self.active)())
+            else {
+                return Err(Error::InvalidQuery);
+            };
             self.validate()?;
             let mut lock = self.engine.db.lock().unwrap();
             let tx = lock.transaction()?;

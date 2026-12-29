@@ -64,6 +64,7 @@ function highlight(text: string, match: RegExp | null) {
     : text;
 }
 export const Results = memo(function Results({
+  hidden,
   initialReference,
   smart,
   inference,
@@ -83,6 +84,7 @@ export const Results = memo(function Results({
 }: {
   text: string;
   category: string;
+  hidden?: boolean;
   initialReference?: number;
   smart?: boolean;
   inference?: boolean;
@@ -248,6 +250,7 @@ export const Results = memo(function Results({
     },
   );
   useEffect(() => {
+    if (hidden) return;
     const key = JSON.stringify([
       query,
       scope,
@@ -335,6 +338,7 @@ export const Results = memo(function Results({
       if (active) void invoke("cancel_search", { request }).catch(() => {});
     };
   }, [
+    hidden,
     query,
     scope,
     sort,
@@ -521,7 +525,7 @@ export const Results = memo(function Results({
       toggle={toggle}
       more={(x, y) => context(selected, x, y)}
     >
-      {!busy && (
+      {!hidden && !busy && (
         <Preview
           key={JSON.stringify([current.id, query, scope, semantic, smart])}
           hit={current}
@@ -744,7 +748,9 @@ export const Results = memo(function Results({
                 <Row
                   key={h.id}
                   h={h}
-                  request={visual || smart ? page?.request : undefined}
+                  request={
+                    !hidden && (visual || smart) ? page?.request : undefined
+                  }
                   i={start + k}
                   selected={start + k === selected}
                   match={match}

@@ -258,6 +258,9 @@ fn toggle(app: &AppHandle) {
                 .visible_on_all_workspaces(true)
                 .disable_drag_drop_handler()
                 .build();
+        if let Ok(window) = &result {
+            let _ = crate::configure_rendering(window);
+        }
         if result.is_err() {
             let desk = app.state::<Desk>();
             let mut p = desk.lock().unwrap();
@@ -288,8 +291,9 @@ fn dismiss(app: &AppHandle, session: Option<u64>, restore: bool) {
     app.state::<Index>().cancel_launcher(closed * STRIDE - 1);
     let channel = p.channel.clone();
     let handle = app.clone();
+    let retention = crate::resources::retention(&app.state::<Index>());
     p.eviction = Some(tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(30)).await;
+        tokio::time::sleep(retention).await;
         let app = handle.clone();
         let _ = handle.run_on_main_thread(move || {
             let desk = app.state::<Desk>();

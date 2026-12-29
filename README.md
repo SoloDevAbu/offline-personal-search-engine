@@ -4,6 +4,10 @@ Proprietary offline desktop search. Use **Add Folder** to select local files. Th
 
 ![Native desktop search](docs/phase1/results.png)
 
+## Background processing
+
+Use **Settings → Background processing** to pause and resume indexing or choose Balanced, Battery Saver or Performance. Search remains available while work waits. Select **Use Battery Saver on battery power** to follow a supported device's power source. See [resource controls and recovery](docs/RESOURCES.md).
+
 ## Search
 
 Start with [Smart search](docs/SEARCH.md#smart-search). Try `PDF about distributed systems` or `the presentation I edited last Tuesday`. Inspect **Why this result?** or switch to Keywords for exact control. Semantic text search, Visual search and OCR each require separate permission.

@@ -45,6 +45,14 @@ enum Task {
     Retry,
     Reindex,
 }
+// Declare this before the indexing guard, so all exits (including errors)
+// wake the live coordinator only after the shared scan slot is free.
+struct ResumeLive<'a>(&'a Engine);
+impl Drop for ResumeLive<'_> {
+    fn drop(&mut self) {
+        self.0.wake_live();
+    }
+}
 impl Engine {
     pub fn pdf_control(&self, action: PdfAction) -> Result<()> {
         let mut progress = self.upgrade.lock().unwrap();
@@ -57,6 +65,7 @@ impl Engine {
             _ => return Err(Error::InvalidQuery),
         };
         progress.epoch += 1;
+        self.policy.signal();
         Ok(())
     }
     pub fn backfill(&self, notify: impl Fn(Snapshot)) -> Result<()> {
@@ -116,6 +125,13 @@ impl Engine {
             }
             // LIMIT applies before testing status, keeping even a fully
             // upgraded library from monopolizing the writer connection.
+            if self.policy.paused() {
+                parsers.close();
+            }
+            let cancelled = || self.upgrade.lock().unwrap().epoch != epoch;
+            let Some(turn) = self.policy.enter(Work::Documents, cancelled) else {
+                return Ok(());
+            };
             let batch = self
                 .db
                 .lock()
@@ -132,6 +148,7 @@ impl Engine {
                     ))
                 })?
                 .collect::<Result<Vec<_>>>()?;
+            drop(turn);
             if batch.is_empty() {
                 let mut progress = self.upgrade.lock().unwrap();
                 if progress.epoch != epoch {
@@ -147,6 +164,7 @@ impl Engine {
                     last = Some(Instant::now());
                 }
                 let updated = if pending {
+                    let _wake = ResumeLive(self);
                     let _slot = self.indexing.try_lock().unwrap_or_else(|_| {
                         parsers.close();
                         self.indexing.lock().unwrap()
@@ -154,6 +172,12 @@ impl Engine {
                     if self.upgrade.lock().unwrap().epoch != epoch {
                         return Ok(());
                     }
+                    if self.policy.paused() {
+                        parsers.close();
+                    }
+                    let Some(_turn) = self.policy.enter(Work::Documents, cancelled) else {
+                        return Ok(());
+                    };
                     self.process_document(key.1, Task::Upgrade(epoch), &mut parsers)?
                 } else {
                     false
@@ -184,6 +208,7 @@ impl Engine {
         self.targeted(id, Task::Reindex)
     }
     fn targeted(&self, id: i64, task: Task) -> Result<()> {
+        let _wake = ResumeLive(self);
         let _slot = self.indexing.try_lock().map_err(|_| Error::InvalidQuery)?;
         if !self.process_document(id, task, &mut Default::default())? {
             return Err(Error::InvalidQuery);

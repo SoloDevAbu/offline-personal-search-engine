@@ -194,4 +194,65 @@ fn main() {
     println!("shutdownMs {}", ms(end));
     assert_eq!(e.live_metrics().registrations, 0);
     idle("stopped");
+
+    // Reuse this exact physical corpus for each resource mode. Measure
+    // foreground keyword requests as a concurrent client, never on the writer.
+    use search_core::{ResourceMode::*, ResourcePreferences};
+    let count = if full { 1024 } else { 96 };
+    for i in 0..count {
+        fs::write(
+            root.join(format!("sample{i}.txt")),
+            format!("resource workload {i} ").repeat(40),
+        )
+        .unwrap();
+    }
+    action(Rescan);
+    e.drain(|_| {}).unwrap();
+    let files = e.snapshot().unwrap().total;
+    println!("resourceFiles {files}");
+    for mode in [Balanced, BatterySaver, Performance] {
+        let mut policy = ResourcePreferences {
+            mode,
+            paused: true,
+            automatic: false,
+        };
+        e.set_resources(policy);
+        action(Rebuild);
+        let writer = e.clone();
+        let t = Instant::now();
+        let handle = thread::spawn(move || writer.drain(|_| {}).unwrap());
+        wait(|| e.resources().waiting != 0);
+        println!("{mode:?}PausedMs {}", ms(t));
+        assert!(search("baseline"));
+        assert_eq!(e.snapshot().unwrap().locations[0].processed, 0);
+        println!("phase {mode:?}");
+        let start = Instant::now();
+        policy.paused = false;
+        e.set_resources(policy);
+        let mut times = vec![];
+        loop {
+            let t = Instant::now();
+            assert!(search("baseline"));
+            times.push(ms(t));
+            if handle.is_finished() {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(90));
+            thread::sleep(Duration::from_millis(12));
+        }
+        handle.join().unwrap();
+        println!("phase active");
+        let elapsed = ms(start);
+        let snapshot = e.snapshot().unwrap();
+        assert_eq!(snapshot.total, files);
+        assert_eq!(snapshot.locations[0].state, "Completed");
+        times.sort_by(f64::total_cmp);
+        println!("{mode:?}FilesSec {}", files as f64 * 1000. / elapsed);
+        println!(
+            "{mode:?}SearchP95Ms {}",
+            times[(times.len() * 95 - 1) / 100]
+        );
+        println!("{mode:?}Samples {}", times.len());
+    }
+    e.interrupt().unwrap();
 }

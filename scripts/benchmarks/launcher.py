@@ -58,7 +58,9 @@ def measure(binary,base,metrics,enabled,keyboard):
     traces = []
     timings = {k:[] for k in ["visible","focus","results","concurrent"]}
     count = focus = 0
-    disposed = handoff = False
+    disposed = 0
+    handoff = False
+    hidden_at = None
     peak = None
     stamp = typed = None
     try:
@@ -107,13 +109,18 @@ def measure(binary,base,metrics,enabled,keyboard):
             elif label in ("launcher-light","launcher-dark") and sys.platform=="linux":
                 subprocess.run(["import","-window","Offline Search Launcher","reports/"+label+".png"],check=True,timeout=4)
             elif label=="hidden":
+                hidden_at=at
                 count+=1
                 phase="between"
+            elif label=="recreated":
+                phase=label
             elif label=="handoff":
                 handoff=True
                 phase="hidden"
             elif label=="panelDisposed":
-                disposed=True
+                disposed+=1
+                if disposed==1:
+                    metrics["hiddenLifetimeMs"]=(at-hidden_at)*1000
                 phase="disposed"
             elif label in ("recovered","saved","seeded"):
                 phase=label
@@ -124,13 +131,15 @@ def measure(binary,base,metrics,enabled,keyboard):
         if not enabled:
             assert phase=="saved" and "offStartupMs" in metrics
         else:
-            assert count==6 and handoff and disposed and phase=="recovered"
+            assert count==6 and handoff and disposed==2 and phase=="disposed"
             for name,values in timings.items():
+                if name!="concurrent":
+                    metrics["recreated"+name.title()+"Ms"]=values.pop()
                 assert len(values)==6 and all(t>=0 for t in values)
                 metrics["cold"+name.title()+"Ms"]=values[0]
                 metrics["warm"+name.title()+"MaxMs"]=max(values[1:])
                 metrics["warm"+name.title()+"MedianMs"]=sorted(values[1:])[2]
-            metrics.update(cycles=count,focusObserved=focus,osActivation=int(keyboard),peakMB=peak)
+            metrics.update(cycles=count+1,focusObserved=focus,osActivation=int(keyboard),peakMB=peak)
         # Skip initial rendering/transition CPU in idle comparisons.
         starts={}
         steady=[(t,p,g) for t,p,g in traces if t-starts.setdefault(p,t)>=1.0]

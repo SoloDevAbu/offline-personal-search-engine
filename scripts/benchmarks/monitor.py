@@ -22,9 +22,23 @@ phase = "active"
 
 def read(stream):
     global phase
+    start_cpu = None
     for line in stream:
         key, value = line.split()
         if key == "phase":
+            if value in ("Balanced", "BatterySaver", "Performance") or start_cpu is not None:
+                try:
+                    cpu = proc.cpu_times()
+                    current = (time.monotonic(), cpu.user + cpu.system)
+                    if start_cpu is not None:
+                        dt = current[0]-start_cpu[0]
+                        if dt > 0:
+                            results[phase+"CpuPct"] = 100*(current[1]-start_cpu[1])/dt
+                        start_cpu = None
+                    else:
+                        start_cpu = current
+                except psutil.Error:
+                    start_cpu = None
             phase = value
         else:
             results[key] = float(value)

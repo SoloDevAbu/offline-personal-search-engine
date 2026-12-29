@@ -1,4 +1,57 @@
 use storage::Database;
+
+const V2: &str = concat!(
+    include_str!("settings_v2.sql"),
+    include_str!("../src/schema.sql")
+);
+const V3: &str = concat!(
+    include_str!("../src/upgrade_live.sql"),
+    include_str!("../src/live.sql")
+);
+const V4: &str = concat!(
+    include_str!("../src/upgrade_images.sql"),
+    include_str!("../src/images.sql")
+);
+
+#[test]
+fn new_and_upgraded_schemas_are_equivalent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("existing.sqlite");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(V2)
+        .unwrap();
+    let upgraded = Database::open(&path).unwrap();
+    let fresh = Database::open(&tmp.path().join("fresh.sqlite")).unwrap();
+    let schema = |db: &Database| {
+        let mut stmt = db.connection().prepare(
+            "SELECT type,name,replace(replace(sql,' ',''),char(10),'') FROM sqlite_schema ORDER BY type,name"
+        ).unwrap();
+        stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+    };
+    assert_eq!(schema(&fresh), schema(&upgraded));
+    for db in [fresh, upgraded] {
+        assert!(
+            db.connection()
+                .query_row(
+                    "SELECT theme='System' AND cap=262144 AND images=1 AND total=0 FROM settings",
+                    [],
+                    |r| r.get::<_, bool>(0)
+                )
+                .unwrap()
+        );
+    }
+}
+
 #[test]
 fn migrate_query_reopen() {
     let dir = tempfile::tempdir().unwrap();
@@ -51,8 +104,7 @@ fn existing_folders_stay_manual_after_upgrade() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("existing.sqlite");
     let raw = rusqlite::Connection::open(&file).unwrap();
-    raw.execute_batch(include_str!("../src/schema.sql"))
-        .unwrap();
+    raw.execute_batch(V2).unwrap();
     raw.execute_batch("INSERT INTO locations(root,anchor) VALUES(x'01','existing')")
         .unwrap();
     drop(raw);
@@ -73,9 +125,8 @@ fn migrate_three_preserves_privacy_ownership_and_documents() {
     let t = tempfile::tempdir().unwrap();
     let file = t.path().join("schema3.sqlite");
     let old = rusqlite::Connection::open(&file).unwrap();
-    old.execute_batch(include_str!("../src/schema.sql"))
-        .unwrap();
-    old.execute_batch(include_str!("../src/live.sql")).unwrap();
+    old.execute_batch(V2).unwrap();
+    old.execute_batch(V3).unwrap();
     old.execute_batch(
         "UPDATE settings SET theme='Dark',cap=0;
  INSERT INTO locations(root,anchor,live) VALUES(x'02','drive',2);
@@ -106,11 +157,7 @@ fn schema_four_keeps_palettes_and_has_no_ocr_consent() {
     let t = tempfile::tempdir().unwrap();
     let path = t.path().join("v4.sqlite");
     let raw = rusqlite::Connection::open(&path).unwrap();
-    for sql in [
-        include_str!("../src/schema.sql"),
-        include_str!("../src/live.sql"),
-        include_str!("../src/images.sql"),
-    ] {
+    for sql in [V2, V3, V4] {
         raw.execute_batch(sql).unwrap();
     }
     raw.execute_batch(
