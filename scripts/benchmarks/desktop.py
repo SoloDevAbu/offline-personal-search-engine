@@ -144,7 +144,11 @@ def trace(binary, env, mode, usage):
             if line.startswith("SHOT profile "):
                 value = line[13:].strip()
                 if value.startswith("{"):
-                    data["events"].append(json.loads(value))
+                    message = json.loads(value)
+                    if "previews" in message:
+                        data["lifecycle"] = message
+                    else:
+                        data["events"].append(message)
                 else:
                     phase = value
                     print(mode, phase, file=sys.stderr, flush=True)
@@ -157,6 +161,15 @@ def trace(binary, env, mode, usage):
                             file.unlink()
                         else:
                             file.write_text("Observations from the " + ("orchard" if phase == "liveAdd" else "marshland") + " survey")
+                    if mode == "soak" and phase in ("hiddenIndex", "removeFixture"):
+                        file = Path(env["OFFLINE_SEARCH_FIXTURE"])/"Window fixture.txt"
+                        if phase == "hiddenIndex":
+                            # Allow the native minimize request to take effect.
+                            # No commands depend on a hidden WebView timer.
+                            time.sleep(1)
+                            file.write_text("windowfixture")
+                        else:
+                            file.unlink()
                     if mode == "soak" and phase.startswith("change"):
                         fixture = Path(env["OFFLINE_SEARCH_FIXTURE"])
                         i = int(phase[6:])
@@ -166,8 +179,10 @@ def trace(binary, env, mode, usage):
                     if mode == "soak" and phase.startswith("recover"):
                         db = Path(env["PROBE_DB"])/"foundation.sqlite"
                         data["storage"].append(dict(dbBytes=db.stat().st_size,walBytes=Path(str(db)+"-wal").stat().st_size))
-            elif line.startswith("MINIMIZED "):
-                data["minimized"] = line.split()[1]=="true"
+            elif phase in ("minimized", "hiddenIndex") and line.startswith("MINIMIZED "):
+                data[phase] = line.split()[1]=="true"
+            elif phase in ("minimized", "hiddenIndex") and line.startswith("MINIMIZED_TOTAL "):
+                data[phase+"Total"] = int(line.split()[1])
             elif line.startswith("CLOSING"):
                 data["closing"] = time.monotonic()
             elif line.startswith("SQL "):
@@ -191,6 +206,10 @@ def trace(binary, env, mode, usage):
             raise RuntimeError("Incomplete desktop profile in "+phase)
         data["shutdownMs"] = (ended-data.pop("closing"))*1000
         if mode == "soak":
+            if data.get("minimizedTotal") != 1200 or data.get("hiddenIndexTotal") != 1201:
+                raise RuntimeError("Unexpected index size before restore")
+            if len(data.get("lifecycle", {}).get("previews", [])) != 3:
+                raise RuntimeError("Incomplete view lifecycle sequence")
             if len(data["events"])!=6 or len(data["storage"])!=6:
                 raise RuntimeError("Incomplete recovery sequence")
             for event,storage in zip(data["events"],data["storage"]):

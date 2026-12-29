@@ -48,6 +48,39 @@ class NativeTiming(unittest.TestCase):
             run.assert_called_once_with("binary", False)
 
 
+class RecoveryWindows(unittest.TestCase):
+    def fixture(self):
+        samples = []
+        for i in range(6):
+            group = dict(host=dict(processes=1, rss=(100+i)*1e6, cpu=1, threads=2, pss=60e6),
+                         web=dict(processes=1, rss=200e6, cpu=2, threads=6))
+            for tick in range(2):
+                samples.append((10*i+tick, "recover"+str(i), group))
+        return dict(samples=samples, events=[dict(elements=200+i, rows=24) for i in range(6)],
+                    lifecycle=dict(previews=[dict(elements=80, rows=1, heapMB=n) for n in [8,11,7]],
+                                   idle={"dispatch":1, "listRender":3}),
+                    hiddenIndex=False, hiddenIndexTotal=1201)
+
+    def test_aggregate_memory_and_optional_metrics(self):
+        r = summarize(self.fixture())["retention"]
+        self.assertEqual(r["rssEarlyMB"], 300.5)
+        self.assertEqual(r["rssLateMB"], 304.5)
+        self.assertEqual(r["rssDeltaMB"], 4)
+        self.assertNotIn("pssDeltaMB", r)
+        self.assertEqual(r["recoveryDelta_elements"], 5)
+        self.assertNotIn("recoveryDelta_heapMB", r)
+        self.assertEqual(r["previewDelta_heapMB"], -1)
+        self.assertEqual(r["idleSearches"], 1)
+        self.assertEqual(r["idleListRenders"], 3)
+        self.assertEqual(r["minimizedDuringIndex"], 0)
+        self.assertEqual(r["recordsBeforeRestore"], 1201)
+
+    def test_incomplete_group_omits_delta(self):
+        data = self.fixture()
+        del data["samples"][8][2]["web"]
+        self.assertNotIn("rssDeltaMB", summarize(data)["retention"])
+
+
 class Samples(unittest.TestCase):
     def setUp(self):
         self.a, self.b = process(23), process(42)
