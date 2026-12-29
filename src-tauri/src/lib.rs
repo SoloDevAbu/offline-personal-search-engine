@@ -13,6 +13,8 @@ use tauri::{Manager, ipc::Channel};
 type Index = Arc<Engine>;
 #[derive(Clone, Default)]
 struct Updates {
+    #[cfg(any(windows, test))]
+    minimized: Arc<resources::Minimized>,
     hidden: Arc<std::sync::atomic::AtomicBool>,
     main: Arc<Mutex<Option<Channel<Snapshot>>>>,
     launcher: Desk,
@@ -31,19 +33,28 @@ impl Updates {
 type CommandResult<T> = Result<T, String>;
 
 #[tauri::command]
-async fn diagnostics(app: tauri::AppHandle) -> Result<Diagnostics, Failure> {
-    let dir = app.state::<PathBuf>().inner().clone();
+async fn diagnostics(app: tauri::AppHandle, initial: Option<bool>) -> Result<Diagnostics, Failure> {
     let version = app.package_info().version.to_string();
-    search_core::diagnose(&dir, version)
-        .inspect_err(|kind| eprintln!("Diagnostics failed: {kind:?}"))
+    if initial == Some(true) {
+        app.state::<Index>().readiness(version)
+    } else {
+        search_core::diagnose(app.state::<PathBuf>().inner(), version)
+    }
+    .inspect_err(|kind| eprintln!("Diagnostics failed: {kind:?}"))
 }
 #[tauri::command]
 async fn connect(app: tauri::AppHandle, updates: Channel<Snapshot>) -> CommandResult<Snapshot> {
     *app.state::<Updates>().main.lock().unwrap() = Some(updates);
-    upgrade(&app);
-    app.state::<Index>()
+    let snapshot = app
+        .state::<Index>()
         .snapshot()
-        .map_err(|_| "Cannot read local index".into())
+        .map_err(|_| "Cannot read local index")?;
+    // No existing records to upgrade on first launch. Avoid a worker, 13
+    // empty extension seeks, two more snapshots and their completion event.
+    if snapshot.total > 0 {
+        upgrade(&app);
+    }
+    Ok(snapshot)
 }
 fn upgrade(app: &tauri::AppHandle) {
     let engine = app.state::<Index>().inner().clone();
@@ -69,6 +80,26 @@ async fn semantic_bytes(app: tauri::AppHandle) -> CommandResult<u64> {
     .await
     .map_err(|_| "Measurement failed")?
 }
+// Settings applies command responses by sequence. An independent push is
+// still required for revocation and inspector retry, even if the caller
+// navigates away before the command resolves.
+fn control_result(app: &tauri::AppHandle, engine: &Engine, push: bool) -> CommandResult<Snapshot> {
+    launcher::revoke(app);
+    let snapshot = || {
+        engine
+            .snapshot()
+            .map_err(|_| "Cannot read index".to_owned())
+    };
+    if push {
+        let updates = app.state::<Updates>();
+        let channel = updates.main.lock().unwrap().clone();
+        if let Some(channel) = channel {
+            let _ = channel.send(snapshot()?);
+        }
+    }
+    snapshot()
+}
+
 #[tauri::command]
 async fn semantic_control(
     app: tauri::AppHandle,
@@ -76,15 +107,14 @@ async fn semantic_control(
 ) -> CommandResult<Snapshot> {
     tauri::async_runtime::spawn_blocking(move || {
         let e = app.state::<Index>();
+        let revoke = matches!(
+            request,
+            search_core::SemanticAction::Disable | search_core::SemanticAction::Clear
+        );
         e.inner()
             .semantic_control(request)
             .map_err(|_| "Check the selected folders and text budget.")?;
-        let state = e.snapshot().map_err(|_| "Cannot read index")?;
-        launcher::revoke(&app);
-        if let Some(channel) = app.state::<Updates>().main.lock().unwrap().as_ref() {
-            let _ = channel.send(e.snapshot().map_err(|_| "Cannot read index")?);
-        }
-        Ok(state)
+        control_result(&app, &e, revoke)
     })
     .await
     .map_err(|_| "Semantic search settings failed")?
@@ -106,15 +136,14 @@ async fn visual_control(
 ) -> CommandResult<Snapshot> {
     tauri::async_runtime::spawn_blocking(move || {
         let e = app.state::<Index>();
+        let revoke = matches!(
+            request,
+            search_core::SemanticAction::Disable | search_core::SemanticAction::Clear
+        );
         e.inner()
             .visual_control(request)
             .map_err(|_| "Check the selected folders and image analysis setting.")?;
-        let state = e.snapshot().map_err(|_| "Cannot read index")?;
-        launcher::revoke(&app);
-        if let Some(channel) = app.state::<Updates>().main.lock().unwrap().as_ref() {
-            let _ = channel.send(e.snapshot().map_err(|_| "Cannot read index")?);
-        }
-        Ok(state)
+        control_result(&app, &e, revoke)
     })
     .await
     .map_err(|_| "Visual search settings failed")?
@@ -142,14 +171,13 @@ async fn ocr_control(
 ) -> CommandResult<Snapshot> {
     tauri::async_runtime::spawn_blocking(move || {
         let e = app.state::<Index>();
+        let push = matches!(
+            request,
+            search_core::OcrAction::Retry { .. } | search_core::OcrAction::Disable
+        );
         e.ocr_control(request)
             .map_err(|_| "Check the text budget, enabled folders and OCR choices.")?;
-        let snap = e.snapshot().map_err(|_| "Cannot read index")?;
-        launcher::revoke(&app);
-        if let Some(channel) = app.state::<Updates>().main.lock().unwrap().as_ref() {
-            let _ = channel.send(e.snapshot().map_err(|_| "Cannot read index")?);
-        }
-        Ok(snap)
+        control_result(&app, &e, push)
     })
     .await
     .map_err(|_| "OCR settings task failed")?
@@ -539,6 +567,8 @@ async fn background(window: tauri::WebviewWindow, minimize: Option<bool>) -> Res
     if minimize == Some(true) {
         let minimized = window.is_minimized().map_err(|_| "state")?;
         println!("MINIMIZED {minimized}");
+        let total = window.state::<Index>().snapshot().map(|s| s.total);
+        println!("MINIMIZED_TOTAL {}", total.map_err(|_| "snapshot")?);
         window.unminimize().map_err(|_| "restore")?;
     }
     window.show().map_err(|_| "show".into())
@@ -597,9 +627,13 @@ fn configure_rendering(_target: &tauri::WebviewWindow) -> tauri::Result<()> {
 }
 
 pub fn run() {
+    #[cfg(feature = "probe")]
+    let started = std::time::Instant::now();
     let builder = tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("localmedia", preview::serve)
-        .setup(|app| {
+        .setup(move |app| {
+            #[cfg(feature = "probe")]
+            let setup = std::time::Instant::now();
             if let Some(window) = app.get_webview_window("main") {
                 configure_rendering(&window)?;
             }
@@ -608,8 +642,14 @@ pub fn run() {
             let dir = std::env::var_os("PROBE_DB")
                 .map(PathBuf::from)
                 .unwrap_or(dir);
+            #[cfg(feature = "probe")]
+            let configured = std::time::Instant::now();
             let engine = Arc::new(Engine::open(&dir)?);
+            #[cfg(feature = "probe")]
+            let opened = std::time::Instant::now();
             resources::init(app, &engine, &dir);
+            #[cfg(feature = "probe")]
+            let preferences = std::time::Instant::now();
             let updates = Updates::default();
             let sink = updates.clone();
             engine.listen(Default::default(), move |s| {
@@ -619,10 +659,29 @@ pub fn run() {
             app.manage(dir);
             app.manage(updates.launcher.clone());
             app.manage(updates);
+            #[cfg(feature = "probe")]
+            let listening = std::time::Instant::now();
             launcher::shortcut::start(app.handle());
+            #[cfg(feature = "probe")]
+            {
+                let ms = |time: std::time::Duration| time.as_secs_f64() * 1000.;
+                println!(
+                    "SHOT startupTiming {} {} {} {} {} {}",
+                    ms(setup - started),
+                    ms(configured - setup),
+                    ms(opened - configured),
+                    ms(preferences - opened),
+                    ms(listening - preferences),
+                    ms(listening.elapsed())
+                );
+            }
             Ok(())
         })
-        .on_window_event(launcher::event);
+        .on_window_event(|window, event| {
+            #[cfg(any(windows, test))]
+            resources::sync_controller(window, event);
+            launcher::event(window, event);
+        });
     #[cfg(feature = "probe")]
     let main_handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
         resources::background_preferences,
@@ -710,13 +769,22 @@ pub fn run() {
         launcher::thumbnail,
         launcher::act
     ];
+    let context = tauri::generate_context!();
+    #[cfg(feature = "probe")]
+    let context = {
+        let mut context = context;
+        if std::env::var("PROFILE_MODE").as_deref() == Ok("control") {
+            context.config_mut().app.windows[0].url = tauri::WebviewUrl::App("control.html".into());
+        }
+        context
+    };
     builder
         .invoke_handler(move |invoke| match invoke.message.webview_ref().label() {
             "main" => main_handler(invoke),
             "launcher" => panel_handler(invoke),
             _ => false,
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("desktop runtime failed")
 }
 

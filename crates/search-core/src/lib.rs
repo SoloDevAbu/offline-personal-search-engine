@@ -22,9 +22,14 @@ pub fn diagnose(dir: &Path, version: String) -> Result<Diagnostics, Failure> {
     std::fs::create_dir_all(dir).map_err(|_| Failure::Directory)?;
     let mut db =
         storage::Database::open(&dir.join("foundation.sqlite")).map_err(|_| Failure::SQLite)?;
+    let result = check_fts(&mut db, version)?;
+    db.close().map_err(|_| Failure::Shutdown)?;
+    Ok(result)
+}
+
+fn check_fts(db: &mut storage::Database, version: String) -> Result<Diagnostics, Failure> {
     let sqlite = db.version().map_err(|_| Failure::SQLite)?;
     let fts5 = db.probe("local").map_err(|_| Failure::Fts5)? == "local diagnostics";
-    db.close().map_err(|_| Failure::Shutdown)?;
     Ok(Diagnostics {
         platform: std::env::consts::OS,
         arch: std::env::consts::ARCH,
@@ -42,6 +47,20 @@ mod tests {
             diagnose(Path::new("relative"), String::new()).unwrap_err(),
             Failure::Directory
         )
+    }
+    #[test]
+    fn readiness_reuses_the_engine_and_rolls_back_its_temporary_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(dir.path()).unwrap();
+        for _ in 0..2 {
+            let report = engine.readiness("test".into()).unwrap();
+            assert!(report.fts5);
+            assert_eq!(report.sqlite, storage::VERSION);
+            assert_eq!(engine.snapshot().unwrap().total, 0);
+        }
+        drop(engine);
+        assert!(diagnose(dir.path(), "test".into()).unwrap().fts5);
+        dir.close().unwrap();
     }
     #[test]
     fn lifecycle() {

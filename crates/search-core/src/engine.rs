@@ -145,6 +145,12 @@ impl Engine {
             live: Default::default(),
         })
     }
+    /// Check the real index at startup without opening another WAL connection.
+    /// Explicit diagnostics still exercise a separate open/close.
+    pub fn readiness(&self, version: String) -> Result<crate::Diagnostics, crate::Failure> {
+        let mut db = self.db.lock().map_err(|_| crate::Failure::SQLite)?;
+        crate::check_fts(&mut db, version)
+    }
     pub fn snapshot(&self) -> Result<Snapshot> {
         let lock = self.db.lock().unwrap();
         let c = lock.connection();
