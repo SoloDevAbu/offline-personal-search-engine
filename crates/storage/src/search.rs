@@ -112,13 +112,13 @@ fn ordered_page(
         return Ok(None);
     }
     let first = quote(&terms[0]);
-    if db
+    let in_names = db
         .prepare_cached("SELECT 1 FROM names WHERE names MATCH ? LIMIT 1")?
-        .exists([&first])?
-    {
-        return Ok(None);
-    }
+        .exists([&first])?;
     if deep {
+        if in_names {
+            return Ok(None);
+        }
         let mut stmt = db.prepare_cached(
             "SELECT rowid FROM docs WHERE docs MATCH ? ORDER BY rowid DESC LIMIT ? OFFSET ?",
         )?;
@@ -149,17 +149,23 @@ fn ordered_page(
     let mut matched = ids;
     for (i, term) in terms.iter().enumerate() {
         let pattern = quote(term);
-        if max - min < 4096 {
+        if max.abs_diff(min) < 4096 {
             let mut rows = std::collections::HashSet::new();
-            for table in if i == 0 {
-                &["docs"][..]
-            } else {
-                &["docs", "names"][..]
-            } {
-                let mut stmt = db.prepare_cached(&format!(
-                    "SELECT rowid FROM {table} WHERE {table} MATCH ? AND rowid BETWEEN ? AND ?"
-                ))?;
-                for id in stmt.query_map((&pattern, min, max), |r| r.get::<_, i64>(0))? {
+            let mut docs = db.prepare_cached(
+                "SELECT rowid FROM docs WHERE docs MATCH ? AND rowid BETWEEN ? AND ?",
+            )?;
+            for id in docs.query_map((&pattern, min, max), |r| r.get::<_, i64>(0))? {
+                rows.insert(id?);
+            }
+            // For explicit ordering, filename, parent and body are equivalent
+            // witnesses. Recheck exact substrings as in the general predicate
+            // because FTS trigram case folding can yield additional matches.
+            if i > 0 || in_names {
+                let mut files = db.prepare_cached(
+                    "SELECT id FROM files WHERE id BETWEEN ?1 AND ?2
+                     AND (instr(name,?3)>0 OR instr(parent,?3)>0)",
+                )?;
+                for id in files.query_map((min, max, term), |r| r.get::<_, i64>(0))? {
                     rows.insert(id?);
                 }
             }
@@ -168,11 +174,16 @@ fn ordered_page(
             if terms.len() > 1 {
                 return Ok(None);
             }
-            let mut stmt =
-                db.prepare_cached("SELECT 1 FROM docs WHERE rowid=? AND docs MATCH ?")?;
+            let mut stmt = db.prepare_cached(if in_names {
+                "SELECT 1 FROM files WHERE id=?1 AND
+                 (instr(name,?2)>0 OR instr(parent,?2)>0 OR
+                 EXISTS(SELECT 1 FROM docs WHERE rowid=?1 AND docs MATCH ?3))"
+            } else {
+                "SELECT 1 FROM docs WHERE rowid=?1 AND docs MATCH ?3"
+            })?;
             let mut hits = Vec::new();
             for id in matched {
-                if stmt.exists((id, &pattern))? {
+                if stmt.exists((id, term, &pattern))? {
                     hits.push(id);
                 }
                 if hits.len() == needed {
@@ -227,12 +238,12 @@ impl Database {
         let mut positive = vec![];
         expr.terms(&mut positive);
         let terms = positive.iter().map(|t| t.text.clone()).collect::<Vec<_>>();
-        let get = || -> rusqlite::Result<(Vec<Hit>, Vec<String>)> {
+        let get = || -> rusqlite::Result<(Vec<Hit>, Vec<String>, bool)> {
             let active = ocr_active(tx)?;
             let ordered = if !exclude.is_empty() {
                 None
             } else if active {
-                plan::ordered_prefix(tx, q, &expr, order)?
+                plan::ordered_prefix(tx, q, &expr, order, active)?
             } else if let Some(plain) = expr.plain() {
                 ordered_page(tx, q, &plain)?
             } else if let parser::Expr::Text(t) = &expr
@@ -245,11 +256,11 @@ impl Database {
                 Some(tx.prepare_cached("SELECT rowid FROM docs WHERE docs MATCH ? ORDER BY rowid DESC LIMIT ? OFFSET ?")?
                 .query_map((quote(&t.text),PAGE+1,q.offset),|r|r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?)
             } else {
-                plan::ordered_prefix(tx, q, &expr, order)?
+                plan::ordered_prefix(tx, q, &expr, order, active)?
             };
             let (sql, args) = if let Some(ids) = ordered {
                 if ids.is_empty() {
-                    return Ok((vec![], vec![]));
+                    return Ok((vec![], vec![], false));
                 }
                 let rows = (0..ids.len())
                     .map(|i| format!("({i},?)"))
@@ -263,15 +274,22 @@ impl Database {
                     args,
                 )
             } else {
-                let plan = plan::excluding(tx, q, &expr, order, exclude)?;
+                let plan = plan::excluding(tx, q, &expr, order, exclude, active)?;
                 (plan.sql, plan.args)
             };
             let mut stmt = tx.prepare_cached(&sql)?;
             let mut rows = stmt.query(params_from_iter(args))?;
             let mut hits = Vec::new();
+            let mut more = false;
             while let Some(row) = rows.next()? {
+                if hits.len() == PAGE {
+                    more = true;
+                    break;
+                }
                 hits.push(read_hit(row)?);
             }
+            drop(rows);
+            drop(stmt);
             crate::images::load(tx, &mut hits)?;
             // Retrieve all snippets in a single page-bounded FTS statement.
             let content = positive
@@ -298,7 +316,7 @@ impl Database {
                 let mut index = std::collections::HashMap::new();
                 let mut document_ids = Vec::new();
                 let mut ids = Vec::new();
-                for (i, h) in hits.iter().take(PAGE).enumerate() {
+                for (i, h) in hits.iter().enumerate() {
                     args.push(h.id.into());
                     let param = format!("?{}", args.len());
                     if h.pages.is_some() || h.units.is_some() {
@@ -332,8 +350,9 @@ impl Database {
                         document_ids.join(",")
                     )
                 };
+                let selection = snippet_selection(&hits, &ids, &mut args);
                 let mut stmt = tx.prepare_cached(&format!(
-                    "SELECT rowid,{excerpt} FROM docs WHERE docs MATCH ?1 AND rowid IN ({ids})"
+                    "SELECT rowid,{excerpt} FROM docs WHERE docs MATCH ?1 AND {selection}"
                 ))?;
                 let mut docs = stmt.query(params_from_iter(args))?;
                 while let Some(row) = docs.next()? {
@@ -366,11 +385,9 @@ impl Database {
             } else {
                 vec![]
             };
-            Ok((hits, corrections))
+            Ok((hits, corrections, more))
         };
-        let (mut rows, corrections) = get().map_err(|_| "Search stopped or unavailable")?;
-        let more = rows.len() > PAGE;
-        rows.truncate(PAGE);
+        let (rows, corrections, more) = get().map_err(|_| "Search stopped or unavailable")?;
         Ok(Page {
             notes: vec![],
             fusion_ms: 0.,
@@ -480,6 +497,21 @@ fn ocr_active(db: &rusqlite::Connection) -> rusqlite::Result<bool> {
         .query_row([], |r| r.get(0))
 }
 
+// FTS5 normally restarts its MATCH cursor for every rowid in an IN list.
+// For clustered pages use a single bounded posting range and keep the exact
+// membership test as a residual filter. Unary + disqualifies IN as a seek,
+// without changing integer rowid comparisons. Sparse pages keep point seeks.
+fn snippet_selection(hits: &[Hit], ids: &str, args: &mut Vec<Value>) -> String {
+    let lo = hits.iter().map(|h| h.id).min().unwrap();
+    let hi = hits.iter().map(|h| h.id).max().unwrap();
+    if hits.len() >= 4 && hi.abs_diff(lo) <= 64 * hits.len() as u64 {
+        args.extend([Value::Integer(lo), Value::Integer(hi)]);
+        format!("+rowid IN ({ids}) AND rowid BETWEEN ? AND ?")
+    } else {
+        format!("rowid IN ({ids})")
+    }
+}
+
 // Restrict highlighting to the current page. Only an excerpt crosses IPC.
 fn recognized_hits(
     db: &rusqlite::Connection,
@@ -503,11 +535,11 @@ fn recognized_hits(
     if words.is_empty() {
         return Ok(());
     }
-    let mut stmt=db.prepare_cached(&format!("SELECT rowid,highlight(recognized,0,char(1),char(2)) FROM recognized WHERE recognized MATCH ? AND rowid IN ({ids})"))?;
-    let mut rows = stmt.query(params_from_iter(
-        std::iter::once(Value::Text(words.join(" OR ")))
-            .chain(index.keys().copied().map(Value::Integer)),
-    ))?;
+    let mut args = vec![Value::Text(words.join(" OR "))];
+    args.extend(index.keys().copied().map(Value::Integer));
+    let selection = snippet_selection(hits, &ids, &mut args);
+    let mut stmt=db.prepare_cached(&format!("SELECT rowid,highlight(recognized,0,char(1),char(2)) FROM recognized WHERE recognized MATCH ? AND {selection}"))?;
+    let mut rows = stmt.query(params_from_iter(args))?;
     while let Some(row) = rows.next()? {
         let h = &mut hits[index[&row.get::<_, i64>(0)?]];
         if h.snippet.is_none() || explicit {

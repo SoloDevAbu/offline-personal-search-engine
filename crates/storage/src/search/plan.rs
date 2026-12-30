@@ -179,6 +179,41 @@ impl Plan {
             _ => None,
         }
     }
+    // Avoid materializing a broad first term and testing the other terms
+    // once per file when a required conjunct is sparse. Inspect at most
+    // 513 postings per probe in this snapshot. The final SQL still checks
+    // the entire expression and never truncates the chosen candidate set.
+    fn selective_seed(
+        &mut self,
+        db: &Connection,
+        expr: &Expr,
+        leaves: &[&Expr],
+    ) -> rusqlite::Result<Option<String>> {
+        if leaves
+            .iter()
+            .filter(|e| matches!(e, Expr::Text(_)))
+            .nth(1)
+            .is_some()
+        {
+            for e in leaves.iter().filter(|e| matches!(e, Expr::Text(_))) {
+                let mut probe = Self {
+                    recognized: self.recognized,
+                    ..Self::default()
+                };
+                let Some(source) = probe.seed(e) else {
+                    continue;
+                };
+                let sql = format!("SELECT 1 FROM ({source}) LIMIT 1 OFFSET 512");
+                if !db
+                    .prepare_cached(&sql)?
+                    .exists(rusqlite::params_from_iter(probe.args))?
+                {
+                    return Ok(self.seed(e));
+                }
+            }
+        }
+        Ok(self.seed(expr))
+    }
     fn score(&mut self, e: &Expr) -> String {
         match e {
             Expr::And(v) | Expr::Or(v) => {
@@ -482,7 +517,24 @@ fn disjoint(db: &Connection, terms: &[&Term]) -> rusqlite::Result<bool> {
         return Ok(false);
     }
     let mut check = db.prepare_cached("SELECT 1 FROM names WHERE names MATCH ? LIMIT 1")?;
+    // Every filename hit must contain its middle trigram. Intersect
+    // these cheaper posting lists before checking positional phrases. A
+    // shared trigram alone proves nothing, so always confirm collisions.
+    let grams = terms
+        .iter()
+        .map(|t| {
+            let start = (t.text.chars().count() - 3) / 2;
+            quote(&t.text.chars().skip(start).take(3).collect::<String>())
+        })
+        .collect::<Vec<_>>();
     for (i, t) in terms.iter().enumerate().skip(1) {
+        if !check.exists([format!(
+            "name : ({} AND ({}))",
+            grams[i],
+            grams[..i].join(" OR ")
+        )])? {
+            continue;
+        }
         let prior = terms[..i]
             .iter()
             .map(|a| quote(&a.text))
@@ -500,6 +552,7 @@ pub(super) fn ordered_prefix(
     q: &Query,
     e: &Expr,
     order: &str,
+    recognized: bool,
 ) -> rusqlite::Result<Option<Vec<i64>>> {
     if q.offset > 60 || matches!(q.sort.as_str(), "" | "relevance") {
         return Ok(None);
@@ -517,7 +570,7 @@ pub(super) fn ordered_prefix(
         return Ok(None);
     }
     let mut plan = Plan {
-        recognized: super::ocr_active(db)?,
+        recognized,
         ..Default::default()
     };
     let predicate = plan.predicate(e);
@@ -538,7 +591,7 @@ pub(super) fn compile(
     expr: &Expr,
     order: &str,
 ) -> rusqlite::Result<Plan> {
-    excluding(db, q, expr, order, &[])
+    excluding(db, q, expr, order, &[], super::ocr_active(db)?)
 }
 pub(super) fn excluding(
     db: &Connection,
@@ -546,9 +599,10 @@ pub(super) fn excluding(
     expr: &Expr,
     order: &str,
     exclude: &[i64],
+    recognized: bool,
 ) -> rusqlite::Result<Plan> {
     let mut plan = Plan {
-        recognized: super::ocr_active(db)?,
+        recognized,
         ..Default::default()
     };
     let relevance = matches!(q.sort.as_str(), "" | "relevance");
@@ -667,7 +721,7 @@ pub(super) fn excluding(
         let seed = if terms.is_empty() {
             None
         } else {
-            plan.seed(expr)
+            plan.selective_seed(db, expr, &leaves)?
         };
         let mut predicate = plan.predicate(expr);
         if let Some(ids) = seed {
