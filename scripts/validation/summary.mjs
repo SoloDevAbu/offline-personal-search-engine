@@ -84,6 +84,16 @@ for (const mode of ["session", "restart", "soak"]) {
   if (mode === "soak" && !desktop[mode].minimized)
     lines.push("- Minimization unconfirmed");
   for (const key of ["total", "scroll"]) row(key, summary[key]);
+  if (mode === "session")
+    for (const phase of [
+      "database",
+      "scheduleAndWait",
+      "serialize",
+      "dispatch",
+      "ipc",
+      "present",
+    ])
+      row("Delivery " + phase, summary[phase]);
   for (const [phase, data] of Object.entries(summary.usage)) {
     if (
       !/^(fresh|postIndex|existing|background|search1|settled\d+|recover\d+|cooldown|live(?:Off|On|Recovery)(?:Idle)?|minimized|hiddenIndex|restored(?:Idle|First|Second)|lifecycle)$/.test(

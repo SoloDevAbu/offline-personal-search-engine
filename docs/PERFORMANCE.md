@@ -404,3 +404,25 @@ To investigate the slower startup, a separate fresh-profile experiment alternate
 The six-window early-to-late RSS change rose from +0.79 to +2.64 MB. Phase 14.1 PSS grew 2.28 MB and USS 1.85 MB. Live DOM counts ended unchanged across both the six recoveries and three preview cycles. No JS heap reading was available on WebKitGTK. The launcher received native focus seven times and returned from 589.43 MB hidden to 406.23 MB after disposal. The 100 ms warm target held. Retain Phase 14's disposal timing. Xvfb accepted minimize requests without confirming a minimized window. The monitored index reached 1,201 records before restore and the selected preview and query survived.
 
 Restored idle averaged 3.10% of one core over 21.65 s (host 1.11%, WebKit 1.99%). The first half measured 6.19% and the second had no measurable CPU delta. There were zero app, result or list renders, snapshot deliveries, dispatched searches or measured writes over this interval. This separates transient native or rendering work from recurring React work. The initial idle CPU and memory targets remain open. The evidence does not justify destroying the WebView, changing acceleration or suspending the main event loop. Recheck native composition and process-private allocations on dedicated hosts before considering a lighter native shell. For Phase 15, first separate query scheduling, serialization and presentation under concurrent indexing, then profile SQLite cache and retrieval costs at scale.
+
+## Phase 15 database experiments
+
+Local release probes on Linux x64, alternating binaries on the same host. The following are medians and do not replace any reviewed baseline. Negative time or byte changes are reductions.
+
+| Operation                                    |      Before |       After | Change |
+| -------------------------------------------- | ----------: | ----------: | -----: |
+| Fresh SQLite open, 4 × 25 trials             |   13.115 ms |    4.513 ms | −65.6% |
+| 512 inserts, 7 pairs                         |    92.16 ms |    68.92 ms | −25.2% |
+| 512 timestamp edits, 7 pairs                 |    61.32 ms |    24.29 ms | −60.4% |
+| Timestamp edits, WAL                         | 2,117,712 B |   383,192 B | −81.9% |
+| 512 changed bodies, 7 pairs                  |    61.99 ms |    66.77 ms |  +7.7% |
+| Changed bodies, WAL                          | 2,039,432 B | 2,105,352 B |  +3.2% |
+| Unrelated live update during import, 5 pairs |    1,354 ms |      191 ms | −85.9% |
+| 1,600-file import with live event            |    1,339 ms |    1,555 ms | +16.1% |
+| 96 unchanged metadata-only images            |    2,062 ms |      109 ms | −94.7% |
+
+The storage comparisons isolate each change. Linux tracing found separate rollback journal and WAL commits during bootstrap. Publishing the empty schema reduced observed synchronization calls from seven to two. A header-only experiment was inconclusive. Fresh-open p95 changed from 56.526 to 53.165 ms and p99 from 147.232 to 303.114 ms during variable storage stalls. The 50 ms gate uses the original 25-sample median. A faster median does not bound filesystem stalls or establish Windows performance.
+
+Equal-body checks avoid tearing down unchanged FTS postings. Comparing existing bodies costs time on full replacements. An experimental FTS replace statement increased replacement time from 51 to 74 ms in an earlier paired run and was dropped. The Battery Saver import test measures a real live write after the first batch. Sharing admission shortens the delay for an unrelated root at some cost to import completion. Overlapping roots still serialize.
+
+On a million-row synthetic copy, clustered snippet retrieval changed from repeated FTS row-ID probes to one bounded FTS range with residual membership. An ordered index walk can now satisfy broad recent sorts. Sparse required terms avoid materializing a broad first posting list. Broad mixed-field intersections with relevance scoring and overlapping OR branches can still take hundreds of milliseconds or longer. Preserve exact scoring and complete pagination when evaluating further work. See [benchmark methods](BENCHMARKS.md) for stage and storage definitions.
