@@ -6,6 +6,14 @@ use rusqlite::{Connection, Result, Transaction, params};
 use semantic::{Vector, similarity};
 use std::collections::HashMap;
 
+// Supplementary measurements only in the release workload executable.
+// Candidate generation and SQL stepping are timed separately from cosine.
+#[cfg(feature = "vector-timing")]
+thread_local! {
+    pub(super) static MEASURE: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+    pub(super) static PHASES: std::cell::Cell<Option<[f64; 4]>> = const {std::cell::Cell::new(None)};
+}
+
 const EXACT: usize = 4096;
 const TABLES: usize = 16;
 const UNSUPPORTED: &str = "Use one description with metadata filters. Switch to Keywords for Boolean text, field scopes or custom sorting.";
@@ -152,6 +160,28 @@ impl Domain {
                 }
             }
         }
+        // On duplicate-heavy data the first 48 postings in each range
+        // can all belong to the same files. Probe both ends of the full
+        // code only when diversity collapses. Keep every original candidate.
+        if votes.len() < 256 && count > EXACT {
+            let table = match self {
+                Self::Text => "sem_bands",
+                Self::Visual => "visual_bands",
+            };
+            let mut edges = db.prepare_cached(&format!(
+                "SELECT * FROM (SELECT chunk FROM {table} WHERE code=?1 ORDER BY chunk LIMIT 120)
+                 UNION ALL SELECT * FROM (SELECT chunk FROM {table} WHERE code=?1 ORDER BY chunk DESC LIMIT 120)"
+            ))?;
+            for (i, band) in project(v).chunks_exact(16).take(TABLES).enumerate() {
+                if stop() {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+                for chunk in edges.query_map([code(i, band)], |row| row.get(0))? {
+                    votes.entry(chunk?).or_default();
+                }
+            }
+            debug_assert!(votes.len() <= EXACT);
+        }
         let mut ranked = votes.into_iter().collect::<Vec<_>>();
         ranked.sort_unstable_by_key(|&(id, n)| (std::cmp::Reverse(n), id));
         Ok(ranked.into_iter().take(EXACT).map(|(id, _)| id).collect())
@@ -163,6 +193,10 @@ impl Domain {
         use parser::Column;
         let mut leaves = Vec::new();
         filter.conjuncts(&mut leaves);
+        let modified = leaves
+            .iter()
+            .copied()
+            .find(|leaf| matches!(leaf, Expr::Meta(Filter::Range(Column::Modified, _, _))));
         for leaf in leaves {
             let mut plan = plan::Plan::default();
             let sql = match leaf {
@@ -192,33 +226,76 @@ impl Domain {
                 Expr::Meta(Filter::Location(id)) => {
                     format!("SELECT file FROM links WHERE location={}", plan.bind(*id))
                 }
-                Expr::Meta(
-                    Filter::Extensions(_)
-                    | Filter::Categories(_)
-                    | Filter::Range(Column::Modified | Column::Size, _, _),
-                ) => format!("SELECT id FROM files WHERE {}", plan.predicate(leaf)),
+                Expr::Meta(Filter::Extensions(_) | Filter::Categories(_)) => {
+                    let condition = plan.predicate(leaf);
+                    // Both covering indexes have modified as their second
+                    // key. Their intersection may fit even if neither
+                    // individual predicate is selective.
+                    match modified {
+                        Some(date) => format!(
+                            "SELECT id FROM files WHERE {condition} AND {}",
+                            plan.predicate(date)
+                        ),
+                        None => format!("SELECT id FROM files WHERE {condition}"),
+                    }
+                }
+                Expr::Meta(Filter::Range(Column::Modified | Column::Size, _, _)) => {
+                    format!("SELECT id FROM files WHERE {}", plan.predicate(leaf))
+                }
                 _ => continue,
             };
-            let ids = db
-                .prepare(&format!("{sql} LIMIT 4097"))?
-                .query_map(params_from_iter(plan.args), |r| r.get::<_, i64>(0))?
-                .collect::<Result<Vec<_>>>()?;
-            if ids.len() > EXACT {
+            // Let SQLite walk broad covering indexes without sending
+            // thousands of discarded rowids through the Rust boundary.
+            if db
+                .prepare_cached(&format!("{sql} LIMIT 1 OFFSET {EXACT}"))?
+                .exists(params_from_iter(plan.args.iter()))?
+            {
                 continue;
             }
+            let ids = db
+                .prepare_cached(&format!("{sql} LIMIT 4097"))?
+                .query_map(params_from_iter(plan.args), |r| r.get::<_, i64>(0))?
+                .collect::<Result<Vec<_>>>()?;
             if matches!(self, Self::Visual) {
                 return Ok(Some(ids));
             }
-            let vars = vec!["?"; ids.len()].join(",");
-            let chunks=db.prepare(&format!("SELECT v.id FROM sem_jobs j CROSS JOIN sem_vectors v ON v.job=j.job WHERE j.file IN ({vars}) LIMIT 4097"))?
-               .query_map(params_from_iter(ids),|r|r.get(0))?.collect::<Result<Vec<_>>>()?;
-            return Ok((chunks.len() <= EXACT).then_some(chunks));
+            let chunks=db.prepare_cached("SELECT v.id FROM sem_jobs j CROSS JOIN sem_vectors v ON v.job=j.job WHERE j.file IN (SELECT value FROM json_each(?)) LIMIT 4097")?
+               .query_map([id_array(&ids)],|r|r.get(0))?.collect::<Result<Vec<_>>>()?;
+            if chunks.len() <= EXACT {
+                return Ok(Some(chunks));
+            }
         }
         Ok(None)
     }
 }
 
+// Bundled SQLite supports JSON table functions. A single bound integer
+// array keeps SQL constant across shortlist sizes and avoids quadratic
+// parsing of thousands of individually numbered parameters.
+pub(super) fn id_array(ids: &[i64]) -> String {
+    use std::fmt::Write;
+    let mut list = String::with_capacity(2 + ids.len() * 8);
+    list.push('[');
+    for (n, id) in ids.iter().enumerate() {
+        if n > 0 {
+            list.push(',');
+        }
+        write!(list, "{id}").unwrap();
+    }
+    list.push(']');
+    list
+}
+
 impl Meaning {
+    #[cfg(feature = "vector-timing")]
+    pub fn time_vectors(on: bool) {
+        MEASURE.set(on);
+    }
+    #[cfg(feature = "vector-timing")]
+    pub fn take_timings() -> Option<[f64; 4]> {
+        PHASES.take()
+    }
+
     pub fn search(
         self,
         db: &Database,
@@ -261,21 +338,30 @@ impl Meaning {
                 Some(ids) => ids,
                 None => Domain::Text.shortlist(db, v, count, stop)?,
             };
-            let list = ids
-                .into_iter()
-                .map(|id| plan.bind(id))
-                .collect::<Vec<_>>()
-                .join(",");
-            format!("vectors.id IN ({list}) AND ")
+            format!(
+                "vectors.id IN (SELECT value FROM json_each({})) AND ",
+                plan.bind(id_array(&ids))
+            )
         } else {
             String::new()
         };
+        #[cfg(feature = "vector-timing")]
+        let candidates = now.elapsed();
+        #[cfg(feature = "vector-timing")]
+        let mut scoring = std::time::Duration::ZERO;
+        #[cfg(feature = "vector-timing")]
+        let timing = meaning::MEASURE.get();
+        let files = if predicate == "1" {
+            ""
+        } else {
+            "CROSS JOIN files ON files.id=jobs.file"
+        };
         let mut best = HashMap::<i64, (f32, i64)>::new();
         // CROSS JOIN keeps the bounded vector candidates on the outside.
-        let mut stmt = db.prepare(&format!(
-            "SELECT files.id,vectors.id,vectors.embedding FROM sem_vectors vectors
-     CROSS JOIN sem_jobs jobs ON jobs.job=vectors.job CROSS JOIN files ON files.id=jobs.file
-     WHERE {source} ({predicate}) AND EXISTS(SELECT 1 FROM sem_owners s WHERE s.file=files.id
+        let mut stmt = db.prepare_cached(&format!(
+            "SELECT jobs.file,vectors.id,vectors.embedding FROM sem_vectors vectors
+     CROSS JOIN sem_jobs jobs ON jobs.job=vectors.job {files}
+     WHERE {source} ({predicate}) AND EXISTS(SELECT 1 FROM sem_owners s WHERE s.file=jobs.file
        AND (jobs.ocr=0 OR s.location IN (SELECT location FROM ocr_roots))) LIMIT 4096"
         ))?;
         let mut rows = stmt.query(params_from_iter(plan.args))?;
@@ -287,10 +373,16 @@ impl Meaning {
                 .get_ref(2)?
                 .as_blob()
                 .map_err(|_| rusqlite::Error::InvalidQuery)?;
+            #[cfg(feature = "vector-timing")]
+            let tick = timing.then(Instant::now);
             let score = similarity(
                 v,
                 blob.try_into().map_err(|_| rusqlite::Error::InvalidQuery)?,
             );
+            #[cfg(feature = "vector-timing")]
+            if let Some(tick) = tick {
+                scoring += tick.elapsed();
+            }
             if score < 0.25 {
                 continue;
             }
@@ -304,6 +396,8 @@ impl Meaning {
         let mut matches = best.into_iter().collect::<Vec<_>>();
         matches.sort_unstable_by(|a, b| b.1.0.total_cmp(&a.1.0).then(a.0.cmp(&b.0)));
         let more = matches.len() > offset as usize + PAGE;
+        #[cfg(feature = "vector-timing")]
+        let ranked = now.elapsed();
         let mut hits = vec![];
         let mut lookup=db.prepare_cached("SELECT files.id,path,category,size,created,modified,status,v.start,v.end,j.ocr,
       CASE WHEN j.ocr THEN (SELECT body FROM recognized WHERE rowid=files.id) ELSE (SELECT body FROM docs WHERE rowid=files.id) END
@@ -314,7 +408,10 @@ impl Meaning {
             }
             hits.push(lookup.query_row([chunk], |row| {
                 let mut hit = read_hit(row)?;
-                let body: String = row.get(10)?;
+                let body = row
+                    .get_ref(10)?
+                    .as_str()
+                    .map_err(|_| rusqlite::Error::InvalidQuery)?;
                 let start: usize = row.get(7)?;
                 let end: usize = row.get(8)?;
                 let excerpt = body.get(start..end).ok_or(rusqlite::Error::InvalidQuery)?;
@@ -327,6 +424,18 @@ impl Meaning {
         crate::images::load(db, &mut hits)?;
         if !hits.is_empty() && ocr_active(db)? {
             recognized_hits(db, &mut hits, &[], false)?
+        }
+        #[cfg(feature = "vector-timing")]
+        if timing {
+            PHASES.set(Some(
+                [
+                    candidates,
+                    ranked - candidates - scoring,
+                    scoring,
+                    now.elapsed() - ranked,
+                ]
+                .map(|d| d.as_secs_f64() * 1e3),
+            ));
         }
         Ok(Page {
             notes: vec![],
@@ -472,6 +581,65 @@ mod tests {
         println!("Visual ANN top-1 agreement {same}/{}", queries.len());
         assert!(same * 4 >= queries.len() * 3);
     }
+    #[test]
+    fn compound_covering_range_is_exact_even_when_both_inputs_are_broad() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE files(id INTEGER PRIMARY KEY,ext TEXT,modified INTEGER);
+            CREATE INDEX extension ON files(ext,modified,id);
+            CREATE INDEX recent ON files(modified,id);
+            WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<9999)
+            INSERT INTO files SELECT i,CASE WHEN i<=5000 THEN 'jpg' ELSE 'txt' END,
+              CASE WHEN i>=5000 THEN 1700000000 ELSE 0 END FROM ids;",
+        )
+        .unwrap();
+        for expr in [
+            "ext:jpg modified:2023-11-14..2023-11-16",
+            "modified:2023-11-14..2023-11-16 ext:jpg",
+        ] {
+            let q = semantic_prompt(&Query {
+                text: format!("scene {expr}"),
+                visual: true,
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(
+                Domain::Visual.narrow(&db, &q.filter).unwrap(),
+                Some(vec![5000])
+            );
+        }
+        assert_eq!(id_array(&[]), "[]");
+        let encoded = id_array(&[i64::MIN, 0, i64::MAX]);
+        let ids = db
+            .prepare("SELECT value FROM json_each(?)")
+            .unwrap()
+            .query_map([encoded], |r| r.get::<_, i64>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(ids, [i64::MIN, 0, i64::MAX]);
+    }
+
+    #[test]
+    fn repeated_postings_admit_late_neighbors_without_displacing_the_head() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch("CREATE TABLE visual_bands(code INTEGER,chunk INTEGER,PRIMARY KEY(code,chunk)) WITHOUT ROWID;").unwrap();
+        let v = [71; 512];
+        Domain::Visual.post(&tx, 1, &v).unwrap();
+        tx.execute_batch(
+            "WITH RECURSIVE ids(i) AS (VALUES(2) UNION ALL SELECT i+1 FROM ids WHERE i<5000)
+            INSERT INTO visual_bands SELECT code,i FROM visual_bands CROSS JOIN ids WHERE chunk=1;",
+        )
+        .unwrap();
+        let get = || Domain::Visual.shortlist(&tx, &v, 5000, &|| false).unwrap();
+        let a = get();
+        assert!(a.len() <= EXACT && a.contains(&5000));
+        assert!((1..=48).all(|i| a.contains(&i)));
+        assert_eq!(a, get());
+        assert!(Domain::Visual.shortlist(&tx, &v, 5000, &|| true).is_err());
+    }
+
     #[test]
     fn visual_integrity_and_cancellation() {
         use semantic::visual::{BYTES, Clip};
