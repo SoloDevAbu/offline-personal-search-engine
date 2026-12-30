@@ -10,6 +10,41 @@ def distribution(values):
     })
 
 
+def retention(data, usage):
+    """Compare mean recovery windows 4–5 to 0–1 with consistent groups."""
+    result = {}
+    recoveries = [usage.get("recover"+str(i), {}).get("groups", {}) for i in range(6)]
+    groups = set(recoveries[0])
+    if "host" in groups and all(set(row) == groups for row in recoveries):
+        for key in ("rss", "uss", "pss", "private", "footprint"):
+            if all(row[group].get(key) is not None for row in recoveries for group in groups):
+                values = [sum(row[group][key] for group in groups) for row in recoveries]
+                result[key+"EarlyMB"] = mean(values[:2])
+                result[key+"LateMB"] = mean(values[-2:])
+                result[key+"DeltaMB"] = result[key+"LateMB"] - result[key+"EarlyMB"]
+    if "lifecycle" in data:
+        views = data["lifecycle"]
+        for prefix, rows in [("recovery", data["events"]), ("preview", views["previews"])]:
+            result[prefix+"Cycles"] = len(rows)
+            result[prefix+"MaxRows"] = max(r["rows"] for r in rows)
+            for key in ("elements", "heapMB"):
+                if all(key in row for row in rows):
+                    result[prefix+"Delta_"+key] = rows[-1][key] - rows[0][key]
+        if "visibility" in views:
+            result["hiddenEvents"] = views["visibility"].get("hidden", 0)
+        if "controller" in data:
+            result["controllerHides"] = data["controller"].count(True)
+            result["controllerShows"] = data["controller"].count(False)
+        result["idleAppRenders"] = views["idle"].get("appRender", 0)
+        result["idleSnapshots"] = views["idle"].get("snapshot", 0)
+        result["idleRenders"] = views["idle"].get("render", 0)
+        result["idleListRenders"] = views["idle"].get("listRender", 0)
+        result["idleSearches"] = views["idle"].get("dispatch", 0)
+        result["minimizedDuringIndex"] = int(data["hiddenIndex"])
+        result["recordsBeforeRestore"] = data["hiddenIndexTotal"]
+    return result
+
+
 def summarize(data):
     phases = {}
     for stamp, phase, groups in data["samples"]:
@@ -21,6 +56,14 @@ def summarize(data):
             series = phases[name]
             start = series[0][0]
             phases[name+"Idle"] = [(t, g) for t, g in series if .5 <= t-start <= 7.25]
+    # Keep the full post-restore reading. Show an equal-time split as a
+    # diagnostic for work continuing briefly after the last UI interaction.
+    if "restoredIdle" in phases:
+        series = phases["restoredIdle"]
+        middle = (series[0][0] + series[-1][0]) / 2
+        pivot = min(range(len(series)), key=lambda i: abs(series[i][0]-middle))
+        phases["restoredFirst"] = series[:pivot+1]
+        phases["restoredSecond"] = series[pivot:]
     usage = {}
     for name, series in phases.items():
         if len(series) < 2:
@@ -55,6 +98,8 @@ def summarize(data):
                    for key in ("rss","pss","uss","private","footprint") if any(s.get(key) is not None for s in samples)})
         usage[name] = entry
     summary = dict(usage=usage)
+    if "recover0" in phases or "lifecycle" in data:
+        summary["retention"] = retention(data, usage)
     events = data["events"]
     for event in events:
         if "intervals" in event:

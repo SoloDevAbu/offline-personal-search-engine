@@ -13,7 +13,8 @@ import threading
 import time
 
 import psutil
-from desktop import descendants, populate, profile
+from desktop import descendants, populate, profile, sample
+from summary import summarize
 
 
 def capture(name="native"):
@@ -90,6 +91,19 @@ def wait_tick(timer):
         raise RuntimeError("Native sampling timer unavailable")
 
 
+def timing(line, stages):
+    if line.startswith("SHOT startupTiming "):
+        names = ["shellMs","renderConfigMs","engineOpenMs","resourcesMs","listenersMs","shortcutMs"]
+    elif line.startswith("SHOT bootTiming "):
+        names = ["appModuleMs","mountMs","elements"]
+    else:
+        return False
+    for name, value in zip(names, line.split()[2:], strict=True):
+        if float(value) >= 0:
+            stages[name] = float(value)
+    return True
+
+
 def run(first):
     env = dict(os.environ, HTTP_PROXY="http://127.0.0.1:1", HTTPS_PROXY="http://127.0.0.1:1")
     start = time.monotonic()
@@ -97,10 +111,13 @@ def run(first):
     events = queue.Queue()
     software = threading.Event()
 
+    stages = {}
     last_stage = "launch"
     def read():
         nonlocal last_stage
         for line in process.stdout:
+            if timing(line, stages):
+                continue
             if line.startswith("SOFTWARE_PAINT"):
                 software.set()
             elif line.startswith("SHOT advancedTiming "):
@@ -129,7 +146,8 @@ def run(first):
             elif line.startswith("READY "):
                 events.put((time.monotonic(), *map(float, line.split()[1:])))
 
-    threading.Thread(target=read, daemon=True).start()
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
     root = psutil.Process(process.pid)
     peak = 0
     ready = None
@@ -161,9 +179,10 @@ def run(first):
             wait_tick(timer)
         if process.returncode or not ready or len(idle) < 20:
             raise RuntimeError(f"Native probe failed (exit {process.returncode}, ready {bool(ready)}, idle samples {len(idle)}, max gap {gap_ms:.1f} ms, max read {read_ms:.1f} ms)")
+        reader.join(2)
         delta = idle[-1][0] - idle[0][0]
         return {**({"softwarePaint": int(software.is_set())} if sys.platform=="linux" else {}),
-                "idleSamples":len(idle), "maxIdleGapMs":gap_ms, "maxTreeReadMs":read_ms,
+                **stages, "idleSamples":len(idle), "maxIdleGapMs":gap_ms, "maxTreeReadMs":read_ms,
                 "backendMB": sum(x[3] for x in idle)/len(idle)/1e6,
                 "childrenMB": sum(x[2]-x[3] for x in idle)/len(idle)/1e6,
                 "startupMs": (ready-start)*1000, "ipcMs": ipc, "renderMs": render,
@@ -175,6 +194,54 @@ def run(first):
         if process.poll() is None:
             process.kill()
             process.wait()
+
+
+def shell_pair(binary, directory, usage):
+    # Supplementary only. Keep the v1 timings, sampling and working set separate.
+    pair = {}
+    for mode in ("control", "empty"):
+        base = Path(directory)/mode
+        base.mkdir()
+        env = dict(os.environ, PROFILE_MODE=mode, PROBE_DB=str(base/"db"),
+                   XDG_DATA_HOME=str(base), HTTP_PROXY="http://127.0.0.1:1",
+                   HTTPS_PROXY="http://127.0.0.1:1")
+        env.pop("OFFLINE_SEARCH_FIXTURE", None)
+        stages = {}
+        ready = queue.Queue()
+        def read():
+            for line in child.stdout:
+                if line.startswith("READY "):
+                    stamp, ipc, render = time.monotonic(), *map(float, line.split()[1:])
+                    stages.update(startupMs=(stamp-start)*1000, ipcMs=ipc, renderMs=render)
+                    ready.put(stamp)
+                else:
+                    timing(line, stages)
+        start = time.monotonic()
+        child = subprocess.Popen([binary], stdout=subprocess.PIPE, text=True, env=env)
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        try:
+            root = psutil.Process(child.pid)
+            when = ready.get(timeout=25)
+            readings = []
+            time.sleep(1.5)
+            while (elapsed := time.monotonic()-when) < 5.5:
+                readings.append((elapsed, mode, sample(root, len(readings)%5==0, usage)))
+                time.sleep(.2)
+            status = child.wait(timeout=10)
+            reader.join(2)
+            if (status or reader.is_alive() or len(readings)<2 or "elements" not in stages
+                    or "engineOpenMs" not in stages or ("appModuleMs" in stages) != (mode=="empty")):
+                raise RuntimeError("Incomplete WebView control " + mode)
+            measured = summarize(dict(samples=readings, events=[]))["usage"][mode]
+            if "host" not in measured["groups"]:
+                raise RuntimeError("Unavailable host sample " + mode)
+            pair[mode] = dict(timing=stages, **measured)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+    Path("reports/shell.json").write_text(json.dumps(pair, indent=2))
 
 
 def desktop_checks():
@@ -232,7 +299,8 @@ def desktop_checks():
                     (fixture/(name+".pdf")).unlink()
                 for name in [*office,*pictures,*extra,*clips]:
                     (fixture/name).unlink()
-                profile(sys.argv[1], data, fixture)
+                accounting = profile(sys.argv[1], data, fixture)
+                shell_pair(sys.argv[1], data, accounting)
 
 
 def main():

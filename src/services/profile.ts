@@ -300,7 +300,7 @@ async function soak() {
     )
       throw Error("Recovery failed");
     await signal("recover" + round);
-    await report({ round, connections, records: state.total });
+    await report({ round, connections, records: state.total, ...footprint() });
     await wait(4500);
   }
   await signal("cooldown");
@@ -308,7 +308,104 @@ async function soak() {
   await liveCycles();
   await signal("minimized");
   await invoke("background", { minimize: true });
+  await lifecycle();
   await signal("done");
+}
+
+// Aggregate counts only. Never take a heap snapshot or force collection.
+function footprint() {
+  const rows = document.querySelectorAll('.list [role="option"]').length;
+  if (rows > 24) throw Error("Virtualized window exceeded");
+  const heap = (
+    performance as Performance & {
+      memory?: { usedJSHeapSize?: number };
+    }
+  ).memory?.usedJSHeapSize;
+  return {
+    elements: document.getElementsByTagName("*").length,
+    rows,
+    ...(heap && Number.isFinite(heap) ? { heapMB: heap / 1e6 } : {}),
+  };
+}
+
+// Keep the original session, six recoveries, cooldown, live checks and
+// minimize/restore intact. All extra interactions follow those windows.
+async function lifecycle() {
+  await signal("lifecycle");
+  const selected = () =>
+    find(".inspector h3")?.textContent === "Journal 42.txt" &&
+    find(".viewer .passages")?.textContent?.includes("revisiontoken5");
+  const marks = [];
+  for (let round = 0; round < 3; round++) {
+    await until(() => find(".inspector"));
+    input("revisiontoken5");
+    await until(selected);
+    find('[aria-label="Hide preview"]')!.click();
+    await until(() => !find(".viewer") && find('[aria-label="Show preview"]'));
+    find('[aria-label="Show preview"]')!.click();
+    await until(selected);
+    marks.push(footprint());
+    input("");
+    await until(
+      () => document.querySelectorAll('.list [role="option"]').length > 2,
+    );
+    find('nav [aria-label="Settings"]')!.click();
+    const diagnostics = () =>
+      Array.from(document.querySelectorAll("button")).find(
+        (button) =>
+          button.textContent === "Run system diagnostics" && !button.disabled,
+      );
+    await until(diagnostics);
+    diagnostics()!.click();
+    await frame();
+    await until(
+      () =>
+        diagnostics() &&
+        document.querySelectorAll(".health b").length === 4 &&
+        Array.from(document.querySelectorAll(".health b")).every((el) =>
+          el.textContent?.includes("Ready"),
+        ),
+    );
+    find('nav [aria-label="All Files"]')!.click();
+  }
+
+  const toggleMonitor = async (status: string) => {
+    find('nav [aria-label="Indexed Locations"]')!.click();
+    await until(() => find(".monitor input:not(:disabled)"));
+    find(".monitor input")!.click();
+    await until(() => find('[data-live="' + status + '"]'));
+    find('nav [aria-label="All Files"]')!.click();
+    await until(() => find(".inspector"));
+  };
+  await toggleMonitor("Watching");
+  input("revisiontoken5");
+  await until(selected);
+  counts();
+  await signal("hiddenIndex");
+  await invoke("background", { minimize: true });
+  await signal("restoring");
+  const visibility = counts();
+  await until(selected);
+  if (
+    document.querySelector<HTMLInputElement>(".search input")?.value !==
+    "revisiontoken5"
+  )
+    throw Error("Lost search on restore");
+  input("windowfixture");
+  await until(
+    () => find(".inspector h3")?.textContent === "Window fixture.txt",
+  );
+  await signal("removeFixture");
+  await until(() => document.body.textContent?.includes("No matching files"));
+  input("");
+  await until(() => find(".inspector"));
+  await toggleMonitor("Off");
+  await complete();
+  await wait(1500);
+  counts();
+  await signal("restoredIdle");
+  await wait(22000);
+  await report({ previews: marks, visibility, idle: counts() });
 }
 
 // Exercise the actual controls and observe commits through the normal channel.

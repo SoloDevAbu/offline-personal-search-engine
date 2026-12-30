@@ -29,14 +29,15 @@ export function VisualThumbnail({
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const node = canvas.current;
-    if (
-      !node ||
-      node.dataset.ready ||
-      typeof IntersectionObserver === "undefined"
-    )
-      return;
+    if (!node || typeof IntersectionObserver === "undefined") return;
+    const release = () => {
+      if (!node.isConnected) node.width = node.height = 0;
+    };
+    if (node.dataset.ready) return release;
     let gone = false;
+    let drawing = false;
     const draw = async () => {
+      drawing = true;
       try {
         const buffer = await invoke<ArrayBuffer>("visual_thumbnail", {
           id,
@@ -68,10 +69,12 @@ export function VisualThumbnail({
         observer.disconnect();
       } catch {
         if (!gone) node.title = "Thumbnail unavailable";
+      } finally {
+        drawing = false;
       }
     };
     const observer = new IntersectionObserver(([entry]) => {
-      if (!gone && entry.isIntersecting) {
+      if (!gone && !drawing && !node.dataset.ready && entry.isIntersecting) {
         pending.add(draw);
         void drain();
       } else pending.delete(draw);
@@ -81,6 +84,7 @@ export function VisualThumbnail({
       gone = true;
       observer.disconnect();
       pending.delete(draw);
+      release();
     };
   }, [id, job, request]);
   return (

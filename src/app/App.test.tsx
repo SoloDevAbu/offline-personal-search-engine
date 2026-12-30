@@ -106,8 +106,10 @@ it("retries failed diagnostics", async () => {
   vi.mocked(invoke).mockRejectedValueOnce("SQLite");
   render(<App />);
   await screen.findByRole("alert");
+  expect(invoke).toHaveBeenCalledWith("diagnostics", { initial: true });
   await u.click(screen.getByRole("button", { name: "Settings" }));
   await u.click(screen.getByText("Run system diagnostics"));
+  expect(invoke).toHaveBeenCalledWith("diagnostics", { initial: false });
   expect(await screen.findAllByText("✓ Ready")).toHaveLength(4);
 });
 it("bounds rows, escapes snippets, combines filters, navigates and opens by ID", async () => {

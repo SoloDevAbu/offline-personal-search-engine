@@ -138,6 +138,83 @@ mod native {
         );
     }
 }
+// Wry adjusts WebView2 bounds on WM_SIZE but skips SIZE_MINIMIZED. Hiding
+// only the child controller informs Chromium of the real visibility change.
+// The native window, command channels and page stay alive throughout.
+#[cfg(any(windows, test))]
+#[derive(Default)]
+pub(super) struct Minimized(std::sync::atomic::AtomicBool);
+
+#[cfg(any(windows, test))]
+impl Minimized {
+    fn sync(&self, minimized: bool, apply: impl FnOnce(bool) -> bool) {
+        use std::sync::atomic::Ordering;
+        let previous = self.0.swap(minimized, Ordering::AcqRel);
+        if previous != minimized && !apply(minimized) {
+            // Retry a failed dispatch on the next event. Do not undo a
+            // reentrant state change while calling the native controller.
+            let _ =
+                self.0
+                    .compare_exchange(minimized, previous, Ordering::AcqRel, Ordering::Acquire);
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn sync_controller(window: &tauri::Window, event: &tauri::WindowEvent) {
+    use tauri::WindowEvent::{Focused, Resized, ScaleFactorChanged};
+    if window.label() != "main"
+        || !matches!(
+            event,
+            Resized(_) | Focused(true) | ScaleFactorChanged { .. }
+        )
+    {
+        return;
+    }
+    let Some(updates) = window.try_state::<Updates>() else {
+        return;
+    };
+    // Recheck IsIconic rather than trusting stale dimensions. A restore
+    // from launcher handoff or a scale change may not change the bounds.
+    let minimized = window.is_minimized().unwrap_or(false);
+    updates.minimized.sync(minimized, |hide| {
+        let Some(main) = window.get_webview_window("main") else {
+            return false;
+        };
+        let view: &tauri::Webview = main.as_ref();
+        let result = if hide { view.hide() } else { view.show() };
+        #[cfg(feature = "probe")]
+        if result.is_ok() {
+            println!("CONTROLLER_HIDDEN {hide}");
+        }
+        result.is_ok()
+    });
+}
+
+#[test]
+fn controller_retries_on_focus_and_reuses_the_same_window() {
+    let state = Minimized::default();
+    let mut changes = Vec::new();
+    for minimized in [false, true, true, false, false, true] {
+        state.sync(minimized, |hide| {
+            changes.push(hide);
+            true
+        });
+    }
+    assert_eq!(changes, [true, false, true]);
+    state.sync(false, |_| false);
+    state.sync(false, |hide| {
+        changes.push(hide);
+        true
+    });
+    assert_eq!(changes, [true, false, true, false]);
+    state.sync(true, |_| {
+        state.sync(false, |_| true);
+        true
+    });
+    state.sync(false, |_| panic!("already restored"));
+}
+
 #[cfg(windows)]
 mod native {
     use super::*;
