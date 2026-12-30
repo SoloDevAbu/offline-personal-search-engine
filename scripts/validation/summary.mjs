@@ -35,6 +35,11 @@ if (installer)
       " installed smoke and cleanup " +
       (installer.installed ? "PASSED" : "FAILED"),
   );
+for (const [kind, stage] of Object.entries(read("sqlite-stages") ?? {}))
+  row("SQLite stages " + kind, {
+    ...stage.median,
+    migrations: stage.migrations,
+  });
 const full = read("full");
 if (!full) row("Before desktop probe", read("prelaunch"));
 if (full) {
@@ -79,6 +84,16 @@ for (const mode of ["session", "restart", "soak"]) {
   if (mode === "soak" && !desktop[mode].minimized)
     lines.push("- Minimization unconfirmed");
   for (const key of ["total", "scroll"]) row(key, summary[key]);
+  if (mode === "session")
+    for (const phase of [
+      "database",
+      "scheduleAndWait",
+      "serialize",
+      "dispatch",
+      "ipc",
+      "present",
+    ])
+      row("Delivery " + phase, summary[phase]);
   for (const [phase, data] of Object.entries(summary.usage)) {
     if (
       !/^(fresh|postIndex|existing|background|search1|settled\d+|recover\d+|cooldown|live(?:Off|On|Recovery)(?:Idle)?|minimized|hiddenIndex|restored(?:Idle|First|Second)|lifecycle)$/.test(
@@ -93,6 +108,7 @@ for (const mode of ["session", "restart", "soak"]) {
 }
 const search = read("search");
 row("Date parser", search?.dateParser);
+row("Write amplification", search?.writes);
 for (const key of ["simpleUs", "complexUs", "calendarUs"])
   row("Date parser " + key, search?.dateParser?.[key]);
 row("Dates during scan", search?.physical?.dateDuring);
@@ -101,6 +117,24 @@ for (const tier of search?.tiers ?? []) {
   row(String(tier.count), tier);
   row("Smart lookup " + tier.count, tier.smartMs?.smartRetrieval);
   row("Fusion " + tier.count, tier.smartMs?.fusion);
+  row("Storage bytes " + tier.count, {
+    ...tier.allocatedBytes,
+    ...tier.vectorCosts,
+  });
+  row(
+    "Stage medians " + tier.count,
+    Object.fromEntries(
+      Object.entries(tier.stages ?? {})
+        .filter(([, v]) => v?.p50 != null)
+        .map(([k, v]) => [k, v.p50]),
+    ),
+  );
+  row("First query " + tier.count, {
+    filename: tier.searchMs?.filenameFirstMs,
+    common: tier.searchMs?.commonFirstMs,
+    filenameWarm: tier.searchMs?.filenameWarm?.p50,
+    commonWarm: tier.searchMs?.commonWarm?.p50,
+  });
   row("Visual " + tier.count, tier.visualMs);
   row("Vision search " + tier.count, tier.visualMs?.visualRetrieval);
   row("Semantic " + tier.count, tier.semanticMs);

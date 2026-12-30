@@ -120,6 +120,25 @@ for size in sizes:
             tier["visualMs"]=run("visual",working,size,3 if sys.argv[1]=="smoke" else 16)
             tier["semanticMs"]=run("vectors",working,size,3 if sys.argv[1]=="smoke" else 16)
             tier["smartMs"]=run("smart",working,size,3 if sys.argv[1]=="smoke" else 16)
+            # Run after the original timings and storage snapshots. The dense
+            # collision fixture mutates only the disposable 100K copy.
+            tier["stages"] = run("stages",working,size,3 if sys.argv[1]=="smoke" else 16)
+            tier["vectorCosts"] = dict(
+                bytesPerPassage=tier["semanticMs"]["vectorBytes"]/(size//5),
+                bytesPerImage=tier["visualMs"]["visualBytes"]/(size//10))
+            if "storage" in tier:
+                pages = tier["storage"]
+                costs = {
+                    "metadata": ["files", "sqlite_autoindex_files_1", "links", "owners"],
+                    "names": [k for k in pages if k.startswith("names_")]+["filename"],
+                    "docs": [k for k in pages if k.startswith("docs_")],
+                    "ocr": [k for k in pages if k.startswith(("recognized_", "ocr_"))],
+                    "images": ["images","swatches","pixels","gamut","capture"],
+                }
+                used = {k for names in costs.values() for k in names}
+                costs["remaining"] = [k for k in pages if k not in used]
+                tier["allocatedBytes"] = {label:sum(pages.get(k,0) for k in keys)
+                                          for label,keys in costs.items()}
             target={100000:50,1000000:150}.get(size)
             if target:
                 tier["targetMisses"]=[k for k,v in tier["searchMs"].items() if isinstance(v,dict) and v["p95"]>=target]
@@ -134,6 +153,7 @@ for size in sizes:
 if sys.argv[1] != "prepare":
     report["dateParser"] = run("parseDates",10 if sys.argv[1]=="smoke" else 300)
     report["physical"] = run("physical")
+    report["writes"] = run("writes")
     if sys.argv[1] == "full":
         report["sustained"] = run("sustained")
     out.write_text(json.dumps(report,indent=2))

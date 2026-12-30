@@ -95,3 +95,7 @@ See the [inventory](rust-licenses.txt) and [bundled notices](../src-tauri/LAUNCH
 ## Resource notifications
 
 Phase 14 reuses locked dependencies. Windows power and memory APIs use windows-sys 0.61.2 (MIT option). Apple power notifications link to system IOKit and CoreFoundation frameworks. Linux uses the existing gio 0.22.11 Rust bindings (MIT, GLib 2.64 memory monitor API) and dynamic system GLib/GIO libraries. Settings use serde_json 1.0.157 (MIT or Apache-2.0) and tempfile. No additional package versions, native runtimes, bundled models or Tauri permissions. See the [license inventory](rust-licenses.txt).
+
+## Phase 15 database creation
+
+The storage build uses the same bundled SQLite through rusqlite 0.37.0 (MIT), tempfile 3.27.0 (MIT) and flate2 1.1.11 (MIT or Apache-2.0) to generate the compressed, empty schema. At runtime tempfile provides no-clobber publication and flate2 decodes the embedded asset. These versions already ship in the dependency graph. The existing Rust license inventory and notices apply. SQLite's built-in JSON table functions handle bound integer IDs. No loadable SQLite extension, external database file or runtime download is needed.

@@ -1,4 +1,5 @@
 mod resources;
+mod scopes;
 use resources::{Policy, Work};
 pub use resources::{ResourceMode, ResourcePreferences, Resources};
 mod meaning;
@@ -97,6 +98,7 @@ pub struct Engine {
     revision: AtomicU64,
     worker: Mutex<()>,
     indexing: Mutex<()>,
+    scopes: Arc<scopes::Scopes>,
     updates: Mutex<[u64; 7]>,
     live: std::sync::OnceLock<live::Live>,
 }
@@ -141,6 +143,7 @@ impl Engine {
             revision: AtomicU64::new(0),
             worker: Mutex::new(()),
             indexing: Mutex::new(()),
+            scopes: Arc::default(),
             updates: Mutex::default(),
             live: Default::default(),
         })
@@ -551,7 +554,7 @@ impl Engine {
             };
             notify(self.snapshot()?);
             let result = {
-                let _guard = self.indexing.lock().unwrap();
+                let _guard = self.reserve(self.indexing.lock().unwrap(), Some(&job.root), true)?;
                 self.db
                     .lock()
                     .unwrap()
@@ -559,7 +562,6 @@ impl Engine {
                     .execute_batch("DELETE FROM seen")?;
                 self.scan(&job, &notify)
             };
-            self.wake_live();
             self.ocr.wake();
             self.meaning.wake();
             self.vision.wake();
@@ -576,7 +578,7 @@ impl Engine {
     }
     fn scan(&self, j: &Job, notify: &impl Fn(Snapshot)) -> Result<()> {
         let active = || {
-            self.db.lock().unwrap().connection().query_row("SELECT 1 FROM locations WHERE id=? AND generation=? AND enabled AND state='Indexing'",(j.id,j.generation),|_|Ok(())).is_ok()
+            self.db.lock().unwrap().connection().prepare_cached("SELECT 1 FROM locations WHERE id=? AND generation=? AND enabled AND state='Indexing'").and_then(|mut q|q.exists((j.id,j.generation))).unwrap_or(false)
         };
         let mut revision = self.revision.load(Ordering::Acquire);
         let available = || {
@@ -724,7 +726,11 @@ impl Engine {
                     batch.push(Item::New(entry))
                 }
                 let limit = turn.as_ref().unwrap().limit;
-                if is_parsed(p) || self.policy.busy() {
+                // A metadata hit did no parsing. Charging a whole turn
+                // per hit adds 20 ms per unchanged photo in Battery Saver.
+                if (old.is_none() && ((j.images && is_photo(p)) || (j.cap > 0 && is_document(p))))
+                    || self.policy.busy()
+                {
                     count = 0;
                 }
                 if batch.len() >= limit
@@ -737,6 +743,7 @@ impl Engine {
                     batch.clear();
                     bytes = 0;
                     if last.elapsed() >= Duration::from_millis(250) {
+                        turn.take();
                         notify(self.snapshot()?);
                         last = Instant::now()
                     }

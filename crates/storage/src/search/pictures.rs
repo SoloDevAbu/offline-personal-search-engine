@@ -70,19 +70,28 @@ pub(super) fn search_in(
             Some(ids) => ids,
             None => Domain::Visual.shortlist(tx, &target, count, stop)?,
         };
-        let list = ids
-            .into_iter()
-            .map(|id| plan.bind(id))
-            .collect::<Vec<_>>()
-            .join(",");
-        format!("v.file IN ({list}) AND ")
+        format!(
+            "v.file IN (SELECT value FROM json_each({})) AND ",
+            plan.bind(meaning::id_array(&ids))
+        )
     } else {
         String::new()
     };
-    let mut stmt = tx.prepare(&format!(
-        "SELECT files.id,v.job,v.embedding FROM visual_jobs v INDEXED BY visual_ready
-        CROSS JOIN files ON files.id=v.file WHERE {source} v.embedding IS NOT NULL
-        AND EXISTS(SELECT 1 FROM visual_owners WHERE file=files.id) AND ({predicate}) LIMIT 4096"
+    #[cfg(feature = "vector-timing")]
+    let candidates = start.elapsed();
+    #[cfg(feature = "vector-timing")]
+    let mut scoring = std::time::Duration::ZERO;
+    #[cfg(feature = "vector-timing")]
+    let timing = meaning::MEASURE.get();
+    let files = if predicate == "1" {
+        ""
+    } else {
+        "CROSS JOIN files ON files.id=v.file"
+    };
+    let mut stmt = tx.prepare_cached(&format!(
+        "SELECT v.file,v.job,v.embedding FROM visual_jobs v INDEXED BY visual_ready
+        {files} WHERE {source} v.embedding IS NOT NULL
+        AND EXISTS(SELECT 1 FROM visual_owners WHERE file=v.file) AND ({predicate}) LIMIT 4096"
     ))?;
     let mut rows = stmt.query(params_from_iter(plan.args))?;
     let mut scored = Vec::new();
@@ -98,16 +107,24 @@ pub(super) fn search_in(
             .get_ref(2)?
             .as_blob()
             .map_err(|_| rusqlite::Error::InvalidQuery)?;
+        #[cfg(feature = "vector-timing")]
+        let tick = timing.then(Instant::now);
         let score = similarity(
             &target,
             blob.try_into().map_err(|_| rusqlite::Error::InvalidQuery)?,
         );
+        #[cfg(feature = "vector-timing")]
+        if let Some(tick) = tick {
+            scoring += tick.elapsed();
+        }
         if score >= if seed.is_some() { 0.55 } else { 0.20 } {
             scored.push((score, id, row.get::<_, i64>(1)?));
         }
     }
     scored.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     let more = scored.len() > offset as usize + PAGE;
+    #[cfg(feature = "vector-timing")]
+    let ranked = start.elapsed();
     let mut hits = Vec::new();
     let mut lookup = tx.prepare_cached(
         "SELECT id,path,category,size,created,modified,status FROM files WHERE id=?",
@@ -121,6 +138,18 @@ pub(super) fn search_in(
     crate::images::load(tx, &mut hits)?;
     if !hits.is_empty() && ocr_active(tx)? {
         recognized_hits(tx, &mut hits, &[], false)?
+    }
+    #[cfg(feature = "vector-timing")]
+    if timing {
+        meaning::PHASES.set(Some(
+            [
+                candidates,
+                ranked - candidates - scoring,
+                scoring,
+                start.elapsed() - ranked,
+            ]
+            .map(|d| d.as_secs_f64() * 1e3),
+        ));
     }
     Ok(Page {
         notes: vec![],

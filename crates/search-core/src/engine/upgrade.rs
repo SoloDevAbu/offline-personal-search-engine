@@ -45,14 +45,6 @@ enum Task {
     Retry,
     Reindex,
 }
-// Declare this before the indexing guard, so all exits (including errors)
-// wake the live coordinator only after the shared scan slot is free.
-struct ResumeLive<'a>(&'a Engine);
-impl Drop for ResumeLive<'_> {
-    fn drop(&mut self) {
-        self.0.wake_live();
-    }
-}
 impl Engine {
     pub fn pdf_control(&self, action: PdfAction) -> Result<()> {
         let mut progress = self.upgrade.lock().unwrap();
@@ -164,11 +156,11 @@ impl Engine {
                     last = Some(Instant::now());
                 }
                 let updated = if pending {
-                    let _wake = ResumeLive(self);
-                    let _slot = self.indexing.try_lock().unwrap_or_else(|_| {
+                    let serial = self.indexing.try_lock().unwrap_or_else(|_| {
                         parsers.close();
                         self.indexing.lock().unwrap()
                     });
+                    let _slot = self.reserve(serial, None, true)?;
                     if self.upgrade.lock().unwrap().epoch != epoch {
                         return Ok(());
                     }
@@ -208,8 +200,8 @@ impl Engine {
         self.targeted(id, Task::Reindex)
     }
     fn targeted(&self, id: i64, task: Task) -> Result<()> {
-        let _wake = ResumeLive(self);
-        let _slot = self.indexing.try_lock().map_err(|_| Error::InvalidQuery)?;
+        let serial = self.indexing.try_lock().map_err(|_| Error::InvalidQuery)?;
+        let _slot = self.reserve(serial, None, false)?;
         if !self.process_document(id, task, &mut Default::default())? {
             return Err(Error::InvalidQuery);
         }

@@ -102,3 +102,20 @@ On battery-powered Windows and Apple Silicon hardware, toggle automatic mode, un
 Use `pnpm exec vitest run src/app/Lifecycle.test.tsx src/app/Results.test.tsx` for progress, focus, scrolling, highlights, stale thumbnail requests and canvas cleanup. Run `cargo test --locked -p offline-search --lib controller_retries` for the visibility transition policy and `python3 -m unittest discover -s scripts/benchmarks -p test_samples.py` for accounting and incomplete samples.
 
 The full release probe checks repeated search and clear, preview reopening, settings diagnostics, a monitored insertion during a minimize request and the restored query and selected preview. Inspect the visibility and controller counters alongside OS minimization confirmation. A headless display without a window manager cannot verify real minimization. On hardware repeat minimize and restore with a scrolled list, filters, selection and keyboard focus, then hand off a launcher search while minimized. Confirm the main window returns, scroll position survives ordinary restores, the launcher stays independent and no revoked content reappears. Check the existing launcher recreation and concurrent-search measurements separately.
+
+## Database and concurrency regression checks
+
+Run these focused checks when changing the relevant module. Full acceptance includes the integration suite.
+
+```sh
+cargo test --locked -p storage --test startup --test query_scale --test write_batch
+cargo test --locked -p storage --lib search::meaning -- --nocapture
+cargo test --locked -p search-core --test import_live -- --nocapture
+```
+
+- Compare fresh creation with migration from an empty file, including schema definitions, default rows, FTS shadow tables and synchronization. Race first opens and recover after abrupt subprocess termination.
+- Check sorted and ranked pages against fixture expectations with ties, sparse IDs, trigram collisions, rare intersections, OCR and revoked content. Compare vector results against exhaustive cosine ranking and exercise cancellation and large integer IDs.
+- Hold a reader snapshot across metadata changes, rollback, text replacement and removal. Check FTS integrity and committed visibility from a second connection.
+- During a real nested import, require an unrelated watch to commit before the parent scan exits. Verify overlapping ownership, independent launcher and main request cancellation, and unchanged metadata-only rescans. Timing is diagnostic. The ordering and ownership assertions determine correctness.
+
+Use synthetic fixtures only. These tests complement the existing migration, live overflow, interrupted scan, consent, models, resource mode, native interaction and packaged application suites.

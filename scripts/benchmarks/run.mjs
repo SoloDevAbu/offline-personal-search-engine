@@ -55,7 +55,7 @@ export function measure(kind) {
         .map((f) => fs.statSync("dist/" + f))
         .reduce((s, f) => s + (f.isFile() ? f.size : 0), 0),
     ]);
-    const rows = run(
+    const output = run(
       "cargo",
       "bench",
       "--locked",
@@ -63,10 +63,11 @@ export function measure(kind) {
       "storage",
       "--bench",
       "sqlite",
-    )
-      .split("\n")
+    ).split("\n");
+    const rows = output
       .filter((x) => x.startsWith("sqlite "))
       .map((l) => l.split(" ").slice(1).map(Number));
+    writeSqliteStages(output);
     if (rows.length !== 25) throw Error("Incomplete SQLite benchmark");
     record(
       "sqliteInitMs",
@@ -188,4 +189,58 @@ export function measure(kind) {
     }
   for (const [name, max] of Object.entries(budget.targets))
     if (metrics[name] >= max) console.warn("Target missed", name);
+}
+
+// A supplemental decomposition, separate from the unchanged 25-open gate.
+// A skipped transaction has no duration. Never report it as a zero.
+export function writeSqliteStages(lines) {
+  const fields = [
+    "seedMs",
+    "connectMs",
+    "walMs",
+    "setupMs",
+    "lockMs",
+    "schemaMs",
+    "commitMs",
+    "totalMs",
+    "closeMs",
+  ];
+  const stages = {};
+  for (const kind of ["fresh", "empty", "reopen"]) {
+    const raw = lines
+      .filter((line) => line.startsWith("sqliteStage " + kind + " "))
+      .map((line) => {
+        const values = line.split(" ").slice(2);
+        assert.equal(values.length, fields.length);
+        return Object.fromEntries(
+          fields.map((field, i) => {
+            const value = values[i];
+            if (value === "NA" && i >= 4 && i <= 6 && kind !== "empty")
+              return [field, null];
+            assert(
+              value && Number.isFinite(Number(value)) && Number(value) >= 0,
+            );
+            return [field, Number(value)];
+          }),
+        );
+      });
+    assert.equal(raw.length, 15);
+    const median = {};
+    for (const field of fields) {
+      const values = raw
+        .map((x) => x[field])
+        .filter((v) => v !== null)
+        .sort((a, b) => a - b);
+      if (values.length) median[field] = values[Math.floor(values.length / 2)];
+    }
+    stages[kind] = {
+      median,
+      raw,
+      migrations: raw.filter((x) => x.schemaMs !== null).length,
+    };
+  }
+  fs.writeFileSync(
+    "reports/sqlite-stages.json",
+    JSON.stringify(stages, null, 2),
+  );
 }
