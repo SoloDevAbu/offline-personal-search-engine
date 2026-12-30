@@ -213,18 +213,64 @@ impl Database {
 pub fn save(tx: &rusqlite::Transaction<'_>, entry: &Entry) -> Result<i64> {
     let p = &entry.path;
     let norm = |s: &std::ffi::OsStr| s.to_string_lossy().to_lowercase();
-    let id=tx.prepare_cached("INSERT INTO files(path,name,parent,ext,category,size,created,modified,stamp,identity,indexed,status)
- VALUES(?,?,?,?,?,?,?,?,?,?,unixepoch(),?) ON CONFLICT(path) DO UPDATE SET category=excluded.category,size=excluded.size,created=excluded.created,modified=excluded.modified,stamp=excluded.stamp,identity=excluded.identity,indexed=excluded.indexed,status=excluded.status RETURNING id")?
- .query_row(rusqlite::params![key(p),norm(p.file_name().unwrap_or_default()),norm(p.parent().unwrap_or(Path::new("")).as_os_str()),norm(p.extension().unwrap_or_default()),entry.category,entry.size,entry.created,entry.stamp/1_000_000_000,entry.stamp,entry.identity,entry.status],|r|r.get(0))?;
-    tx.prepare_cached("DELETE FROM docs WHERE rowid=?")?
-        .execute([id])?;
+    let path = key(p);
+    let modified = entry.stamp / 1_000_000_000;
+    // An allocated AUTOINCREMENT row has no earlier document or palette.
+    // SQLite restores last_insert_rowid after triggers and the transaction
+    // exclusively owns this connection throughout the batch.
+    let inserted = tx.prepare_cached(
+        "INSERT INTO files(path,name,parent,ext,category,size,created,modified,stamp,identity,indexed,status)
+         VALUES(?,?,?,?,?,?,?,?,?,?,unixepoch(),?) ON CONFLICT(path) DO NOTHING"
+    )?.execute(rusqlite::params![
+        path,norm(p.file_name().unwrap_or_default()),norm(p.parent().unwrap_or(Path::new("")).as_os_str()),
+        norm(p.extension().unwrap_or_default()),entry.category,entry.size,entry.created,
+        modified,entry.stamp,entry.identity,entry.status
+    ])? == 1;
+    let id = if inserted {
+        tx.last_insert_rowid()
+    } else {
+        tx.prepare_cached(
+            "UPDATE files SET category=?,size=?,created=?,modified=?,stamp=?,
+            identity=?,indexed=unixepoch(),status=? WHERE path=? RETURNING id",
+        )?
+        .query_row(
+            rusqlite::params![
+                entry.category,
+                entry.size,
+                entry.created,
+                modified,
+                entry.stamp,
+                entry.identity,
+                entry.status,
+                path
+            ],
+            |r| r.get(0),
+        )?
+    };
     if let Some(ref text) = entry.text {
-        tx.prepare_cached("INSERT INTO docs(rowid,body) VALUES(?,?)")?
-            .execute((id, text))?;
+        // A timestamp-only edit still updates identity and fires all consent
+        // and invalidation triggers. Keep identical FTS content in place.
+        if inserted
+            || !tx
+                .prepare_cached("SELECT 1 FROM docs WHERE rowid=? AND body=?")?
+                .exists((id, text))?
+        {
+            if !inserted {
+                tx.prepare_cached("DELETE FROM docs WHERE rowid=?")?
+                    .execute([id])?;
+            }
+            tx.prepare_cached("INSERT INTO docs(rowid,body) VALUES(?,?)")?
+                .execute((id, text))?;
+        }
+    } else if !inserted {
+        tx.prepare_cached("DELETE FROM docs WHERE rowid=?")?
+            .execute([id])?;
     }
     if entry.category == "image" || entry.image.is_some() {
-        tx.prepare_cached("DELETE FROM images WHERE file=?")?
-            .execute([id])?;
+        if !inserted {
+            tx.prepare_cached("DELETE FROM images WHERE file=?")?
+                .execute([id])?;
+        }
         if let Some(photo) = &entry.image {
             images::save(tx, id, photo)?;
         }
