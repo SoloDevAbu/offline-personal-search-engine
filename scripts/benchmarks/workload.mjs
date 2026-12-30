@@ -5,6 +5,8 @@ run(
   "build",
   "--release",
   "--locked",
+  "--features",
+  "vector-timing",
   "-p",
   "search-core",
   "--example",

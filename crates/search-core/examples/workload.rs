@@ -142,6 +142,10 @@ fn search(file: &Path, n: usize, repeat: bool) {
             }
             sample.push(page.ms);
         }
+        if !repeat {
+            println!("{name}FirstMs {}", sample[0]);
+            series(&format!("{name}Warm"), &sample[1..]);
+        }
         if repeat {
             for (window, chunk) in sample.chunks_exact(25).enumerate() {
                 series(&format!("window{window}"), chunk);
@@ -299,6 +303,7 @@ fn extended(file: &Path, n: usize) {
         ("short", "re", "relevance", 0),
         ("absent", "improbablekeyword", "relevance", 0),
         ("substringRepeat", "ésumé", "relevance", 0),
+        ("mixedRecent", "project", "recent", 0),
     ] {
         let mut ids = None;
         let mut samples = vec![];
@@ -522,6 +527,12 @@ fn advanced(file: &Path, n: usize, times: usize) {
         ("sparse", "name:neverexists1234 ext:pdf", "relevance", 0),
         ("deep", "content:weekly", "relevance", n / 5),
         ("sorted", "name:report", "size", 0),
+        (
+            "rareIntersection",
+            "project AND name:neverexists1234",
+            "relevance",
+            0,
+        ),
     ] {
         let q = Query {
             text: text.into(),
@@ -536,7 +547,7 @@ fn advanced(file: &Path, n: usize, times: usize) {
             if label == "typo" {
                 assert!(p.corrections.iter().any(|v| v == "proposal"))
             }
-            if label == "sparse" || label == "typo" {
+            if matches!(label, "sparse" | "typo" | "rareIntersection") {
                 assert!(p.rows.is_empty())
             } else {
                 assert!(!p.rows.is_empty(), "{label}")
@@ -768,9 +779,21 @@ fn smart(file: &Path, n: usize, times: usize) {
     series("fusion", &fusion);
 }
 
+#[cfg(feature = "vector-timing")]
+#[path = "workload/retrieval.rs"]
+mod retrieval;
+#[path = "workload/writes.rs"]
+mod writes;
 fn main() {
     let args: Vec<_> = env::args().collect();
     match args[1].as_str() {
+        "writes" => writes::run(),
+        #[cfg(feature = "vector-timing")]
+        "stages" => retrieval::run(
+            Path::new(&args[2]),
+            args[3].parse().unwrap(),
+            args[4].parse().unwrap(),
+        ),
         "generate" => generate(
             Path::new(&args[2]),
             args[3].parse().unwrap(),
