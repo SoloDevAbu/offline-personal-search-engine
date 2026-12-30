@@ -242,9 +242,10 @@ impl Engine {
         if !q.running && !q.desired.is_empty() {
             let weak = l.engine.clone();
             let inbox = shared.clone();
+            let scopes = self.scopes.clone();
             match thread::Builder::new()
                 .name("live-index".into())
-                .spawn(move || run(weak, inbox))
+                .spawn(move || run(weak, inbox, scopes))
             {
                 Ok(h) => {
                     *handle = Some(h);
@@ -431,7 +432,7 @@ impl Registration {
     }
 }
 
-fn run(owner: Weak<Engine>, shared: Arc<Shared>) {
+fn run(owner: Weak<Engine>, shared: Arc<Shared>, scopes: Arc<scopes::Scopes>) {
     let mut registered = BTreeMap::<i64, Registration>::new();
     let mut last = Instant::now() - Duration::from_secs(1);
     loop {
@@ -492,16 +493,23 @@ fn run(owner: Weak<Engine>, shared: Arc<Shared>) {
             drop(shared.wake.wait(q).unwrap());
             continue;
         }
+        // Select the oldest eligible batch. A parent or descendant waiting
+        // on a scan must not also block disjoint locations. Check and claim
+        // under the queue lock so a release notification cannot be lost.
+        let mut slots = scopes.slots.lock().unwrap();
         let Some((id, due)) = q
             .pending
             .iter()
+            .filter(|(id, _)| q.desired.get(id).is_some_and(|s| slots.allows(&s.root)))
             .map(|(&id, b)| (id, b.due(shared.config)))
             .min_by_key(|(_, due)| *due)
         else {
+            drop(slots);
             drop(shared.wake.wait(q).unwrap());
             continue;
         };
         if let Some(wait) = due.checked_duration_since(Instant::now()) {
+            drop(slots);
             drop(shared.wake.wait_timeout(q, wait).unwrap());
             continue;
         }
@@ -511,6 +519,8 @@ fn run(owner: Weak<Engine>, shared: Arc<Shared>) {
             continue;
         };
         let s = reg.spec.clone();
+        let slot = slots.start_live(&scopes, &s.root);
+        drop(slots);
         q.status.insert(
             id,
             if batch.reconcile {
@@ -537,24 +547,8 @@ fn run(owner: Weak<Engine>, shared: Arc<Shared>) {
             }
             current()
         };
-        let result = loop {
-            // Check availability under the same queue lock as the release
-            // notification. Never hold that lock during indexing or wait on
-            // the writer while holding it.
-            let guard = shared.queue.lock().unwrap();
-            if !guard.current(&s) {
-                break Err(Error::InvalidQuery);
-            }
-            if guard.paused {
-                paused.set(true);
-                break Err(Error::InvalidQuery);
-            }
-            if let Ok(_guard) = e.indexing.try_lock() {
-                drop(guard);
-                break e.apply_changes(reg, &batch, &permitted, &mut progress);
-            }
-            drop(shared.wake.wait(guard).unwrap());
-        };
+        let result = e.apply_changes(reg, &batch, &permitted, &mut progress);
+        drop(slot);
         if !current() {
             continue;
         }

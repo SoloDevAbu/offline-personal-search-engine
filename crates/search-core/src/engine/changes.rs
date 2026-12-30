@@ -57,6 +57,8 @@ struct Work<'a> {
     parsers: crate::photos::Batch,
     active: &'a dyn Fn() -> bool,
     progress: &'a mut dyn FnMut(),
+    turn: Option<resources::Turn<'a>>,
+    remaining: usize,
     batch: Vec<Item>,
     bytes: usize,
     changes: u64,
@@ -70,17 +72,29 @@ impl Work<'_> {
         }
         Ok(())
     }
+    // Charge cheap work per bounded turn, including traversing directories
+    // and missing paths. Previously each file incurred its own cooldown even
+    // when reconciliation only had to confirm an unchanged row.
+    fn admit(&mut self) -> Result<()> {
+        if self.remaining == 0 || self.engine.policy.busy() {
+            self.turn.take();
+        }
+        if self.turn.is_none() {
+            let turn = self
+                .engine
+                .policy
+                .enter(resources::Work::Live, || !(self.active)())
+                .ok_or(Error::InvalidQuery)?;
+            self.remaining = turn.limit;
+            self.turn = Some(turn);
+        }
+        self.remaining -= 1;
+        Ok(())
+    }
     fn stage(&mut self, p: &Path, m: &fs::Metadata, force: bool) -> Result<()> {
         if !m.is_file() || unsafe_entry(m) {
             return Ok(());
         }
-        let Some(_turn) = self
-            .engine
-            .policy
-            .enter(resources::Work::Live, || !(self.active)())
-        else {
-            return Err(Error::InvalidQuery);
-        };
         let known =
             self.engine
                 .db
@@ -164,7 +178,10 @@ impl Work<'_> {
                 self.batch.push(Item::New(entry));
             }
         }
-        if self.batch.len() >= 128
+        if (self.spec.images && is_photo(p)) || (self.spec.cap > 0 && is_document(p)) {
+            self.remaining = 0;
+        }
+        if self.batch.len() >= self.turn.as_ref().unwrap().limit
             || self.bytes >= 2 * 1024 * 1024
             || self.started.elapsed() >= Duration::from_millis(250)
         {
@@ -220,7 +237,7 @@ impl Work<'_> {
         let mut changed = [false; 7];
         {
             let mut link = tx.prepare_cached("INSERT OR IGNORE INTO links VALUES(?,?)")?;
-            let mut seen = tx.prepare_cached("INSERT OR IGNORE INTO seen VALUES(?)")?;
+            let mut seen = tx.prepare_cached("INSERT OR IGNORE INTO live_seen VALUES(?)")?;
             for (item, rename) in self.batch.drain(..).zip(moves) {
                 let known = matches!(item, Item::Known(_));
                 let id = match item {
@@ -252,6 +269,7 @@ impl Work<'_> {
             self.engine.ocr.wake();
         }
         drop(lock);
+        self.turn.take();
         self.bytes = 0;
         self.started = Instant::now();
         (self.progress)();
@@ -284,7 +302,7 @@ impl Work<'_> {
                         "SELECT f.id, f.category
                      FROM files f CROSS JOIN links l ON f.id=l.file
                      WHERE (f.path=? OR (f.path>=? AND f.path<?)) AND l.location=?
-                     AND NOT EXISTS(SELECT 1 FROM seen WHERE id=f.id) LIMIT ?",
+                     AND NOT EXISTS(SELECT 1 FROM live_seen WHERE id=f.id) LIMIT ?",
                     )?
                     .query_map(params![key(p), lower, upper, self.spec.id, limit], |row| {
                         Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
@@ -335,6 +353,8 @@ impl Engine {
             parsers: Default::default(),
             active,
             progress,
+            turn: None,
+            remaining: 0,
             batch: Vec::new(),
             bytes: 0,
             changes: 0,
@@ -346,7 +366,7 @@ impl Engine {
             .lock()
             .unwrap()
             .connection()
-            .execute_batch("DELETE FROM seen")?;
+            .execute_batch("CREATE TEMP TABLE IF NOT EXISTS live_seen(id INTEGER PRIMARY KEY); DELETE FROM live_seen")?;
         let mut scopes = Vec::<PathBuf>::new();
         let mut missing = Vec::new();
         let mut visited = BTreeSet::new();
@@ -385,6 +405,7 @@ impl Engine {
             if scopes.last().is_some_and(|parent| p.starts_with(parent)) {
                 continue;
             }
+            work.admit()?;
             match spec.inspect(p)? {
                 Some(m) if m.is_dir() => {
                     scopes.push(p.clone());
@@ -397,6 +418,7 @@ impl Engine {
                         if !active() {
                             return Err(Error::InvalidQuery);
                         }
+                        work.admit()?;
                         let Some(item) = dir.next() else {
                             stack.pop();
                             continue;
@@ -432,6 +454,7 @@ impl Engine {
             }
         }
         work.flush()?;
+        work.turn.take();
         for p in missing {
             if spec.inspect(&p)?.is_some() {
                 return Err(Error::InvalidQuery);
