@@ -2,7 +2,14 @@ import { Privacy } from "./Privacy";
 import { ResourceSettings } from "./ResourceSettings";
 import { SemanticSettings } from "./SemanticSettings";
 import { OcrSettings } from "./OcrSettings";
-import { memo, useCallback, useState, useEffect, useRef } from "react";
+import {
+  memo,
+  useCallback,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { Shortcut } from "./Shortcut";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import {
@@ -134,7 +141,7 @@ export default function App() {
   }>();
   const epoch = state?.privacy ?? 0;
   const locked = epoch % 2 === 1;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (epoch) {
       setHint(undefined);
       reference(undefined);
@@ -367,7 +374,7 @@ export default function App() {
               </select>
             )}
             <SearchInput
-              key={epoch}
+              privacy={epoch}
               smart={smart}
               visual={visual}
               semantic={semantic}

@@ -1037,3 +1037,23 @@ it("loads storage and folder rules only on demand and confirms privacy actions",
     confirm.mockRestore();
   }
 });
+
+it("retires indexed suggestions without replacing the active input across privacy changes", async () => {
+  const u = userEvent.setup();
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (name, args) =>
+    name === "extensions" ? ["synthetic"] : previous(name, args),
+  );
+  render(<App />);
+  const field = screen.getByLabelText("Search files") as HTMLInputElement;
+  await u.type(field, "ext:");
+  await screen.findByText("ext:synthetic");
+  act(() => send({ ...indexed, privacy: 1, sequence: 2 }));
+  expect(screen.queryByText("ext:synthetic")).toBeNull();
+  act(() => send({ ...indexed, privacy: 2, sequence: 3 }));
+  expect(screen.getByLabelText("Search files")).toBe(field);
+  expect(document.activeElement).toBe(field);
+  expect(screen.queryByText("ext:synthetic")).toBeNull();
+  await u.keyboard("txt");
+  expect(field.value).toBe("ext:txt");
+});

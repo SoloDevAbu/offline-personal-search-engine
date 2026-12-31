@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { types } from "./Advanced";
 export type Hint = { text: string; term: string; words: string[] };
@@ -64,6 +64,7 @@ function completeDate(text: string) {
 }
 
 export function SearchInput({
+  privacy = 0,
   smart,
   semantic,
   visual,
@@ -72,6 +73,7 @@ export function SearchInput({
   change,
   hint,
 }: {
+  privacy?: number;
   smart?: boolean;
   semantic?: boolean;
   visual?: boolean;
@@ -86,7 +88,21 @@ export function SearchInput({
   const [ext, set] = useState<string[]>([]);
   const token = text.match(/[^\s()]+$/)?.[0] ?? "";
   const [field, prefix] = token.toLowerCase().split(":");
-  const need = focused && open && field === "ext" && prefix !== undefined;
+  // Keep the input, caret and IME session intact. Only derived completions
+  // and their outstanding requests belong to the previous permissions.
+  useLayoutEffect(() => {
+    if (privacy) {
+      set([]);
+      show(false);
+      select(-1);
+    }
+  }, [privacy]);
+  const need =
+    privacy % 2 === 0 &&
+    focused &&
+    open &&
+    field === "ext" &&
+    prefix !== undefined;
   useEffect(() => {
     if (!need) return;
     let stale = false;
@@ -98,7 +114,7 @@ export function SearchInput({
     return () => {
       stale = true;
     };
-  }, [need]);
+  }, [need, privacy]);
   const typo = hint?.text === text ? hint : undefined;
   const phrase =
     focused && open && prefix === undefined ? completeDate(text) : undefined;
