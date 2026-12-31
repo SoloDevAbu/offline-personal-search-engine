@@ -139,6 +139,9 @@ for size in sizes:
                 costs["remaining"] = [k for k in pages if k not in used]
                 tier["allocatedBytes"] = {label:sum(pages.get(k,0) for k in keys)
                                           for label,keys in costs.items()}
+            with tempfile.TemporaryDirectory(dir=cache) as disposable:
+                shutil.copyfile(immutable, Path(disposable)/"foundation.sqlite")
+                tier["privacy"] = run("privacy", disposable, size)
             target={100000:50,1000000:150}.get(size)
             if target:
                 tier["targetMisses"]=[k for k,v in tier["searchMs"].items() if isinstance(v,dict) and v["p95"]>=target]

@@ -135,6 +135,7 @@ for (const tier of search?.tiers ?? []) {
     filenameWarm: tier.searchMs?.filenameWarm?.p50,
     commonWarm: tier.searchMs?.commonWarm?.p50,
   });
+  row("Privacy " + tier.count, tier.privacy);
   row("Visual " + tier.count, tier.visualMs);
   row("Vision search " + tier.count, tier.visualMs?.visualRetrieval);
   row("Semantic " + tier.count, tier.semanticMs);

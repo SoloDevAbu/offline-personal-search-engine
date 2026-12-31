@@ -779,6 +779,8 @@ fn smart(file: &Path, n: usize, times: usize) {
     series("fusion", &fusion);
 }
 
+#[path = "workload/privacy.rs"]
+mod privacy;
 #[cfg(feature = "vector-timing")]
 #[path = "workload/retrieval.rs"]
 mod retrieval;
@@ -787,6 +789,7 @@ mod writes;
 fn main() {
     let args: Vec<_> = env::args().collect();
     match args[1].as_str() {
+        "privacy" => privacy::run(Path::new(&args[2]), args[3].parse().unwrap()),
         "writes" => writes::run(),
         #[cfg(feature = "vector-timing")]
         "stages" => retrieval::run(
