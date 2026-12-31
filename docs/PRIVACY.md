@@ -71,3 +71,32 @@ The launcher has its own native command allowlist. It cannot configure settings,
 The app stores the selected mode, automatic power preference and global pause flag in the local app data file `resources.v1`. It replaces the file atomically. An unreadable or malformed settings file starts paused. Changing these controls does not change folder grants, extraction limits, exclusions, live monitoring, OCR or either embedding permission. Pausing leaves already authorized data searchable. Use the relevant indexing controls to revoke permission or clear data.
 
 Power notifications are reduced to battery, external power or unknown. The app keeps no power history. Linux uses the local system bus without starting a service. Resource diagnostics contain aggregate state. The main window alone can update the policy. Neither window acquires new filesystem capabilities. Cache eviction releases references but cannot guarantee the OS immediately reclaims physical memory.
+
+## Manage the index
+
+**Settings → Privacy & Index Management** shows the total file count, activity, monitoring state and optional grants per location. Text limits and image analysis apply globally. OCR, semantic and visual indexing use separate folder lists. Enabling one never grants another. Stored OCR and its vectors may reveal sensitive screenshot content. A vector derived from OCR requires an owner authorized for both OCR and semantic processing.
+
+### Exclusions
+
+Add one rule per line. Global exclusions apply to every owner. **Folder exclusions** add restrictions for the selected location. Another authorized location can still index the same file. Use global rules to block all routes.
+
+| Rule                   | Effect                                                                              |
+| ---------------------- | ----------------------------------------------------------------------------------- |
+| `private.txt`          | Exact file or folder name                                                           |
+| `ext:pdf`              | All files with that extension                                                       |
+| `file:Draft-*.txt`     | File names beginning with Draft- and ending in .txt                                 |
+| `folder:Team?`         | Folders such as TeamA and their descendants                                         |
+| `path:Finance/tax.pdf` | Exact path components, relative to a selected location or anywhere for global rules |
+| `literal:ext:pdf`      | The literal name ext:pdf                                                            |
+
+Matching ignores case. Use / or backslash between path components. Wildcards in file and folder patterns match zero or more characters (\*) or one character (?). No regular expressions, parent traversal or absolute paths. Each list allows 4,096 UTF-8 bytes and 64 patterns. Built-in exclusions always apply. Old global lists keep exact-name behavior until edited. Review prefixes before saving changes. Each line also retains its original literal match.
+
+### Remove or recover data
+
+- Pause stops processing at a safe boundary and leaves previous results accessible. Manage live updates separately. Rescan reuses unchanged work and Rebuild refreshes a selected folder. Removing an exclusion can require a rescan of paused, interrupted or disconnected locations.
+- Disable or remove a location to withdraw its grants and remove its links, including when its drive is offline. Remaining owners retain only their authorized data. Revoking image analysis removes palettes and visual indexing. Saving a zero text limit disables OCR, semantic processing and image analysis. You can then enable image analysis separately.
+- Clear an optional index in its section. **Clear index** forgets all locations, links, optional grants and indexed data. Global settings, including exclusions, remain. Original files remain untouched. Search and previews lock during cleanup. After interruption, reopen the app to resume. If necessary, free space and use **Resume cleanup**.
+- **Measure storage** displays the local directory, document and image counts and two views of storage. File lengths include foundation.sqlite and any WAL, shared memory and rollback journal. They may differ from allocated filesystem blocks. Logical groups divide the database into metadata, filename postings, documents, image analysis, recognized text, vectors with their lookups, reusable and other pages. Never add logical groups to file lengths. Totals may change during indexing.
+- **Check integrity** verifies SQLite, foreign keys and full-text postings. It does not repair corruption. Preserve a copy of the closed database and sidecars before recovery. **Reclaim space** rewrites the database on request after free-space checks. Wait for it to finish before quitting. Check free space and retry if busy or interrupted. Neither operation guarantees forensic erasure.
+
+No persistent query history, telemetry or remote crash reporting is added. Native errors use fixed descriptions. Logical deletion may leave bytes in reusable pages, sidecars, backups or operating-system caches. Clipboard data, content already opened in other apps and their network behavior remain outside index control. Protect local storage and backups accordingly.
