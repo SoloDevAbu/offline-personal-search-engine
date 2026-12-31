@@ -1,3 +1,4 @@
+import { Privacy } from "./Privacy";
 import { ResourceSettings } from "./ResourceSettings";
 import { SemanticSettings } from "./SemanticSettings";
 import { OcrSettings } from "./OcrSettings";
@@ -131,6 +132,15 @@ export default function App() {
     text: string;
     reference?: number;
   }>();
+  const epoch = state?.privacy ?? 0;
+  const locked = epoch % 2 === 1;
+  useEffect(() => {
+    if (epoch) {
+      setHint(undefined);
+      reference(undefined);
+      handoff(undefined);
+    }
+  }, [epoch]);
   function link() {
     const c = new Channel<{ text: string; mode: string; reference?: number }>();
     c.onmessage = (item) => {
@@ -185,7 +195,7 @@ export default function App() {
     try {
       const { data, ipc } = await check(initial);
       setInfo(data);
-      if (initial && data.fts5 && data.sqlite === 7) capture(ipc);
+      if (initial && data.fts5 && data.sqlite === 8) capture(ipc);
     } catch (e) {
       fail(
         ["Directory", "SQLite", "Fts5", "Shutdown"].includes(String(e))
@@ -253,8 +263,10 @@ export default function App() {
         show("Indexed Locations");
         setText("");
       }
+      return true;
     } catch (e) {
       fail(message(e));
+      return false;
     } finally {
       wait(false);
     }
@@ -262,9 +274,15 @@ export default function App() {
   const add = (suggestion = "") => command("add_folder", { suggestion });
   const control = (id: number, action: string) => {
     if (
-      ["Clear", "Remove", "Disable"].includes(action) &&
+      ["Clear", "Remove", "Disable", "Rebuild"].includes(action) &&
       !confirm(
-        action + " indexed records? Original files will remain untouched.",
+        (action === "Rebuild"
+          ? "Refresh all indexed information for this folder? "
+          : action === "Clear"
+            ? "Clear all records, remove every location and turn off optional indexes? "
+            : action +
+              " indexed records and revoke optional access for this folder? Other authorized locations keep their records. ") +
+          "Original files remain untouched.",
       )
     )
       return;
@@ -349,6 +367,7 @@ export default function App() {
               </select>
             )}
             <SearchInput
+              key={epoch}
               smart={smart}
               visual={visual}
               semantic={semantic}
@@ -374,7 +393,28 @@ export default function App() {
           {!welcome && view !== "Settings" && addButton}
         </header>
         {error && <p role="alert">{error}</p>}
-        {welcome ? (
+        {locked && (view !== "Settings" || state?.interrupted) ? (
+          <section className="pane" role="status">
+            {state?.interrupted ? (
+              <>
+                <p>
+                  Privacy cleanup was interrupted. Access is locked until
+                  cleanup completes.
+                </p>
+                <button
+                  disabled={waiting}
+                  onClick={() =>
+                    void command("maintenance", { operation: "Recover" })
+                  }
+                >
+                  Resume cleanup
+                </button>
+              </>
+            ) : (
+              "Updating the local index. Access is temporarily paused."
+            )}
+          </section>
+        ) : welcome ? (
           <section className="welcome">
             <FolderArt />
             <h1>Find your files, faster.</h1>
@@ -537,6 +577,9 @@ export default function App() {
         ) : view === "Settings" ? (
           <section className="pane">
             <h1>Settings</h1>
+            {locked && (
+              <p role="status">Index access paused during maintenance.</p>
+            )}
             <label>
               Appearance
               <select
@@ -573,6 +616,15 @@ export default function App() {
                 onSubmit={(e) => {
                   e.preventDefault();
                   const data = new FormData(e.currentTarget);
+                  if (
+                    (Number(data.get("cap")) * 1024 !== state.cap ||
+                      state.exclusions !== data.get("rules") ||
+                      (state.images && !data.has("images"))) &&
+                    !confirm(
+                      "Apply changes and remove excluded data? Limit changes reset records. Zero disables OCR, text vectors and image analysis. Disabling analysis clears visual vectors. Original files are safe.",
+                    )
+                  )
+                    return;
                   void command("preferences", {
                     theme,
                     cap: Number(data.get("cap")) * 1024,
@@ -581,11 +633,12 @@ export default function App() {
                   });
                 }}
               >
-                <h3>Privacy & indexing</h3>
+                <h3>Privacy & Index Management</h3>
                 <p>
                   The local index can contain sensitive text. It is not
                   encrypted. Clearing records does not guarantee forensic
-                  erasure.
+                  erasure. Nothing is uploaded. External apps can share files
+                  you open.
                 </p>
                 <label>
                   Text limit per file (KiB)
@@ -617,7 +670,7 @@ export default function App() {
                   and palettes from search.
                 </p>
                 <label>
-                  Exclude exact names, one per line
+                  Global exclusions, one per line
                   <textarea
                     name="rules"
                     maxLength={4096}
@@ -625,16 +678,29 @@ export default function App() {
                   />
                 </label>
                 <p>
-                  Changing the text limit or exclusions rebuilds enabled
-                  locations.
+                  Use exact names or ext:pdf, file:*.bak, folder:Temp? and
+                  path:Work/draft.txt. * matches any characters and ? one
+                  character within a name. Rules ignore case. Global paths match
+                  at any depth, folder paths start at that location. Editing
+                  legacy lists activates prefixes. Use literal: for names
+                  containing a colon.
                 </p>
                 <div className="buttons">
-                  <button type="submit">Save indexing settings</button>
-                  <button type="button" onClick={() => control(0, "Clear")}>
+                  <button disabled={waiting || locked} type="submit">
+                    Save indexing settings
+                  </button>
+                  <button
+                    disabled={waiting || locked}
+                    type="button"
+                    onClick={() => control(0, "Clear")}
+                  >
                     Clear index
                   </button>
                 </div>
               </form>
+            )}
+            {state && (
+              <Privacy state={state} run={command} busy={waiting || locked} />
             )}
             {state?.semantic && (
               <SemanticSettings
@@ -677,7 +743,7 @@ export default function App() {
               <div className="health" key={label}>
                 {label}
                 <b>
-                  {[true, !!info, info?.sqlite === 7, info?.fts5][i]
+                  {[true, !!info, info?.sqlite === 8, info?.fts5][i]
                     ? "✓ Ready"
                     : checking
                       ? "Checking…"
@@ -693,7 +759,7 @@ export default function App() {
           <Locations.Provider value={state?.locations ?? []}>
             <Results
               hidden={hidden}
-              key={transfer?.id}
+              key={epoch + "-" + transfer?.id}
               initialReference={
                 transfer?.text === text ? transfer.reference : undefined
               }

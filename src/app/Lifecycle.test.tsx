@@ -45,7 +45,7 @@ it("keeps search and navigation stable while indexing sends progress", async () 
   };
   vi.mocked(invoke).mockImplementation(async (name, args) => {
     if (name === "diagnostics")
-      return { version: "1", platform: "linux", sqlite: 7, fts5: true };
+      return { version: "1", platform: "linux", sqlite: 8, fts5: true };
     if (name === "connect") {
       deliver = (args as { updates: { onmessage: typeof deliver } }).updates
         .onmessage;

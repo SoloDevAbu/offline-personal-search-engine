@@ -3,6 +3,6 @@
 import { capture, check } from "./diagnostics";
 if (import.meta.env.MODE === "probe") {
   check(true).then(({ data, ipc }) => {
-    if (data.fts5 && data.sqlite === 7) capture(ipc);
+    if (data.fts5 && data.sqlite === 8) capture(ipc);
   });
 }

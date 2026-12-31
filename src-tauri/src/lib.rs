@@ -17,12 +17,16 @@ struct Updates {
     minimized: Arc<resources::Minimized>,
     hidden: Arc<std::sync::atomic::AtomicBool>,
     main: Arc<Mutex<Option<Channel<Snapshot>>>>,
+    privacy: Arc<std::sync::atomic::AtomicU64>,
     launcher: Desk,
 }
 impl Updates {
     fn publish(&self, s: Snapshot) {
         self.launcher.lock().unwrap().refresh(&s);
-        if self.hidden.load(std::sync::atomic::Ordering::Acquire) {
+        let epoch = self
+            .privacy
+            .fetch_max(s.privacy, std::sync::atomic::Ordering::AcqRel);
+        if epoch >= s.privacy && self.hidden.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
         if let Some(channel) = self.main.lock().unwrap().as_ref() {
@@ -51,7 +55,16 @@ async fn connect(app: tauri::AppHandle, updates: Channel<Snapshot>) -> CommandRe
         .map_err(|_| "Cannot read local index")?;
     // No existing records to upgrade on first launch. Avoid a worker, 13
     // empty extension seeks, two more snapshots and their completion event.
-    if snapshot.total > 0 {
+    if snapshot.interrupted {
+        let recovery = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let e = recovery.state::<Index>();
+            if e.recover_privacy().is_ok() {
+                let _ = launch(&recovery);
+                upgrade(&recovery);
+            }
+        });
+    } else if snapshot.total > 0 {
         upgrade(&app);
     }
     Ok(snapshot)
@@ -186,15 +199,23 @@ async fn ocr_control(
 #[tauri::command]
 async fn copy_recognized(app: tauri::AppHandle, id: i64) -> CommandResult<()> {
     let engine = app.state::<Index>().inner().clone();
+    let epoch = engine
+        .privacy_read()
+        .map_err(|_| "Updating privacy settings")?;
     let text = tauri::async_runtime::spawn_blocking(move || engine.recognized_for_copy(id))
         .await
         .map_err(|_| "Copy failed")?
         .map_err(|_| "Recognized text unavailable")?;
-    clipboard(app, text).await
+    clipboard(app, text, epoch).await
 }
-async fn clipboard(app: tauri::AppHandle, text: String) -> CommandResult<()> {
+async fn clipboard(app: tauri::AppHandle, text: String, epoch: u64) -> CommandResult<()> {
+    let engine = app.state::<Index>().inner().clone();
     let (tx, rx) = tauri::async_runtime::channel(1);
     app.run_on_main_thread(move || {
+        if engine.privacy_verify(epoch).is_err() {
+            let _ = tx.try_send(false);
+            return;
+        }
         #[cfg(target_os = "linux")]
         let ok = {
             let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
@@ -285,6 +306,60 @@ async fn manage(app: tauri::AppHandle, id: i64, action: Action) -> CommandResult
     .map_err(|_| "Location task failed")?
 }
 #[tauri::command]
+async fn inventory(app: tauri::AppHandle) -> CommandResult<search_core::Inventory> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Index>()
+            .usage()
+            .map_err(|_| "Cannot measure storage right now. Try again.".into())
+    })
+    .await
+    .map_err(|_| "Storage report unavailable")?
+}
+
+#[tauri::command]
+async fn current_rules(app: tauri::AppHandle, id: i64) -> CommandResult<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Index>()
+            .current_rules(id)
+            .map_err(|_| "Location unavailable".into())
+    })
+    .await
+    .map_err(|_| "Location unavailable")?
+}
+
+#[tauri::command]
+async fn location_rules(app: tauri::AppHandle, id: i64, rules: String) -> CommandResult<Snapshot> {
+    Engine::validate_exclusions(&rules)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Index>()
+            .location_rules(id, &rules)
+            .map_err(|_| "Could not update folder exclusions")?;
+        launch(&app)
+    })
+    .await
+    .map_err(|_| "Location unavailable")?
+}
+
+#[tauri::command]
+async fn maintenance(
+    app: tauri::AppHandle,
+    operation: search_core::Maintenance,
+) -> CommandResult<Snapshot> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let retry = matches!(operation, search_core::Maintenance::Recover);
+        app.state::<Index>()
+            .maintain(operation)
+            .map_err(search_core::maintenance_message)?;
+        if retry {
+            upgrade(&app);
+        }
+        launch(&app)
+    })
+    .await
+    .map_err(|_| "Maintenance interrupted")?
+}
+
+#[tauri::command]
 async fn preferences(
     app: tauri::AppHandle,
     theme: String,
@@ -293,6 +368,15 @@ async fn preferences(
     images: Option<bool>,
 ) -> CommandResult<Snapshot> {
     tauri::async_runtime::spawn_blocking(move || {
+        if app
+            .state::<Index>()
+            .snapshot()
+            .map_err(|_| "Settings unavailable")?
+            .exclusions
+            != exclusions
+        {
+            Engine::validate_exclusions(&exclusions.to_lowercase())?;
+        }
         app.state::<Index>()
             .configure_images(&theme, cap, &exclusions, images)
             .map_err(|_| "Could not save settings")?;
@@ -705,6 +789,10 @@ pub fn run() {
         retry_pdf,
         manage,
         preferences,
+        inventory,
+        current_rules,
+        location_rules,
+        maintenance,
         add_folder,
         search,
         cancel_search,
@@ -741,6 +829,10 @@ pub fn run() {
         retry_pdf,
         manage,
         preferences,
+        inventory,
+        current_rules,
+        location_rules,
+        maintenance,
         add_folder,
         search,
         cancel_search,

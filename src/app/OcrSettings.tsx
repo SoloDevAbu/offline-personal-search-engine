@@ -50,7 +50,15 @@ export function OcrSettings({
               Cancel OCR
             </button>
           )}
-          <button disabled={busy} onClick={() => send({ action: "Disable" })}>
+          <button
+            disabled={busy}
+            onClick={() => {
+              if (
+                confirm("Remove recognized text and vectors derived from it?")
+              )
+                send({ action: "Disable" });
+            }}
+          >
             Disable and remove OCR text
           </button>
         </div>
@@ -68,7 +76,14 @@ export function OcrSettings({
             return;
           }
           show("");
-          send({ action: "Enable", roots, raster, scans });
+          if (
+            !o.enabled ||
+            (!o.roots.some((id) => !roots.includes(id)) &&
+              (!o.raster || raster) &&
+              (!o.scans || scans)) ||
+            confirm("Remove recognized text and vectors that lose permission?")
+          )
+            send({ action: "Enable", roots, raster, scans });
         }}
       >
         <fieldset disabled={busy || !state.cap || !folders.length}>

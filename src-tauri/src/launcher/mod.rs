@@ -487,6 +487,7 @@ pub async fn thumbnail(
 #[tauri::command]
 pub async fn act(app: AppHandle, session: u64, id: i64, action: String) -> CommandResult<()> {
     let handle = app.clone();
+    let epoch = app.state::<Index>().privacy_read().map_err(|_| CLOSED)?;
     let copy = action == "copy";
     if !copy && !matches!(action.as_str(), "open" | "reveal") {
         return Err("Unavailable action".into());
@@ -499,7 +500,7 @@ pub async fn act(app: AppHandle, session: u64, id: i64, action: String) -> Comma
     .map_err(|_| "File action failed")??;
     if copy {
         app.state::<Desk>().lock().unwrap().check(session)?;
-        super::clipboard(app, text).await?;
+        super::clipboard(app, text, epoch).await?;
     }
     Ok(())
 }

@@ -9,7 +9,7 @@ const info = {
   version: "1",
   platform: "linux",
   arch: "arm",
-  sqlite: 7,
+  sqlite: 8,
   fts5: true,
 };
 const state: Snapshot = {
@@ -974,5 +974,66 @@ it("suspends previews while hidden and restores the current search", async () =>
     expect(field.value).toBe("report");
   } finally {
     hidden.mockRestore();
+  }
+});
+
+it("drops search and preview contents on cleanup and rejects older snapshots", async () => {
+  const u = userEvent.setup();
+  render(<App />);
+  await u.type(screen.getByRole("textbox"), "report");
+  await screen.findByLabelText("File preview");
+  act(() => {
+    send({ ...indexed, privacy: 1, interrupted: true, sequence: 3 });
+    send({ ...indexed, privacy: 0, sequence: 2 });
+  });
+  expect(screen.queryByLabelText("File preview")).toBeNull();
+  expect(document.body.textContent).not.toContain("report0");
+  await u.click(screen.getByText("Resume cleanup"));
+  expect(invoke).toHaveBeenCalledWith("maintenance", { operation: "Recover" });
+});
+
+it("loads storage and folder rules only on demand and confirms privacy actions", async () => {
+  const u = userEvent.setup();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "current_rules") return "ext:bak";
+    if (name === "inventory")
+      return {
+        bytes: { total: 512 },
+        directory: "/synthetic/local",
+        images: 3,
+        documents: 12,
+      };
+    return previous(name, args);
+  });
+  try {
+    render(<App />);
+    act(() => send({ ...indexed, sequence: 1 }));
+    await u.click(screen.getByRole("button", { name: "Settings" }));
+    expect(invoke).not.toHaveBeenCalledWith("inventory");
+    await u.click(screen.getByText("Measure storage"));
+    await screen.findByText("/synthetic/local");
+    await u.selectOptions(screen.getByLabelText("Folder exclusions"), "1");
+    await u.type(
+      await screen.findByDisplayValue("ext:bak"),
+      "{enter}folder:private",
+    );
+    await u.click(screen.getByText("Save folder exclusions"));
+    await u.click(screen.getByText("Reclaim space"));
+    await u.click(screen.getByText("Clear index"));
+    expect(confirm).toHaveBeenCalledTimes(3);
+    for (const name of ["location_rules", "maintenance", "manage"])
+      expect(invoke).not.toHaveBeenCalledWith(name, expect.anything());
+    confirm.mockReturnValue(true);
+    await u.click(screen.getByText("Save folder exclusions"));
+    expect(invoke).toHaveBeenCalledWith("location_rules", {
+      id: 1,
+      rules: "ext:bak\nfolder:private",
+    });
+    await u.click(screen.getByText("Check integrity"));
+    await screen.findByText("Integrity checks passed.");
+  } finally {
+    confirm.mockRestore();
   }
 });

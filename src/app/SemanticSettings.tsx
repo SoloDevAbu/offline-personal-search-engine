@@ -95,10 +95,26 @@ export function SemanticSettings({
             >
               {paused ? "Resume" : "Pause"} {kind} indexing
             </button>
-            <button disabled={busy} onClick={() => send({ action: "Rebuild" })}>
+            <button
+              disabled={busy}
+              onClick={() => {
+                if (confirm("Delete and regenerate " + kind + " vectors?"))
+                  send({ action: "Rebuild" });
+              }}
+            >
               Rebuild {kind} vectors
             </button>
-            <button disabled={busy} onClick={() => send({ action: "Clear" })}>
+            <button
+              disabled={busy}
+              onClick={() => {
+                if (
+                  confirm(
+                    "Disable " + kind + " search and delete its local index?",
+                  )
+                )
+                  send({ action: "Clear" });
+              }}
+            >
               Disable and clear {kind} vectors
             </button>
           </div>
@@ -113,7 +129,7 @@ export function SemanticSettings({
       {!permitted && (
         <p>
           {visual
-            ? "Enable image analysis under Privacy & indexing first."
+            ? "Enable image analysis under Privacy & Index Management first."
             : "Save a text indexing limit above zero to enable semantic search."}
         </p>
       )}
@@ -130,7 +146,11 @@ export function SemanticSettings({
           }
           set("");
           measure("");
-          send({ action: "Enable", roots });
+          if (
+            !index.roots.some((id) => !roots.includes(id)) ||
+            confirm("Remove vectors that lose folder permission?")
+          )
+            send({ action: "Enable", roots });
         }}
       >
         <fieldset disabled={busy || !permitted}>
