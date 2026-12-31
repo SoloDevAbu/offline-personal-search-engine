@@ -55,10 +55,11 @@ pub(super) fn status(db: &Connection) -> Result<SemanticStatus> {
     }
     Ok(state)
 }
-pub(super) fn disable(tx: &Transaction) -> Result<()> {
+pub(super) fn queue_disable(tx: &Transaction) -> Result<()> {
+    optional::queue(tx, "sem_all")?;
     tx.execute_batch("DROP TRIGGER IF EXISTS sem_replace;DROP TRIGGER IF EXISTS sem_link;
  DROP TRIGGER IF EXISTS sem_unlink;DROP TRIGGER IF EXISTS sem_forget;DROP TRIGGER IF EXISTS sem_reading;
- DELETE FROM sem_jobs;DELETE FROM sem_roots;UPDATE sem_config SET state='Off',profile='',cursor=NULL,revision=revision+1")
+ DELETE FROM sem_roots;UPDATE sem_config SET state='Off',profile='',cursor=NULL,revision=revision+1")
 }
 
 #[derive(Default)]
@@ -293,12 +294,13 @@ impl Engine {
     }
     pub fn semantic_control(self: &Arc<Self>, action: SemanticAction) -> Result<()> {
         use SemanticAction::*;
+        let _change = self.privacy_change()?;
         self.meaning.owner.get_or_init(|| Arc::downgrade(self));
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction()?;
         let state = status(&tx)?;
         match action {
-            Disable | Clear => disable(&tx)?,
+            Disable | Clear => queue_disable(&tx)?,
             Enable { roots } => {
                 if roots.is_empty()
                     || roots.len() > 128
@@ -312,9 +314,9 @@ impl Engine {
                 for id in state.roots {
                     if !roots.contains(&id) {
                         tx.execute("DELETE FROM sem_roots WHERE location=?", [id])?;
+                        optional::queue(&tx, "sem_filter")?;
                     }
                 }
-                tx.execute("DELETE FROM sem_jobs WHERE NOT EXISTS(SELECT 1 FROM sem_owners s WHERE s.file=sem_jobs.file AND (sem_jobs.ocr=0 OR s.location IN (SELECT location FROM ocr_roots)))",[])?;
                 tx.execute(
                     "UPDATE sem_config SET state='Running',profile=?,cursor=0,revision=revision+1",
                     [PROFILE],
@@ -329,20 +331,30 @@ impl Engine {
                 tx.execute("UPDATE sem_config SET state='Running'", [])?;
             }
             Rebuild => {
-                tx.execute_batch("DELETE FROM sem_jobs; UPDATE sem_config SET state='Running',cursor=0,revision=revision+1")?;
+                optional::queue(&tx, "sem_all")?;
+                tx.execute_batch(
+                    "UPDATE sem_config SET state='Running',cursor=0,revision=revision+1",
+                )?;
             }
         }
         let state: String = tx.query_row("SELECT state FROM sem_config", [], |r| r.get(0))?;
         tx.commit()?;
         self.meaning.configure(state != "Off", state == "Running")?;
+        drop(db);
         self.cancel_search();
-        Ok(())
+        self.finish_optional()
     }
 
     fn index_passages(&self, epoch: u64) -> Result<()> {
         let bg = &self.meaning;
-        let stop =
-            || !bg.running.load(Ordering::Acquire) || bg.epoch.load(Ordering::Acquire) != epoch;
+        let Ok(privacy) = self.privacy_read() else {
+            return Ok(());
+        };
+        let stop = || {
+            !bg.running.load(Ordering::Acquire)
+                || bg.epoch.load(Ordering::Acquire) != epoch
+                || self.privacy_verify(privacy).is_err()
+        };
         let mut source = None;
         let mut notify = Instant::now();
         let reader = Database::reader(&self.file)?;

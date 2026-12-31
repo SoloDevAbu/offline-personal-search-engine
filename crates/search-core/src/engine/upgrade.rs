@@ -200,6 +200,7 @@ impl Engine {
         self.targeted(id, Task::Reindex)
     }
     fn targeted(&self, id: i64, task: Task) -> Result<()> {
+        self.privacy_read()?;
         let serial = self.indexing.try_lock().map_err(|_| Error::InvalidQuery)?;
         let _slot = self.reserve(serial, None, false)?;
         if !self.process_document(id, task, &mut Default::default())? {
@@ -214,12 +215,12 @@ impl Engine {
         parsers: &mut crate::photos::Batch,
     ) -> Result<bool> {
         let record=self.db.lock().unwrap().connection().query_row(
-            "SELECT f.path,l.root,l.anchor,l.id,l.generation,s.exclusions,s.cap,f.status,s.images
+            "SELECT f.path,l.root,l.anchor,l.id,l.generation,s.exclusions,s.cap,f.status,s.images,l.rules,s.patterns
              FROM files f JOIN links k ON k.file=f.id JOIN locations l ON k.location=l.id CROSS JOIN settings s
              WHERE f.id=? AND l.enabled ORDER BY length(l.root) DESC LIMIT 1",
             [id],|r| Ok((path(r.get(0)?), live::Spec{
                 root:path(r.get(1)?),anchor:r.get(2)?,id:r.get(3)?,epoch:r.get(4)?,
-                rules:r.get(5)?,cap:r.get(6)?,images:r.get(8)?,data:self.file.parent().unwrap().to_owned()
+                rules:Filters::from_row(r,5,9)?,cap:r.get(6)?,images:r.get(8)?,data:self.file.parent().unwrap().to_owned()
             },r.get::<_,String>(7)?))).optional()?;
         let Some((p, spec, old)) = record else {
             return Ok(false);
@@ -257,8 +258,8 @@ impl Engine {
         let tx = lock.transaction()?;
         if stop() || !tx.prepare_cached(
             "SELECT 1 FROM files f JOIN links k ON k.file=f.id JOIN locations l ON k.location=l.id CROSS JOIN settings s
-             WHERE f.id=? AND f.path=? AND f.status=? AND l.id=? AND l.enabled AND l.generation=? AND s.cap=? AND s.exclusions=? AND s.images=?"
-        )?.exists(params![id,key(&p),old,spec.id,spec.epoch,spec.cap,spec.rules,spec.images])? {
+             WHERE f.id=? AND f.path=? AND f.status=? AND l.id=? AND l.enabled AND l.generation=? AND s.cap=? AND s.images=?"
+        )?.exists(params![id,key(&p),old,spec.id,spec.epoch,spec.cap,spec.images])? {
             return Ok(false)
         }
         storage::save(&tx, &entry)?;

@@ -2,6 +2,7 @@ use rusqlite::{Connection, Result};
 use std::{path::Path, time::Duration};
 
 pub mod images;
+pub mod maintenance;
 pub mod office;
 pub mod search;
 pub const SEMANTIC_ENABLED: &str = include_str!("semantic_enabled.sql");

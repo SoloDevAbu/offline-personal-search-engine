@@ -22,12 +22,17 @@ impl Spec {
                     return Err(Error::InvalidQuery);
                 }
                 Ok(m) if unsafe_entry(&m) => return Ok(None),
-                Ok(m) if here == p => return Ok(Some(m)),
+                Ok(m) if here == p => {
+                    return Ok((!self.rules.excludes(&self.root, p, m.is_dir())).then_some(m));
+                }
                 Ok(m) if !m.is_dir() => return Ok(None),
                 Ok(_) => {}
                 Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
                 Err(_) => return Err(Error::InvalidQuery),
             }
+        }
+        if self.rules.excludes(&self.root, p, true) {
+            return Ok(None);
         }
         self.root
             .symlink_metadata()

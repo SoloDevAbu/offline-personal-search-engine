@@ -72,7 +72,8 @@ fn migrate_query_reopen() {
             .unwrap(),
         "wal"
     );
-    raw.execute_batch("PRAGMA user_version=8").unwrap();
+    raw.pragma_update(None, "user_version", storage::VERSION + 1)
+        .unwrap();
     drop(raw);
     assert!(Database::open(&path).is_err());
     dir.close().unwrap();
@@ -172,4 +173,33 @@ fn schema_four_keeps_palettes_and_has_no_ocr_consent() {
     drop(raw);
     let db = Database::open(&path).unwrap();
     assert!(db.connection().query_row("SELECT rgb=255 AND enabled=0 AND cursor IS NULL AND pending=0 AND NOT EXISTS(SELECT 1 FROM ocr_roots) FROM ocr_config,swatches",[],|r|r.get::<_,bool>(0)).unwrap());
+}
+
+#[test]
+fn v7_grants_and_literal_exclusions_survive_privacy_upgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db");
+    let c = rusqlite::Connection::open(&path).unwrap();
+    for step in [
+        V2,
+        V3,
+        V4,
+        include_str!("../src/ocr.sql"),
+        include_str!("../src/semantic.sql"),
+        include_str!("../src/vision.sql"),
+    ] {
+        c.execute_batch(step).unwrap();
+    }
+    c.execute_batch(
+        "UPDATE settings SET exclusions='ext:txt',theme='Dark';
+ INSERT INTO locations(root,anchor,live) VALUES(x'6100','test',2);
+ UPDATE ocr_config SET enabled=1,state='Paused';
+ INSERT INTO ocr_roots VALUES(1);
+ INSERT INTO sem_roots VALUES(1);
+ INSERT INTO visual_roots VALUES(1);",
+    )
+    .unwrap();
+    drop(c);
+    let db = Database::open(&path).unwrap();
+    assert!(db.connection().query_row("SELECT live=2 AND rules='' AND exclusions='ext:txt' AND patterns=0 AND theme='Dark' AND o.enabled AND o.state='Paused' FROM locations l JOIN ocr_roots r ON r.location=l.id JOIN sem_roots USING(location) JOIN visual_roots USING(location),settings,ocr_config o",[],|r|r.get::<_,bool>(0)).unwrap());
 }

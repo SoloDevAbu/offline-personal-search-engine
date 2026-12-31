@@ -1,6 +1,6 @@
 use rusqlite::{Error, Result, Transaction};
 
-pub const VERSION: i64 = 7;
+pub const VERSION: i64 = 8;
 
 // The build-time empty database and upgrades share this transaction body.
 pub fn migrate(tx: &Transaction<'_>, old: i64) -> Result<()> {
@@ -33,6 +33,9 @@ pub fn migrate(tx: &Transaction<'_>, old: i64) -> Result<()> {
     }
     if old < 7 {
         tx.execute_batch(include_str!("vision.sql"))?;
+    }
+    if old < 8 {
+        tx.execute_batch(include_str!("privacy.sql"))?;
     }
     Ok(())
 }

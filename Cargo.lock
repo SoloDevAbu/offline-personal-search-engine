@@ -3381,12 +3381,14 @@ dependencies = [
  "chrono",
  "flate2",
  "image",
+ "libc",
  "palette",
  "rusqlite",
  "semantic",
  "serde",
  "strsim",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

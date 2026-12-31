@@ -75,6 +75,7 @@ mod tests {
     }
 }
 mod engine;
+mod exclusions;
 mod extract;
 pub use engine::*;
 mod office;

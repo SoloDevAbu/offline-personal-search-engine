@@ -44,10 +44,11 @@ pub(super) fn status(c: &Connection) -> Result<VisualStatus> {
     }
     Ok(s)
 }
-pub(super) fn disable(tx: &Transaction) -> Result<()> {
+pub(super) fn queue_disable(tx: &Transaction) -> Result<()> {
+    optional::queue(tx, "visual_all")?;
     tx.execute_batch(
         "DROP TRIGGER IF EXISTS visual_replace;DROP TRIGGER IF EXISTS visual_link;
-    DROP TRIGGER IF EXISTS visual_unlink;DELETE FROM visual_jobs;DELETE FROM visual_roots;
+    DROP TRIGGER IF EXISTS visual_unlink;DELETE FROM visual_roots;
     UPDATE visual_config SET state='Off',profile='',cursor=NULL,revision=revision+1",
     )
 }
@@ -91,38 +92,59 @@ impl Engine {
     }
     pub fn visual_control(self: &Arc<Self>, action: SemanticAction) -> Result<()> {
         use SemanticAction::*;
+        let _change = self.privacy_change()?;
         self.vision.owner.get_or_init(|| Arc::downgrade(self));
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction()?;
-        match action{
-            Clear|Disable=>disable(&tx)?,
-            Enable{roots}=>{
-                if roots.is_empty()||roots.len()>128{return Err(Error::InvalidQuery)}
-                tx.execute("DELETE FROM visual_roots",[])?;
+        match action {
+            Clear | Disable => queue_disable(&tx)?,
+            Enable { roots } => {
+                if roots.is_empty() || roots.len() > 128 {
+                    return Err(Error::InvalidQuery);
+                }
+                if status(&tx)?.roots.iter().any(|id| !roots.contains(id)) {
+                    optional::queue(&tx, "visual_filter")?;
+                }
+                tx.execute("DELETE FROM visual_roots", [])?;
                 for id in roots {
                     if tx.execute("INSERT INTO visual_roots SELECT id FROM locations WHERE enabled AND id=? AND (SELECT images FROM settings)",[id])?!=1{return Err(Error::InvalidQuery)}
                 }
-                tx.execute("DELETE FROM visual_jobs WHERE NOT EXISTS(SELECT 1 FROM visual_owners WHERE file=visual_jobs.file)",[])?;
                 tx.execute("UPDATE visual_config SET profile=?,state='Running',cursor=0,revision=revision+1",[PROFILE])?;
                 tx.execute_batch(storage::VISION_ENABLED)?;
             }
-            _ if status(&tx)?.state=="Off"=>return Err(Error::InvalidQuery),
-            Pause=>{tx.execute("UPDATE visual_config SET state='Paused'",[])?;}
-            Resume=>{tx.execute("UPDATE visual_config SET state='Running'",[])?;}
-            Rebuild=>tx.execute_batch("DELETE FROM visual_jobs;UPDATE visual_config SET cursor=0,state='Running',revision=revision+1")?,
+            _ if status(&tx)?.state == "Off" => return Err(Error::InvalidQuery),
+            Pause => {
+                tx.execute("UPDATE visual_config SET state='Paused'", [])?;
+            }
+            Resume => {
+                tx.execute("UPDATE visual_config SET state='Running'", [])?;
+            }
+            Rebuild => {
+                optional::queue(&tx, "visual_all")?;
+                tx.execute_batch(
+                    "UPDATE visual_config SET cursor=0,state='Running',revision=revision+1",
+                )?;
+            }
         }
         let state: String = tx.query_row("SELECT state FROM visual_config", [], |r| r.get(0))?;
         tx.commit()?;
         self.vision.configure(state != "Off", state == "Running")?;
         self.previews.clear();
+        drop(db);
         self.cancel_search();
-        Ok(())
+        self.finish_optional()
     }
 
     fn index_images(&self, epoch: u64) -> Result<()> {
         let bg = &self.vision;
-        let stop =
-            || bg.epoch.load(Ordering::Acquire) != epoch || !bg.running.load(Ordering::Acquire);
+        let Ok(privacy) = self.privacy_read() else {
+            return Ok(());
+        };
+        let stop = || {
+            bg.epoch.load(Ordering::Acquire) != epoch
+                || !bg.running.load(Ordering::Acquire)
+                || self.privacy_verify(privacy).is_err()
+        };
         let mut last = Instant::now();
         while !stop() {
             let Some(_turn) = self.policy.enter(Work::Visual, stop) else {
@@ -289,18 +311,23 @@ impl Engine {
         self.thumbnail(&self.launcher, id, job, request)
     }
     fn thumbnail(&self, latest: &AtomicU64, id: i64, job: i64, request: u64) -> Result<Vec<u8>> {
+        let privacy = self.privacy_read()?;
         let _permit = self.thumbnails.lock().unwrap();
         let _urgent = self.policy.foreground();
         let epoch = self.vision.epoch.load(Ordering::Acquire);
         let stop = || {
             latest.load(Ordering::Acquire) != request.saturating_mul(2)
                 || self.vision.epoch.load(Ordering::Acquire) != epoch
+                || self.privacy_verify(privacy).is_err()
         };
         if stop() {
             return Err(Error::InvalidQuery);
         }
         let src = self.authorized_source(id, Some(job))?;
         if let Some(frame) = self.previews.lookup(&src, 80) {
+            if stop() {
+                return Err(Error::InvalidQuery);
+            }
             return Ok(frame);
         }
         let file = open(&src.path, &src.identity).ok_or(Error::InvalidQuery)?;
@@ -309,7 +336,25 @@ impl Engine {
         if self.authorized_source(id, Some(job))? != src || stop() {
             return Err(Error::InvalidQuery);
         }
+        // Serialize cache publication with revocation and file replacement.
+        // A job ID cannot be reused, even for an identical path and mtime.
+        let db = self.db.lock().unwrap();
+        if stop()
+            || !db
+                .connection()
+                .prepare_cached(
+                    "SELECT 1 FROM visual_jobs WHERE job=? AND file=? AND embedding IS NOT NULL
+             AND EXISTS(SELECT 1 FROM visual_owners WHERE file=visual_jobs.file)",
+                )?
+                .exists((job, id))?
+        {
+            return Err(Error::InvalidQuery);
+        }
         self.previews.remember(src, 80, &frame);
+        if let Err(e) = self.privacy_verify(privacy) {
+            self.previews.clear();
+            return Err(e);
+        }
         Ok(frame)
     }
 }

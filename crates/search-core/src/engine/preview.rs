@@ -121,16 +121,17 @@ impl Engine {
         self.authorized_source(id, None)
     }
     pub(super) fn authorized_source(&self, id: i64, visual_job: Option<i64>) -> Result<Source> {
+        let privacy = self.privacy_read()?;
         let record = || {
             self.db.lock().unwrap().connection().prepare_cached(
-            "SELECT f.path,f.identity,f.stamp,f.size,f.status,f.ext,s.cap,l.id,l.generation,l.root,l.anchor,s.exclusions,s.images
+            "SELECT f.path,f.identity,f.stamp,f.size,f.status,f.ext,s.cap,l.id,l.generation,l.root,l.anchor,s.exclusions,s.images,l.rules,s.patterns
              FROM files f JOIN links k ON f.id=k.file JOIN locations l ON l.id=k.location CROSS JOIN settings s
              WHERE l.enabled AND f.id=?1 AND (?2 IS NULL OR (
                 EXISTS(SELECT 1 FROM visual_owners WHERE location=l.id AND file=f.id)
                 AND EXISTS(SELECT 1 FROM visual_jobs WHERE file=f.id AND job=?2))) ORDER BY length(l.root) DESC,l.id LIMIT 1")?.query_row((id,visual_job),|r|{
                 let source=Source{id,path:path(r.get(0)?),identity:r.get(1)?,stamp:r.get(2)?,size:r.get(3)?,status:r.get(4)?,ext:r.get(5)?,cap:r.get(6)?};
                 let spec=live::Spec{id:r.get(7)?,epoch:r.get(8)?,root:path(r.get(9)?),anchor:r.get(10)?,cap:source.cap,
-                    rules:r.get(11)?,images:r.get(12)?,data:self.file.parent().unwrap().into()};
+                    rules:Filters::from_row(r,11,13)?,images:r.get(12)?,data:self.file.parent().unwrap().into()};
                 Ok((source,spec))
              })
         };
@@ -148,6 +149,7 @@ impl Engine {
         {
             return Err(Error::InvalidQuery);
         }
+        self.privacy_verify(privacy)?;
         Ok(expected.0)
     }
 
