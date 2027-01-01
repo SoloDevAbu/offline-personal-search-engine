@@ -306,10 +306,31 @@ async fn manage(app: tauri::AppHandle, id: i64, action: Action) -> CommandResult
     .map_err(|_| "Location task failed")?
 }
 #[tauri::command]
-async fn inventory(app: tauri::AppHandle) -> CommandResult<search_core::Inventory> {
+fn cancel_inventory(index: tauri::State<'_, Index>, request: u64) {
+    index.cancel_usage(request);
+}
+
+#[tauri::command]
+async fn rule_impact(
+    app: tauri::AppHandle,
+    location: Option<i64>,
+    rules: String,
+) -> CommandResult<(usize, usize, bool)> {
+    Engine::validate_exclusions(&rules)?;
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<Index>()
-            .usage()
+            .rule_impact(location, &rules)
+            .map_err(|_| "Cannot preview these rules right now.".into())
+    })
+    .await
+    .map_err(|_| "Preview unavailable")?
+}
+
+#[tauri::command]
+async fn inventory(app: tauri::AppHandle, request: u64) -> CommandResult<search_core::Inventory> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Index>()
+            .measure_usage(request)
             .map_err(|_| "Cannot measure storage right now. Try again.".into())
     })
     .await
@@ -363,11 +384,22 @@ async fn maintenance(
 async fn preferences(
     app: tauri::AppHandle,
     theme: String,
-    cap: usize,
-    exclusions: String,
+    cap: Option<usize>,
+    exclusions: Option<String>,
     images: Option<bool>,
 ) -> CommandResult<Snapshot> {
     tauri::async_runtime::spawn_blocking(move || {
+        let (cap, exclusions) = match (cap, exclusions, images) {
+            (None, None, None) => {
+                let engine = app.state::<Index>();
+                engine
+                    .set_theme(&theme)
+                    .map_err(|_| "Could not save appearance")?;
+                return engine.snapshot().map_err(|_| "Settings unavailable".into());
+            }
+            (Some(cap), Some(exclusions), _) => (cap, exclusions),
+            _ => return Err("Incomplete indexing settings".into()),
+        };
         if app
             .state::<Index>()
             .snapshot()
@@ -790,6 +822,8 @@ pub fn run() {
         manage,
         preferences,
         inventory,
+        cancel_inventory,
+        rule_impact,
         current_rules,
         location_rules,
         maintenance,
@@ -830,6 +864,8 @@ pub fn run() {
         manage,
         preferences,
         inventory,
+        cancel_inventory,
+        rule_impact,
         current_rules,
         location_rules,
         maintenance,
