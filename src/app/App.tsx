@@ -531,7 +531,7 @@ export default function App() {
                   <b
                     role="status"
                     className={
-                      l.enabled && l.state === "Complete" ? "done" : undefined
+                      l.enabled && l.state === "Completed" ? "done" : undefined
                     }
                   >
                     {l.enabled ? l.state : "Disabled"}

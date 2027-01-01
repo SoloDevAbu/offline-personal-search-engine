@@ -27,7 +27,7 @@ test.beforeEach(async ({ page }) => {
         {
           id: 1,
           root: "/Sample/Design",
-          state: "Complete",
+          state: "Completed",
           live: "Off",
           enabled: true,
           processed: 60,
@@ -334,6 +334,10 @@ test("search controls, preview reading order and keyboard settings navigation", 
   await reason.focus();
   await reason.press("Enter");
   await expect(page.locator(".smart-reasons strong")).toBeVisible();
+  await page.getByLabel("Indexed Locations", { exact: true }).click();
+  await expect(page.getByText("Completed", { exact: true })).toHaveClass(
+    "done",
+  );
   await page.getByLabel("Settings", { exact: true }).click();
   const menu = page.getByLabel("Jump to section");
   for (const target of [
