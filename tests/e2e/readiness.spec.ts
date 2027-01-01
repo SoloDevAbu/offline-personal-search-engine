@@ -34,5 +34,11 @@ test("browser only, local assets and offline controls without the native bridge"
   await expect(page.getByRole("alert")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("heading")).toContainText("Find your files");
+  const examples = page.getByText("What can I search for?");
+  await examples.focus();
+  await examples.press("Enter");
+  await expect(page.getByText("invoices last month")).toBeVisible();
+  await examples.press("Enter");
+  await expect(page.getByText("invoices last month")).toBeHidden();
   expect(errors).toEqual([]);
 });
