@@ -69,12 +69,15 @@ test.beforeEach(async ({ page }) => {
       "Research notes.txt",
       "Launch plan.pdf",
       "Brand guidelines.pdf",
+      "Review schedule.xlsx",
+      "Project summary.md",
     ];
     const rows = Array.from({ length: 60 }, (_, i) => {
       const name =
         names[i] ?? "Design — 春のキャンペーン " + i + "·".repeat(90) + ".pdf";
       const parent =
-        "/Sample/Design/" + (i < 8 ? "Campaigns" : "Projects/".repeat(35));
+        "/Sample/Design/" +
+        (i < names.length ? "Campaigns" : "Projects/".repeat(35));
       return {
         id: i + 1,
         name,
@@ -89,7 +92,14 @@ test.beforeEach(async ({ page }) => {
           "A spring campaign for the new collection.",
           "Ideas and feedback from the first campaign.",
           "Campaign milestones and the creative direction.",
-        ][i % 3],
+          "Key campaign dates and owners for each channel.",
+          "Use a consistent type scale for campaign titles.",
+          "Research for the previous campaign.",
+          "Invite partners to the campaign preview.",
+          "Our campaign palette and typefaces.",
+          "Campaign review dates for regional teams.",
+          "Notes on campaign scope and deliverables.",
+        ][i % names.length],
         evidence: ["Document content"],
       };
     });
@@ -167,7 +177,16 @@ test("keyboard, responsive appearance and virtual positions", async ({
   await page.getByLabel("Appearance", { exact: true }).selectOption("Dark");
   await page.getByLabel("Reduce motion").check();
   await page.setViewportSize({ width: 640, height: 660 });
-  await expect(page.locator("main")).toHaveJSProperty("scrollLeft", 0);
+  for (const width of [360, 640]) {
+    await page.setViewportSize({ width, height: 660 });
+    expect(
+      await page
+        .locator("main,.pane,.search")
+        .evaluateAll((elements) =>
+          elements.every((el) => el.scrollWidth <= el.clientWidth + 1),
+        ),
+    ).toBe(true);
+  }
   await audit(page);
   await page.reload();
   await expect(page.locator(".shell")).toHaveAttribute("data-theme", "Dark");
@@ -194,6 +213,11 @@ test("keyboard, responsive appearance and virtual positions", async ({
   await expect(results).toBeFocused();
   await page.keyboard.press("Control+k");
   await expect(page.getByLabel("Search files")).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(page.getByLabel("Search files")).toHaveAttribute(
+    "aria-activedescendant",
+    "file58",
+  );
   await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
   await expect(active).toHaveCSS("outline-style", "solid");
 });

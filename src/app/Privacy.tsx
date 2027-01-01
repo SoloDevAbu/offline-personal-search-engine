@@ -280,8 +280,19 @@ export function Privacy({
         two totals.
       </p>
       <div className="buttons">
-        <button disabled={busy || reading} onClick={measure}>
-          Measure storage
+        <button
+          disabled={busy && !reading}
+          onClick={
+            reading
+              ? () => {
+                  stop();
+                  read(false);
+                  note("Measurement cancelled.");
+                }
+              : measure
+          }
+        >
+          {reading ? "Cancel measurement" : "Measure storage"}
         </button>
         <button
           disabled={busy || reading}
@@ -296,20 +307,7 @@ export function Privacy({
           Reclaim space
         </button>
       </div>
-      {reading && (
-        <div className="buttons">
-          <progress aria-label="Storage measurement" />
-          <button
-            onClick={() => {
-              stop();
-              read(false);
-              note("Measurement cancelled.");
-            }}
-          >
-            Cancel measurement
-          </button>
-        </div>
-      )}
+      {reading && <progress aria-label="Storage measurement" />}
       <p role="status">{status}</p>
       {info && (
         <>

@@ -1111,7 +1111,9 @@ it("invalidates exclusion samples and cancels reports even if replies arrive lat
   expect(screen.getByRole("progressbar").getAttribute("aria-label")).toBe(
     "Storage measurement",
   );
-  await u.click(screen.getByText("Cancel measurement"));
+  expect(document.activeElement).toBe(screen.getByText("Cancel measurement"));
+  await u.keyboard("{Enter}");
+  expect(document.activeElement).toBe(screen.getByText("Measure storage"));
   expect(invoke).toHaveBeenCalledWith("cancel_inventory", request);
   await act(async () => release({ directory: "obsolete", bytes: {} }));
   expect(screen.queryByText("obsolete")).toBeNull();
