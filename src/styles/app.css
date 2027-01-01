@@ -848,6 +848,7 @@ i.pdf:is(.DOCX, .XLSX, .PPTX) {
 .ocr-details p {
   margin: 0;
 }
+.pane button.primary,
 .ocr-details button {
   white-space: normal;
 }
