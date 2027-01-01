@@ -1,6 +1,23 @@
 import { defineConfig } from "vitest/config";
 export default defineConfig(({ mode }) => ({
   build: {
+    minify: "terser",
+    // Keep public React APIs, DOM properties, IPC and persistence keys intact.
+    // Private reconciler records stay inside the production client chunk.
+    // Recheck this allow-list when upgrading React DOM.
+    terserOptions: {
+      mangle: {
+        properties: {
+          regex:
+            /^(memoizedState|stateNode|memoizedProps|pendingProps|subtreeFlags|childLanes|alternate|sibling|lanes|updateQueue|containerInfo|pendingLanes|suspendedLanes|pingedLanes|entangledLanes|expiredLanes|warmLanes|hiddenUpdates|dehydrated|cachePool|baseState|baseQueue|lastRenderedState|lastRenderedReducer|callbackNode|callbackPriority|firstContext|nextEffect|lastEffect|elementType|actualStartTime|retryLane|_visibility|pendingContext|finishedWork|expirationTimes|retryCache|interleaved|treeContext|entanglements|pooledCache|renderingStartTime)$/,
+          keep_quoted: true,
+        },
+      },
+      ecma: 2020,
+      module: true,
+      compress: { passes: 3 },
+      format: { comments: /@license/ },
+    },
     modulePreload: false,
     rollupOptions: {
       input: [
