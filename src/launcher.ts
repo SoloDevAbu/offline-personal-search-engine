@@ -1,3 +1,4 @@
+import { applyLook, readLook } from "./services/look";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Hit, Page } from "./services";
 import "./styles/launcher.css";
@@ -25,12 +26,23 @@ let pending = 0,
   boundary = 0,
   composing = false,
   busy = false;
+let look = readLook();
 function appearance() {
+  look = readLook();
+  applyLook(look);
   document.documentElement.classList.toggle(
     "dark",
     theme === "Dark" || (theme === "System" && colors.matches),
   );
 }
+window.addEventListener("storage", (e) => {
+  if (e.key === "look" && session) {
+    appearance();
+    list.replaceChildren(...rows.map(option));
+    select(selected);
+    void size().catch(() => {});
+  }
+});
 colors.addEventListener("change", appearance);
 if (/Mac/.test(navigator.platform)) {
   for (const k of actions.querySelectorAll("kbd"))
@@ -67,8 +79,8 @@ function size(opening = false) {
   const height =
     68 +
     (status.textContent ? Math.min(70, status.scrollHeight + 1) : 0) +
-    (bar.hidden ? 0 : 44) +
-    (rows.length ? rows.length * 52 + 10 : 0);
+    (bar.hidden ? 0 : Math.max(44, bar.scrollHeight)) +
+    (rows.length ? list.scrollHeight : 0);
   return invoke("present_launcher", { session, height, opening });
 }
 function report(error: unknown) {
@@ -132,6 +144,8 @@ function option(hit: Hit, i: number) {
   const item = document.createElement("article");
   item.id = "hit-" + i;
   item.setAttribute("role", "option");
+  item.setAttribute("aria-posinset", String(i + 1));
+  item.setAttribute("aria-setsize", String(rows.length));
   const ext = hit.name.includes(".")
     ? hit.name.split(".").pop()!.toLowerCase()
     : "";
@@ -144,7 +158,12 @@ function option(hit: Hit, i: number) {
     node("strong", hit.name),
     node(
       "small",
-      [where, hit.snippet || hit.parent].filter(Boolean).join(" · "),
+      [
+        look.excerpts && where,
+        (look.excerpts && hit.snippet) || (look.paths && hit.parent),
+      ]
+        .filter(Boolean)
+        .join(" · "),
     ),
   );
   item.append(icon, info);
@@ -158,7 +177,7 @@ function option(hit: Hit, i: number) {
       : reason,
   );
   label.title = reason;
-  item.append(label);
+  if (look.excerpts) item.append(label);
   item.onclick = () => {
     select(i);
     field.focus();

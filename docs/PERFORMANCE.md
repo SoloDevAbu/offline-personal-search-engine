@@ -430,3 +430,9 @@ On a million-row synthetic copy, clustered snippet retrieval changed from repeat
 ## Privacy operations
 
 The storage inventory runs only on request using an independent read-only connection. Aggregate dbstat accounting can read many database pages. It is serialized separately from searches and interrupted when privacy changes. No per-file list crosses IPC. During revocation, both search surfaces temporarily lose index access until all cleanup batches commit. See the [measurement protocol](BENCHMARKS.md#privacy-operations). Integrity and compaction are manual and can take longer than ordinary search. The existing initialization, latency, memory and bundle gates remain unchanged.
+
+## Phase 17 display costs
+
+Measure the sum of every production file in dist, including the launcher and shared assets. Phase 16 recorded 298,864 bytes. The first Terser-only build on the same source measured 295,534 bytes. To make room for accessibility controls, the production build also shortens an explicit allow-list of private React DOM reconciler properties. Public hooks, DOM attributes and IPC keys must stay unchanged. Recheck the allow-list whenever updating React and verify minified interactions in both WebViews. Private field names in production debugging tools can differ. Development builds retain the original fields. The Phase 17 Linux production build measured 299,024 bytes (+160 bytes, 976 bytes below the absolute gate). The original relative comparison is still exceeded.
+
+Appearance controls mount only in Settings. Resizing uses the existing list and displayed page. No startup storage report, model, extra query or indexing restart is required. A rule sample is bounded independently of library size. Cancellation latency for a storage report depends on the next SQLite progress boundary. Keep all desktop resource, scrolling, launcher, storage, query and bundle comparisons visible.

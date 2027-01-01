@@ -103,3 +103,7 @@ The storage build uses the same bundled SQLite through rusqlite 0.37.0 (MIT), te
 ## Local storage preflight
 
 Storage directly reuses the locked libc 0.2.192 (MIT or Apache-2.0) on Unix for statvfs and windows-sys 0.61.2 (MIT or Apache-2.0) for GetDiskFreeSpaceExW. No additional runtime, permission plugin or model. SQLite dbstat and FTS5 use the existing bundled build.
+
+## Phase 17 development tools
+
+Terser 5.46.1 (BSD-2-Clause) minifies the Vite production build. Its source-map and CLI helpers run at build time. The Playwright adapter @axe-core/playwright 4.11.1 and axe-core 4.11.4 (MPL-2.0) run only in browser tests. These tools and their code are absent from the application runtime. The production dependency set is unchanged. Keep the React and scheduler notices when distributing the minified application.

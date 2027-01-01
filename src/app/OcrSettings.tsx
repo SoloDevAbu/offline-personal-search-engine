@@ -1,3 +1,4 @@
+import { consent } from "./Privacy";
 import { useState } from "react";
 import type { Snapshot } from "../services";
 
@@ -17,13 +18,15 @@ export function OcrSettings({
   return (
     <section className="ocr-settings" aria-labelledby="ocr-title">
       <h3 id="ocr-title">Offline text recognition (OCR)</h3>
-      <p role="status">
+      <p>
         English ·{" "}
-        {o.enabled
-          ? o.state === "Ready"
-            ? "Ready · model on demand"
-            : o.state
-          : "Off"}
+        <span role="status">
+          {o.enabled
+            ? o.state === "Ready"
+              ? "Ready · model on demand"
+              : o.state
+            : "Off"}
+        </span>
         {o.enabled &&
           " · " + o.completed + " completed · " + o.pending + " pending"}
         {o.discovering && " · Checking files…"}
@@ -54,7 +57,7 @@ export function OcrSettings({
             disabled={busy}
             onClick={() => {
               if (
-                confirm("Remove recognized text and vectors derived from it?")
+                consent("Remove recognized text and vectors derived from it?")
               )
                 send({ action: "Disable" });
             }}
@@ -81,7 +84,7 @@ export function OcrSettings({
             (!o.roots.some((id) => !roots.includes(id)) &&
               (!o.raster || raster) &&
               (!o.scans || scans)) ||
-            confirm("Remove recognized text and vectors that lose permission?")
+            consent("Remove recognized text and vectors that lose permission?")
           )
             send({ action: "Enable", roots, raster, scans });
         }}

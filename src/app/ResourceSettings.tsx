@@ -84,9 +84,9 @@ export function ResourceSettings({
             ? "On battery"
             : "Connected to power"}
       </small>
-      <small role="status">
-        {activity} · {scans} scans · {jobs} recognition and embedding jobs ·{" "}
-        {pending} pending paths
+      <small>
+        <span role="status">{activity}</span> · {scans} scans · {jobs}{" "}
+        recognition and embedding jobs · {pending} pending paths
       </small>
       <small>Models in memory · {models.join(", ") || "None"}</small>
     </section>

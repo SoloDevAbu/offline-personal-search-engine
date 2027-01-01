@@ -1,0 +1,66 @@
+[data-accent="Blue"] {
+  --deep: #174db0;
+  --light: #dfedff;
+  --bright: #accfff;
+  --dim: #183658;
+}
+[data-accent="Plum"] {
+  --deep: #772d82;
+  --light: #f4e3fa;
+  --bright: #f1b4ff;
+  --dim: #46274e;
+}
+:root.contrast .shell,
+:root.contrast {
+  --muted: currentColor;
+  --edge: currentColor;
+  --shadow: transparent;
+}
+@media (prefers-contrast: more) {
+  :root .shell,
+  :root {
+    --muted: currentColor;
+    --edge: currentColor;
+    --shadow: transparent;
+  }
+}
+:root.reduce * {
+  transition: none !important;
+  animation: none !important;
+  scroll-behavior: auto !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (forced-colors: active) {
+  [aria-selected="true"],
+  [aria-pressed="true"],
+  [aria-current] {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
+  :focus-visible {
+    outline: 3px solid Highlight !important;
+  }
+  button,
+  select,
+  input,
+  textarea {
+    border: 1px solid ButtonText !important;
+  }
+  mark {
+    text-decoration: underline;
+  }
+}
+.contrast :is(input, button, select, textarea, .search) {
+  border: 1px solid currentColor;
+}
+@media (prefers-contrast: more) {
+  :is(input, button, select, textarea, .search) {
+    border: 1px solid currentColor;
+  }
+}

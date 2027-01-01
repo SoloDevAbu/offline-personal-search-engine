@@ -50,6 +50,7 @@ pub(super) struct Fence {
     pub stopping: Arc<AtomicBool>,
     pub serial: Mutex<()>,
     report: Mutex<()>,
+    cancelled: Arc<AtomicU64>,
 }
 pub(super) struct Change<'a> {
     engine: &'a Engine,
@@ -246,7 +247,62 @@ impl Engine {
             |r| r.get(0),
         )
     }
+    /// Appearance-only writes must never replay an old consent snapshot.
+    pub fn set_theme(&self, theme: &str) -> Result<()> {
+        if !matches!(theme, "Light" | "Dark" | "System") {
+            return Err(Error::InvalidQuery);
+        }
+        self.db
+            .lock()
+            .unwrap()
+            .connection()
+            .execute("UPDATE settings SET theme=?", [theme])?;
+        Ok(())
+    }
+
+    /// Sample ownership links, never resolve paths or return filenames to the UI.
+    pub fn rule_impact(&self, location: Option<i64>, input: &str) -> Result<(usize, usize, bool)> {
+        let epoch = self.privacy_read()?;
+        let rules = Rules::parse(input).map_err(|_| Error::InvalidQuery)?;
+        let db = Database::reader(&self.file)?;
+        let sql = if location.is_some() {
+            "SELECT root,path FROM links k CROSS JOIN locations l ON l.id=k.location CROSS JOIN files f ON f.id=k.file WHERE k.location=? LIMIT 257"
+        } else {
+            "SELECT root,path FROM links k CROSS JOIN locations l ON l.id=k.location CROSS JOIN files f ON f.id=k.file LIMIT 257"
+        };
+        let mut stmt = db.connection().prepare(sql)?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(location))?;
+        let (mut checked, mut matches) = (0, 0);
+        while checked < 256 {
+            let Some(row) = rows.next()? else { break };
+            let root = path(row.get(0)?);
+            let file = path(row.get(1)?);
+            checked += 1;
+            matches += usize::from(if location.is_some() {
+                rules.matches(&root, &file, false)
+            } else {
+                rules.matches_global(&root, &file, false)
+            });
+        }
+        let more = rows.next()?.is_some();
+        self.privacy_verify(epoch)?;
+        Ok((matches, checked, more))
+    }
+
     pub fn usage(&self) -> Result<Inventory> {
+        self.measure_usage(0)
+    }
+
+    pub fn cancel_usage(&self, request: u64) {
+        self.privacy.cancelled.fetch_max(request, Ordering::AcqRel);
+    }
+
+    pub fn measure_usage(&self, request: u64) -> Result<Inventory> {
+        let cancelled = self.privacy.cancelled.clone();
+        let interrupted = move || request != 0 && cancelled.load(Ordering::Acquire) >= request;
+        if interrupted() {
+            return Err(Error::InvalidQuery);
+        }
         let epoch = self.privacy_read()?;
         let _report = self
             .privacy
@@ -256,9 +312,15 @@ impl Engine {
         let db = Database::reader(&self.file)?;
         let stop = self.privacy.stopping.clone();
         let now = self.privacy.epoch.clone();
+        // Aggregate dbstat can walk an entire b-tree in a single VM step.
+        // Check between trees as well as during the remaining count queries.
         db.connection().progress_handler(
-            2000,
-            Some(move || stop.load(Ordering::Acquire) || now.load(Ordering::Acquire) != epoch),
+            16,
+            Some(move || {
+                interrupted()
+                    || stop.load(Ordering::Acquire)
+                    || now.load(Ordering::Acquire) != epoch
+            }),
         );
         let bytes = storage::maintenance::usage(db.connection(), &self.file)?;
         let (documents, images) = db.connection().query_row(
@@ -267,6 +329,9 @@ impl Engine {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         self.privacy_verify(epoch)?;
+        if request != 0 && self.privacy.cancelled.load(Ordering::Acquire) >= request {
+            return Err(Error::InvalidQuery);
+        }
         Ok(Inventory {
             bytes,
             documents,

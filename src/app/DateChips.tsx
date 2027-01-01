@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import type { DateChip, Interpretation } from "../services";
 
 type Edit = { index: number; from: string; to: string };
@@ -57,12 +57,17 @@ export function DateChips({
   change: (v?: Choices) => void;
   error: boolean;
 }) {
+  const opener = useRef<HTMLButtonElement>(null);
   const [edit, set] = useState<Edit>();
+  function close() {
+    set(undefined);
+    opener.current?.focus();
+  }
   const removed = choices?.removed ?? [];
   const literal = choices?.literal;
   if (!chips.length && !choices && !error) return null;
   function apply(v?: Choices) {
-    set(undefined);
+    close();
     change(v);
   }
   return (
@@ -75,7 +80,10 @@ export function DateChips({
               <button
                 title="Adjust date range"
                 aria-label={"Adjust " + label}
-                onClick={() => set({ index, from: from ?? "", to: to ?? "" })}
+                onClick={(e) => {
+                  opener.current = e.currentTarget;
+                  set({ index, from: from ?? "", to: to ?? "" });
+                }}
               >
                 {label}
               </button>
@@ -119,11 +127,11 @@ export function DateChips({
         <form
           aria-label="Adjust calendar dates"
           onKeyDown={(e) => {
-            if (e.ctrlKey || e.metaKey) return;
+            if (e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return;
             e.stopPropagation();
             if (e.key === "Escape") {
               e.preventDefault();
-              set(undefined);
+              close();
             }
           }}
           onSubmit={(e) => {
@@ -144,6 +152,7 @@ export function DateChips({
           <label>
             From{" "}
             <input
+              autoFocus
               type="date"
               value={edit.from}
               max={edit.to || undefined}
@@ -162,7 +171,7 @@ export function DateChips({
           <button className="primary" disabled={!edit.from && !edit.to}>
             Apply dates
           </button>
-          <button type="button" onClick={() => set(undefined)}>
+          <button type="button" onClick={close}>
             Cancel
           </button>
         </form>

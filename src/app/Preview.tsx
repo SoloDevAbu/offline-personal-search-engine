@@ -148,6 +148,9 @@ function Picture({
     <>
       <div
         className="checker"
+        tabIndex={zoom ? 0 : undefined}
+        role="group"
+        aria-label="Image. Use arrow keys to pan when zoomed."
         data-pan={!!zoom}
         onPointerDown={(e) => {
           if (!zoom) return;

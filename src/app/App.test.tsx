@@ -1023,6 +1023,9 @@ it("loads storage and folder rules only on demand and confirms privacy actions",
     await u.click(screen.getByText("Reclaim space"));
     await u.click(screen.getByText("Clear index"));
     expect(confirm).toHaveBeenCalledTimes(3);
+    expect(confirm).toHaveBeenCalledWith(
+      expect.stringMatching(/Search may pause.*Original files/),
+    );
     for (const name of ["location_rules", "maintenance", "manage"])
       expect(invoke).not.toHaveBeenCalledWith(name, expect.anything());
     confirm.mockReturnValue(true);
@@ -1056,4 +1059,68 @@ it("retires indexed suggestions without replacing the active input across privac
   expect(screen.queryByText("ext:synthetic")).toBeNull();
   await u.keyboard("txt");
   expect(field.value).toBe("ext:txt");
+});
+
+it("restores display preferences independently of search mode and grants", async () => {
+  const u = userEvent.setup();
+  localStorage.setItem("look", '{"scale":150,"contrast":true}');
+  localStorage.setItem("preview", "off");
+  localStorage.setItem("previewWidth", "590");
+  render(<App />);
+  await u.click(screen.getByLabelText("Settings"));
+  const scale = screen.getByLabelText("Text size") as HTMLSelectElement;
+  expect(scale.value).toBe("150");
+  await u.selectOptions(
+    screen.getByLabelText("Preferred search mode"),
+    "smart",
+  );
+  await u.click(screen.getByText("Restore appearance defaults"));
+  expect(invoke).toHaveBeenCalledWith("preferences", { theme: "System" });
+  expect(scale.value).toBe("100");
+  expect(localStorage.getItem("preview")).toBeNull();
+  expect(localStorage.getItem("previewWidth")).toBeNull();
+  expect(localStorage.getItem("searchMode")).toBe("smart");
+  expect(document.documentElement.classList.contains("contrast")).toBe(false);
+  localStorage.removeItem("look");
+});
+
+it("invalidates exclusion samples and cancels reports even if replies arrive late", async () => {
+  const u = userEvent.setup();
+  const normal = vi.mocked(invoke).getMockImplementation()!;
+  let release: (value: unknown) => void;
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "inventory")
+      return new Promise((r) => {
+        release = r;
+      });
+    if (name === "rule_impact") return [7, 256, true];
+    return normal(name, args);
+  });
+  render(<App />);
+  await u.click(screen.getByLabelText("Settings"));
+  const field = screen.getByLabelText(/Global exclusions/);
+  await u.type(field, "ext:pdf");
+  await u.click(screen.getByText("Preview global rules"));
+  await screen.findByText(/7 of 256.*Sample only/);
+  await u.clear(field);
+  expect(screen.queryByText(/Sample only/)).toBeNull();
+  await u.click(screen.getByText("Measure storage"));
+  const request = vi
+    .mocked(invoke)
+    .mock.calls.find((c) => c[0] === "inventory")![1];
+  expect(screen.getByRole("progressbar").getAttribute("aria-label")).toBe(
+    "Storage measurement",
+  );
+  expect(document.activeElement).toBe(screen.getByText("Cancel measurement"));
+  await u.keyboard("{Enter}");
+  expect(document.activeElement).toBe(screen.getByText("Measure storage"));
+  expect(invoke).toHaveBeenCalledWith("cancel_inventory", request);
+  await act(async () => release({ directory: "obsolete", bytes: {} }));
+  expect(screen.queryByText("obsolete")).toBeNull();
+  expect(screen.getByText(/Measurement cancelled/)).toBeTruthy();
+  await u.click(screen.getByText("Measure storage"));
+  act(() => send({ ...indexed, sequence: 8, privacy: 1, interrupted: true }));
+  await act(async () => release({ directory: "obsolete", bytes: {} }));
+  expect(screen.queryByText("obsolete")).toBeNull();
+  expect(screen.getByText(/Access is locked/)).toBeTruthy();
 });

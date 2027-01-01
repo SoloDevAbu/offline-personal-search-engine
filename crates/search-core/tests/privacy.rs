@@ -139,3 +139,27 @@ fn interrupted_scan_cannot_restore_newly_excluded_files() {
     assert_eq!(e.snapshot().unwrap().total, 1);
     assert!(e.search(&query()).unwrap().rows.is_empty());
 }
+
+#[test]
+fn appearance_and_rule_preview_never_mutate_consent() {
+    let (_dir, e, _root, id) = setup();
+    let before = e.snapshot().unwrap();
+    e.set_theme("Light").unwrap();
+    assert!(e.set_theme("invalid").is_err());
+    assert_eq!(e.rule_impact(None, "ext:txt").unwrap(), (1, 2, false));
+    assert_eq!(
+        e.rule_impact(Some(id), "folder:sub").unwrap(),
+        (1, 2, false)
+    );
+    assert!(e.rule_impact(None, "path:../outside").is_err());
+    e.cancel_usage(4);
+    assert!(e.measure_usage(4).is_err());
+    assert!(e.measure_usage(5).is_ok());
+    let after = e.snapshot().unwrap();
+    assert_eq!(after.theme, "Light");
+    assert_eq!(before.privacy, after.privacy);
+    assert_eq!(before.cap, after.cap);
+    assert_eq!(before.exclusions, after.exclusions);
+    assert_eq!(before.total, after.total);
+    assert_eq!(e.search_request(1, &query()).unwrap().rows.len(), 1);
+}
