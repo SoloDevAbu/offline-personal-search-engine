@@ -441,6 +441,7 @@ pub async fn find(
     session: u64,
     query: super::Request,
 ) -> CommandResult<super::Page> {
+    super::license::require(&app)?;
     let id = request(&app, session, query.request)?;
     if query.query.text.trim().is_empty()
         || query.query.offset != 0
@@ -450,6 +451,7 @@ pub async fn find(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let mut page = app.state::<Index>().launcher_request(id, &query.query)?;
+        super::license::require(&app)?;
         app.state::<Desk>().lock().unwrap().check(session)?;
         page.more |= page.rows.len() > 8;
         page.rows.truncate(8);

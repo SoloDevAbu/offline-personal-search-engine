@@ -1,4 +1,7 @@
+#[cfg(feature = "commercial")]
+mod distribution;
 mod launcher;
+mod license;
 mod preview;
 mod resources;
 use launcher::Desk;
@@ -477,6 +480,7 @@ struct Request {
 }
 #[tauri::command]
 async fn search(app: tauri::AppHandle, query: Request) -> CommandResult<Page> {
+    license::require(&app)?;
     #[cfg(feature = "probe")]
     let start = std::time::Instant::now();
     let index = app.state::<Index>().inner().clone();
@@ -500,10 +504,12 @@ async fn search(app: tauri::AppHandle, query: Request) -> CommandResult<Page> {
             timer.elapsed().as_secs_f64() * 1000.
         );
     }
+    license::require(&app)?;
     answer
 }
 #[tauri::command]
 async fn extensions(app: tauri::AppHandle) -> CommandResult<Vec<String>> {
+    license::require(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<Index>()
             .extensions()
@@ -772,6 +778,7 @@ pub fn run() {
                 sink.publish(s);
             })?;
             app.manage(engine);
+            app.manage(license::Access::open(&dir));
             app.manage(dir);
             app.manage(updates.launcher.clone());
             app.manage(updates);
@@ -800,6 +807,7 @@ pub fn run() {
         });
     #[cfg(feature = "probe")]
     let main_handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        license::license,
         resources::background_preferences,
         resources::idle_window,
         launcher::shortcut::shortcut,
@@ -842,6 +850,7 @@ pub fn run() {
     ];
     #[cfg(not(feature = "probe"))]
     let main_handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        license::license,
         resources::background_preferences,
         resources::idle_window,
         launcher::shortcut::shortcut,

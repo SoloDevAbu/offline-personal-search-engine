@@ -34,6 +34,7 @@
       "tinyclip.q8",
       "VISUAL-NOTICES.txt",
       "LAUNCHER-NOTICES.txt",
+      "LICENSE-NOTICES.txt",
       "eng.traineddata"
     ],
     "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"],

@@ -116,16 +116,31 @@ test.beforeEach(async ({ page }) => {
         },
       ],
     };
+    let receipt: object | undefined;
     Object.assign(window, {
       __TAURI_INTERNALS__: {
         transformCallback: () => 1,
         invoke: async (
           name: string,
           args: {
+            op?: string;
+            code?: string;
             theme?: string;
             channel?: { onmessage: (m: object) => void };
           },
         ) => {
+          if (name === "license") {
+            if (args.op === "Install") {
+              if (args.code !== "fixture") throw "Invalid signature.";
+              receipt = {
+                purchase: "bundle",
+                masked: "••••1729",
+                issued: "2026-02-14",
+              };
+            }
+            if (args.op === "Remove") receipt = undefined;
+            return { development: true, receipt };
+          }
           if (name === "listen_launcher")
             args.channel?.onmessage({
               kind: "Open",
@@ -241,4 +256,60 @@ test("launcher on a scaled display", async ({ page }) => {
   await input.press("ArrowDown");
   await expect(input).toHaveAttribute("aria-activedescendant", "hit-1");
   await audit(page);
+});
+
+test("offline keyboard activation, file import and confirmed removal", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  await context.setOffline(true);
+  await page.getByLabel("Settings", { exact: true }).click();
+  await page.getByLabel("Jump to section").selectOption(".license");
+  const card = page.locator(".license");
+  await expect(card).toBeFocused();
+  await expect(card).toContainText("Not activated");
+  await expect(card).toContainText("Purchase link unavailable");
+  await page.keyboard.press("Tab");
+  const file = card.getByLabel("License file");
+  await expect(file).toBeFocused();
+  await page.keyboard.press("Tab");
+  const code = card.getByLabel("Or paste code");
+  await expect(code).toBeFocused();
+  await page.keyboard.type("invalid");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(card.getByRole("alert")).toHaveText("Invalid signature.");
+  await code.clear();
+  await file.setInputFiles({
+    name: "sample.abu-license",
+    mimeType: "text/plain",
+    buffer: Buffer.from("fixture"),
+  });
+  await card.getByRole("button", { name: "Activate license" }).click();
+  await expect(card).toContainText("bundle");
+  await expect(code).toBeFocused();
+  await expect(file).toHaveValue("");
+  await code.fill("invalid");
+  page.once("dialog", (dialog) => dialog.accept());
+  await card.getByText("Replace license").click();
+  await expect(card.getByRole("alert")).toBeVisible();
+  await expect(card).toContainText("••••1729");
+  const remove = card.getByText("Remove license");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await remove.click();
+  await expect(card).toContainText("bundle");
+  page.once("dialog", (dialog) => dialog.accept());
+  await remove.press("Enter");
+  await expect(card).toContainText("Not activated");
+  await expect(code).toHaveValue("");
+  await expect(code).toBeFocused();
+  await code.fill("fixture");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(card).toContainText("••••1729");
+  await expect(code).toHaveValue("");
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
+    "1729",
+  );
 });

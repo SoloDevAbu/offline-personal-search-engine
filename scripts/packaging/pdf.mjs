@@ -16,6 +16,7 @@ if (resources) {
     "SEMANTIC-NOTICES.txt",
     "VISUAL-NOTICES.txt",
     "LAUNCHER-NOTICES.txt",
+    "LICENSE-NOTICES.txt",
   ])
     assert.deepEqual(
       fs.readFileSync(path.join(resources, notice)),

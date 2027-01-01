@@ -1,5 +1,6 @@
 import { defineConfig } from "vitest/config";
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode, command }) => ({
+  esbuild: command === "build" ? { jsxImportSource: "/src" } : {},
   build: {
     minify: "terser",
     // Keep public React APIs, DOM properties, IPC and persistence keys intact.

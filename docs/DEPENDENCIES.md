@@ -107,3 +107,9 @@ Storage directly reuses the locked libc 0.2.192 (MIT or Apache-2.0) on Unix for 
 ## Phase 17 development tools
 
 Terser 5.46.1 (BSD-2-Clause) minifies the Vite production build. Its source-map and CLI helpers run at build time. The Playwright adapter @axe-core/playwright 4.11.1 and axe-core 4.11.4 (MPL-2.0) run only in browser tests. These tools and their code are absent from the application runtime. The production dependency set is unchanged. Keep the React and scheduler notices when distributing the minified application.
+
+## Offline license verification
+
+The Rust verifier uses [ed25519-dalek 2.2.0](https://docs.rs/ed25519-dalek/2.2.0/ed25519_dalek/struct.VerifyingKey.html#method.verify_strict) with default features off. It supplies strict Ed25519 verification without a second native crypto runtime, batch verifier or precomputed speed tables. No custom cryptography. The locked release and its curve25519-dalek 4.1.4 dependency use BSD-3-Clause, as does subtle. The locked RustCrypto dependencies, generic-array, derive and conditional fiat-crypto code permit MIT redistribution. Existing base64, chrono, serde, serde_json and tempfile provide encoding, date validation, deserialization and persistence. Tests alone create transient synthetic signing credentials with OS entropy. No new frontend dependency.
+
+Review Cargo.lock and [packaged license notices](../src-tauri/LICENSE-NOTICES.txt) for exact versions and attribution from the registry packages. Preserve copyright notices, license texts, disclaimers and BSD non-endorsement restrictions in source and binary distribution. The installer smoke checks compare installed notices byte for byte. These dependencies permit proprietary redistribution under those conditions. Recheck upstream advisories, notices and compatibility before any commercial release.

@@ -1,3 +1,4 @@
+import { License } from "./License";
 import { Appearance } from "./Appearance";
 import { readLook, applyLook } from "../services/look";
 import { Privacy, Impact, consent } from "./Privacy";
@@ -626,6 +627,7 @@ export default function App() {
                 <option value=".visual-settings">Visual</option>
               )}
               {state?.ocr && <option value=".ocr-settings">OCR</option>}
+              <option value=".license">License and purchases</option>
               <option value=".diagnostics">Diagnostics</option>
             </select>
             {locked && (
@@ -791,6 +793,7 @@ export default function App() {
                 busy={waiting}
               />
             )}
+            <License />
             <h3 className="diagnostics">System readiness</h3>
             <p>
               Offline Personal Search Engine{" "}

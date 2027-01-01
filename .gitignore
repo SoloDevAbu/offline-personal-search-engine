@@ -22,3 +22,5 @@ benchmarks/datasets/
 .DS_Store
 
 __pycache__/
+
+*.abu-license
