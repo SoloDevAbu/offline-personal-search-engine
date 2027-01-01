@@ -1,3 +1,4 @@
+import { defaults, type Look } from "../services/look";
 import { VisualThumbnail } from "./VisualThumbnail";
 import {
   memo,
@@ -37,9 +38,17 @@ function useLatestCallback<T extends unknown[], R>(fn: (...args: T) => R) {
 }
 // Continue the sequence across component remounts and WebView reloads.
 let requestId = Math.floor(performance.timeOrigin) * 1000;
-const rowHeight = 76;
-const windowStart = (top: number) =>
-  Math.max(0, Math.floor(top / (4 * rowHeight)) * 4 - 4);
+// Keep the 24-row cap. Spend less of it on overscan on taller displays.
+function windowStart(el: HTMLElement, height: number) {
+  const step = Math.max(
+    1,
+    Math.min(4, Math.floor((24 - Math.ceil(el.clientHeight / height)) / 2)),
+  );
+  return Math.max(
+    0,
+    Math.floor(el.scrollTop / (step * height)) * step - (step === 1 ? 0 : step),
+  );
+}
 function pattern(terms: string[]) {
   const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   return escaped.length
@@ -66,6 +75,7 @@ function highlight(text: string, match: RegExp | null) {
     : text;
 }
 export const Results = memo(function Results({
+  look = defaults,
   hidden,
   initialReference,
   smart,
@@ -84,6 +94,7 @@ export const Results = memo(function Results({
   previewRevision,
   platform,
 }: {
+  look?: Look;
   text: string;
   category: string;
   hidden?: boolean;
@@ -146,14 +157,25 @@ export const Results = memo(function Results({
   }
   useEffect(() => {
     if (!panel) return;
+    const trigger = document.querySelector<HTMLElement>(
+      ".filters [aria-expanded=true]",
+    );
+    if (panel === "advanced")
+      document
+        .querySelector<HTMLElement>(".advanced input,.advanced select")
+        ?.focus();
     const close = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") {
         e.stopPropagation();
         expand("");
       }
     };
     document.addEventListener("keydown", close);
-    return () => document.removeEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("keydown", close);
+      if (document.activeElement === document.body) trigger?.focus();
+    };
   }, [panel]);
   const current = page?.rows[selected];
   const navigation = useMemo<{ part?: number }>(
@@ -180,10 +202,13 @@ export const Results = memo(function Results({
   }, [large, menu, current]);
   useEffect(() => {
     if (!large && !menu) return;
+    const target = menu ? popup.current : dialog.current;
     const escape = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        target?.close?.();
         if (menu) actions(undefined);
         else {
           enlarge(false);
@@ -200,7 +225,15 @@ export const Results = memo(function Results({
       }
     };
     window.addEventListener("keydown", escape, true);
-    return () => window.removeEventListener("keydown", escape, true);
+    return () => {
+      window.removeEventListener("keydown", escape, true);
+      if (
+        document.activeElement === document.body &&
+        target &&
+        !target.isConnected
+      )
+        list.current?.focus();
+    };
   }, [large, menu]);
   const match = useMemo(() => pattern(page?.terms ?? []), [page?.terms]);
   const displayed = useRef("");
@@ -236,6 +269,7 @@ export const Results = memo(function Results({
       if (next < 0 || current?.path !== result.rows[next]?.path)
         setCopied(false);
       if (!refresh) list.current?.reset();
+      else if (next !== selected) list.current?.reveal(Math.max(0, next));
       reference.current = result.interpretation?.reference;
       displayed.current = key;
       suggest(
@@ -444,19 +478,24 @@ export const Results = memo(function Results({
   });
   const toggle = useLatestCallback(() => {
     enlarge(!large);
-    if (large) list.current?.focus();
+    if (large) {
+      dialog.current?.close?.();
+      list.current?.focus();
+    }
   });
   const key = useLatestCallback((e: KeyboardEvent) => {
     if (
       menu ||
       panel ||
+      e.keyCode === 229 ||
+      (e.target instanceof HTMLInputElement && !e.target.closest(".search")) ||
       e.ctrlKey ||
       e.metaKey ||
       e.altKey ||
       (e.shiftKey && e.key !== "F10") ||
       (e.target instanceof HTMLElement &&
         e.target.closest(
-          "textarea,audio,video,[role=separator],[contenteditable=true]",
+          "summary,textarea,audio,video,.passages,.checker,[role=separator],[contenteditable=true]",
         )) ||
       window.getSelection()?.toString() ||
       e.defaultPrevented ||
@@ -485,9 +524,20 @@ export const Results = memo(function Results({
           Math.max(0, cursor.current + (e.key === "ArrowRight" ? 1 : -1)),
         ),
       );
+      list.current?.reveal(cursor.current);
       return;
     }
-    if (e.key === "Enter") void action("open", page.rows[cursor.current]);
+    if (
+      e.target instanceof HTMLElement &&
+      e.target.classList.contains("list") &&
+      ["Home", "End"].includes(e.key)
+    ) {
+      e.preventDefault();
+      choose(e.key === "Home" ? 0 : page.rows.length - 1);
+      list.current?.reveal(cursor.current);
+    }
+    if (e.key === "Enter" && !e.repeat)
+      void action("open", page.rows[cursor.current]);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const i = Math.max(
@@ -666,16 +716,19 @@ export const Results = memo(function Results({
       {error && <p role="alert">{error}</p>}
       <section className="workspace">
         <div className="matches">
-          <div className="count" role="status">
-            {busy
-              ? "Searching…"
-              : page && (
-                  <>
-                    {page.rows.length ? offset + 1 + "–" : ""}
-                    {offset + page.rows.length}
-                    {page.more ? " +" : ""} results · {page.ms.toFixed(1)} ms
-                  </>
-                )}
+          <div className="count">
+            <span role="status" aria-busy={busy}>
+              {busy
+                ? "Searching…"
+                : page && (
+                    <>
+                      {page.rows.length ? offset + 1 + "–" : ""}
+                      {offset + page.rows.length}
+                      {page.more ? " +" : ""} results ·{" "}
+                      <span aria-hidden="true">{page.ms.toFixed(1)} ms</span>
+                    </>
+                  )}
+            </span>
             <button
               disabled={!offset || busy}
               onClick={() => setOffset(offset - 60)}
@@ -707,7 +760,7 @@ export const Results = memo(function Results({
             </div>
           ) : null}
           {!busy && !page?.rows.length && !error && (
-            <p className="empty">
+            <p className="empty" role="status">
               {visual
                 ? seed || text.trim()
                   ? "No matching images yet. Check filters and indexing progress in Settings."
@@ -721,6 +774,7 @@ export const Results = memo(function Results({
           )}
           <VirtualList
             ref={list}
+            look={look}
             rows={page?.rows}
             request={!hidden && (visual || smart) ? page?.request : undefined}
             selected={selected}
@@ -778,6 +832,7 @@ export const Results = memo(function Results({
               menu
               selection={!!menu.selection}
               action={(name, hit) => {
+                popup.current?.close?.();
                 actions(undefined);
                 return action(name, hit);
               }}
@@ -842,6 +897,7 @@ const noRows: Hit[] = [];
 const VirtualList = memo(function VirtualList({
   ref,
   rows = noRows,
+  look,
   selected,
   request,
   match,
@@ -850,6 +906,7 @@ const VirtualList = memo(function VirtualList({
   action,
 }: {
   ref: Ref<ListHandle>;
+  look: Look;
   rows?: Hit[];
   selected: number;
   request?: number;
@@ -859,8 +916,51 @@ const VirtualList = memo(function VirtualList({
   action: Action;
 }) {
   if (import.meta.env.MODE === "probe") performance.mark("listRender");
+  // Honor nonstandard WebView default font sizes as well as the app scale.
+  const [base] = useState(
+    () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16,
+  );
+  const rowHeight = Math.ceil(((look.compact ? 62 : 76) * base) / 16);
   const [start, setStart] = useState(0);
   const viewport = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = viewport.current!;
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() =>
+      setStart(windowStart(el, rowHeight)),
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [rowHeight]);
+  const active =
+    selected >= start && selected < start + 24 && rows[selected]
+      ? "file" + selected
+      : undefined;
+  // Arrow navigation keeps the caret in search. Expose the same current
+  // option there until a completion list takes ownership or focus moves.
+  useLayoutEffect(() => {
+    const field = document.activeElement;
+    if (
+      !active ||
+      !(field instanceof HTMLInputElement) ||
+      !field.closest(".search") ||
+      document.getElementById("completions")
+    )
+      return;
+    field.setAttribute("aria-controls", "result-list");
+    field.setAttribute("aria-activedescendant", active);
+    function clear() {
+      if (field?.getAttribute("aria-controls") === "result-list") {
+        field.removeAttribute("aria-controls");
+        field.removeAttribute("aria-activedescendant");
+      }
+    }
+    field.addEventListener("blur", clear);
+    return () => {
+      field.removeEventListener("blur", clear);
+      clear();
+    };
+  }, [active, rows]);
   useImperativeHandle(
     ref,
     () => ({
@@ -878,24 +978,23 @@ const VirtualList = memo(function VirtualList({
         if (top < el.scrollTop) el.scrollTop = top;
         else if (top + rowHeight > el.scrollTop + el.clientHeight)
           el.scrollTop = top + rowHeight - el.clientHeight;
+        setStart(windowStart(el, rowHeight));
       },
     }),
-    [],
+    [rowHeight],
   );
   return (
     <div
       ref={viewport}
       className="list"
+      id="result-list"
+      style={{ maxHeight: 23 * rowHeight }}
       tabIndex={0}
       role="listbox"
-      aria-activedescendant={
-        selected >= start && selected < start + 24 && rows[selected]
-          ? "file" + selected
-          : undefined
-      }
+      aria-activedescendant={active}
       aria-label="Search results"
       onScroll={(e) => {
-        const next = windowStart(e.currentTarget.scrollTop);
+        const next = windowStart(e.currentTarget, rowHeight);
         if (next !== start) setStart(next);
       }}
     >
@@ -903,6 +1002,9 @@ const VirtualList = memo(function VirtualList({
         {rows.slice(start, start + 24).map((h, k) => (
           <Row
             key={h.id}
+            look={look}
+            rowHeight={rowHeight}
+            size={rows.length}
             h={h}
             request={request}
             i={start + k}
@@ -919,6 +1021,9 @@ const VirtualList = memo(function VirtualList({
 });
 
 const Row = memo(function Row({
+  look,
+  rowHeight,
+  size,
   h,
   request,
   i,
@@ -928,6 +1033,9 @@ const Row = memo(function Row({
   context,
   action,
 }: {
+  look: Look;
+  rowHeight: number;
+  size: number;
   h: Hit;
   request?: number;
   i: number;
@@ -942,7 +1050,9 @@ const Row = memo(function Row({
       id={"file" + i}
       role="option"
       aria-selected={selected}
-      style={{ top: i * rowHeight }}
+      aria-posinset={i + 1}
+      aria-setsize={size}
+      style={{ top: i * rowHeight, height: rowHeight }}
       onContextMenu={(e) => {
         e.preventDefault();
         context(i, e.clientX, e.clientY);
@@ -964,34 +1074,48 @@ const Row = memo(function Row({
         <FileIcon hit={h} />
       )}
       <div>
-        <strong>{highlight(h.name, match)}</strong>
-        <small>{highlight(h.parent, match)}</small>
-        {h.evidence?.length && !h.snippet ? (
-          <small className="visual-score">{h.evidence.join(" · ")}</small>
-        ) : request && h.similarity !== undefined ? (
-          <small className="visual-score">
-            Visual match · {h.similarity.toFixed(2)} cosine similarity
+        <strong dir="auto" title={h.name}>
+          {highlight(h.name, match)}
+        </strong>
+        {look.paths && (
+          <small dir="auto" title={h.parent}>
+            {highlight(h.parent, match)}
           </small>
-        ) : (
-          h.image && !h.snippet && <ImageLine p={h.image} />
         )}
-        {h.snippet && (
-          <small>
-            {h.similarity !== undefined && <b>Semantic · </b>}
-            {h.evidence?.length ? (
-              <b className="visual-score">{h.evidence.join(" · ")} · </b>
+        {look.excerpts && (
+          <>
+            {h.evidence?.length && !h.snippet ? (
+              <small className="visual-score">{h.evidence.join(" · ")}</small>
+            ) : request && h.similarity !== undefined ? (
+              <small className="visual-score">
+                Visual match · {h.similarity.toFixed(2)} cosine similarity
+              </small>
             ) : (
-              h.ocrMatch && <b>OCR · </b>
+              h.image && !h.snippet && <ImageLine p={h.image} />
             )}
-            {(h.location || h.page) && <b>{h.location ?? pageLabel(h)} · </b>}
-            {excerpt(h, match)}
-          </small>
-        )}
-        {format(h) && !h.snippet && !h.evidence && h.status !== "Indexed" && (
-          <small>{h.status}</small>
+            {h.snippet && (
+              <small>
+                {h.similarity !== undefined && <b>Semantic · </b>}
+                {h.evidence?.length ? (
+                  <b className="visual-score">{h.evidence.join(" · ")} · </b>
+                ) : (
+                  h.ocrMatch && <b>OCR · </b>
+                )}
+                {(h.location || h.page) && (
+                  <b>{h.location ?? pageLabel(h)} · </b>
+                )}
+                {excerpt(h, match)}
+              </small>
+            )}
+            {format(h) &&
+              !h.snippet &&
+              !h.evidence &&
+              h.similarity === undefined &&
+              h.status !== "Indexed" && <small>{h.status}</small>}
+          </>
         )}
       </div>
-      <div>
+      <div hidden={!look.details}>
         <small>{bytes(h.size)}</small>
         <small>{date(h.modified)}</small>
       </div>

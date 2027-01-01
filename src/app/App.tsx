@@ -1,4 +1,6 @@
-import { Privacy } from "./Privacy";
+import { Appearance } from "./Appearance";
+import { readLook, applyLook } from "../services/look";
+import { Privacy, Impact, consent } from "./Privacy";
 import { ResourceSettings } from "./ResourceSettings";
 import { SemanticSettings } from "./SemanticSettings";
 import { OcrSettings } from "./OcrSettings";
@@ -77,7 +79,7 @@ const Navigation = memo(function Navigation({
     </button>
   );
   return (
-    <nav>
+    <nav aria-label="Library">
       <div className="brand">
         <i>
           <Icon name="search" />
@@ -131,6 +133,8 @@ export default function App() {
     input.current?.focus();
   }, []);
   const [hidden, hide] = useState(document.hidden);
+  const [look, display] = useState(readLook);
+  useLayoutEffect(() => applyLook(look), [look]);
   const [theme, appearance] = useState("System");
   const [waiting, wait] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -224,6 +228,14 @@ export default function App() {
       .catch((e) => fail(message(e)));
     const handler = (e: KeyboardEvent) => {
       if (
+        e.isComposing ||
+        e.keyCode === 229 ||
+        e.defaultPrevented ||
+        e.altKey ||
+        e.shiftKey
+      )
+        return;
+      if (
         (e.ctrlKey || e.metaKey) &&
         ["k", "f"].includes(e.key.toLowerCase())
       ) {
@@ -232,7 +244,7 @@ export default function App() {
         input.current?.focus();
         input.current?.select();
       }
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !(e.target instanceof HTMLTextAreaElement)) {
         fail("");
         setText("");
         show("All Files");
@@ -282,14 +294,14 @@ export default function App() {
   const control = (id: number, action: string) => {
     if (
       ["Clear", "Remove", "Disable", "Rebuild"].includes(action) &&
-      !confirm(
-        (action === "Rebuild"
+      !consent(
+        action === "Rebuild"
           ? "Refresh all indexed information for this folder? "
           : action === "Clear"
             ? "Clear all records, remove every location and turn off optional indexes? "
             : action +
-              " indexed records and revoke optional access for this folder? Other authorized locations keep their records. ") +
-          "Original files remain untouched.",
+              " indexed records and revoke optional access for this folder? ",
+        action !== "Clear",
       )
     )
       return;
@@ -406,7 +418,8 @@ export default function App() {
               <>
                 <p>
                   Privacy cleanup was interrupted. Access is locked until
-                  cleanup completes.
+                  cleanup completes. Resume to finish removing access. Original
+                  files stay untouched.
                 </p>
                 <button
                   disabled={waiting}
@@ -456,9 +469,9 @@ export default function App() {
                 !["Ready", "Complete"].includes(pdf.state)) && (
                 <article>
                   <strong>Document and image upgrade</strong>
-                  <p role="status">
-                    {pdf.state} · {pdf.processed} checked · {pdf.skipped}{" "}
-                    skipped
+                  <p>
+                    <span role="status">{pdf.state}</span> · {pdf.processed}{" "}
+                    checked · {pdf.skipped} skipped
                   </p>
                   {pdf.skipped > 0 && (
                     <p>
@@ -496,8 +509,8 @@ export default function App() {
               )}
             {!state?.locations.length && <p>No folders added yet.</p>}
             {state?.locations.map((l) => (
-              <article key={l.id}>
-                <strong>
+              <article key={l.id} aria-labelledby={"folder" + l.id}>
+                <strong id={"folder" + l.id}>
                   <Icon name="folder" />
                   {l.root}
                 </strong>
@@ -529,8 +542,8 @@ export default function App() {
                         />
                         Live updates
                       </label>
-                      <span data-live={l.live ?? "Off"} role="status">
-                        {l.live ?? "Off"}
+                      <span data-live={l.live ?? "Off"}>
+                        <span role="status">{l.live ?? "Off"}</span>
                         {l.pending ? " · " + l.pending + " pending" : ""}
                       </span>
                       {l.live &&
@@ -584,29 +597,65 @@ export default function App() {
         ) : view === "Settings" ? (
           <section className="pane">
             <h1>Settings</h1>
+            <select
+              aria-label="Jump to section"
+              value=""
+              onChange={(e) => {
+                const target = e.currentTarget
+                  .closest(".pane")
+                  ?.querySelector<HTMLElement>(e.target.value);
+                if (target) {
+                  target.tabIndex = -1;
+                  target.focus();
+                  target.scrollIntoView({ block: "start" });
+                }
+              }}
+            >
+              <option value="" disabled>
+                Jump to section…
+              </option>
+              <option value=".display">Display</option>
+              <option value=".keys summary">Shortcuts</option>
+              {state && (
+                <option value=".privacy">Privacy &amp; Index Management</option>
+              )}
+              {state?.semantic && (
+                <option value=".semantic-settings">Semantic</option>
+              )}
+              {state?.visual && (
+                <option value=".visual-settings">Visual</option>
+              )}
+              {state?.ocr && <option value=".ocr-settings">OCR</option>}
+              <option value=".diagnostics">Diagnostics</option>
+            </select>
             {locked && (
               <p role="status">Index access paused during maintenance.</p>
             )}
-            <label>
-              Appearance
-              <select
-                aria-label="Appearance"
-                value={theme}
-                onChange={(e) => {
-                  appearance(e.target.value);
+            <Appearance
+              look={look}
+              save={(value) => {
+                display(value);
+                localStorage.setItem("look", JSON.stringify(value));
+              }}
+              available={available}
+              visual={canSee}
+              busy={waiting || locked}
+              theme={theme}
+              change={(next, choice) => {
+                if (choice) {
+                  mode(choice);
+                  reference(undefined);
+                  setHint(undefined);
+                }
+                if (next) {
+                  appearance(next);
                   if (state)
-                    void command("preferences", {
-                      theme: e.target.value,
-                      cap: state.cap,
-                      exclusions: state.exclusions,
+                    void command("preferences", { theme: next }).then((ok) => {
+                      if (!ok) appearance(theme);
                     });
-                }}
-              >
-                {["Light", "Dark", "System"].map((v) => (
-                  <option key={v}>{v}</option>
-                ))}
-              </select>
-            </label>
+                }
+              }}
+            />
             {state?.resources && (
               <ResourceSettings
                 state={state}
@@ -619,6 +668,7 @@ export default function App() {
             <Shortcut mac={info?.platform === "macos"} />
             {state && (
               <form
+                className="privacy"
                 key={state.exclusions + state.cap + String(state.images)}
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -627,8 +677,8 @@ export default function App() {
                     (Number(data.get("cap")) * 1024 !== state.cap ||
                       state.exclusions !== data.get("rules") ||
                       (state.images && !data.has("images"))) &&
-                    !confirm(
-                      "Apply changes and remove excluded data? Limit changes reset records. Zero disables OCR, text vectors and image analysis. Disabling analysis clears visual vectors. Original files are safe.",
+                    !consent(
+                      "Apply changes and remove excluded data? Limit changes reset records. Zero disables OCR, text vectors and image analysis. Disabling analysis clears visual vectors.",
                     )
                   )
                     return;
@@ -692,6 +742,7 @@ export default function App() {
                   legacy lists activates prefixes. Use literal: for names
                   containing a colon.
                 </p>
+                <Impact epoch={epoch} busy={waiting || locked} />
                 <div className="buttons">
                   <button disabled={waiting || locked} type="submit">
                     Save indexing settings
@@ -740,7 +791,7 @@ export default function App() {
                 busy={waiting}
               />
             )}
-            <h3>System readiness</h3>
+            <h3 className="diagnostics">System readiness</h3>
             <p>
               Offline Personal Search Engine{" "}
               {info &&
@@ -765,6 +816,7 @@ export default function App() {
         ) : (
           <Locations.Provider value={state?.locations ?? []}>
             <Results
+              look={look}
               hidden={hidden}
               key={epoch + "-" + transfer?.id}
               initialReference={

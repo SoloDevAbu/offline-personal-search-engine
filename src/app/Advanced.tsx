@@ -149,7 +149,7 @@ export function Chips({
   if (f.from) add(f.date + " from " + f.from, { from: "" });
   if (f.to) add(f.date + " through " + f.to, { to: "" });
   return items.length ? (
-    <div className="chips" aria-label="Active filters">
+    <div className="chips" role="group" aria-label="Active filters">
       {items.map(({ label, remove }, i) => (
         <button
           key={i}

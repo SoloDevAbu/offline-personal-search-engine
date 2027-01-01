@@ -161,6 +161,12 @@ export function SearchInput({
       );
   }
   const items = completions().slice(0, 7);
+  useLayoutEffect(() => {
+    if (pos >= 0)
+      document
+        .getElementById("completion" + pos)
+        ?.scrollIntoView?.({ block: "nearest" });
+  }, [pos]);
   function apply(word: string) {
     const value = phrase
       ? text.slice(0, -phrase.length) + word
@@ -213,11 +219,12 @@ export function SearchInput({
           change(e.target.value);
         }}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) {
             e.stopPropagation();
             return;
           }
-          if (!items.length) return;
+          if (!items.length || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)
+            return;
           if (!["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key))
             return;
           e.preventDefault();

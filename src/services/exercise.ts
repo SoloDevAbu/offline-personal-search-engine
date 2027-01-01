@@ -79,6 +79,12 @@ export async function exercise(ipc: number) {
     const select = document.querySelector<HTMLSelectElement>(
       'select[aria-label="Appearance"]',
     )!;
+    // Use the existing native theme round trip to check row scaling too.
+    const density = document.querySelector<HTMLSelectElement>(
+      "select[name=density]",
+    )!;
+    density.value = theme === "Dark" ? "1" : "0";
+    density.dispatchEvent(new Event("change", { bubbles: true }));
     select.value = theme;
     select.dispatchEvent(new Event("change", { bubbles: true }));
     await sleep(150);
@@ -87,6 +93,18 @@ export async function exercise(ipc: number) {
       () =>
         document.querySelector(".inspector") && document.querySelector("mark"),
     );
+    const row = document.querySelector<HTMLElement>(".list [role=option]")!;
+    const height = Math.ceil(
+      ((theme === "Dark" ? 62 : 76) *
+        parseFloat(getComputedStyle(document.documentElement).fontSize)) /
+        16,
+    );
+    if (
+      row.offsetHeight !== height ||
+      row.getAttribute("aria-posinset") !== "1" ||
+      row.getAttribute("aria-selected") !== "true"
+    )
+      throw Error("Invalid virtual row geometry or selection");
     await shot(theme.toLowerCase());
   }
   await advanced(field);

@@ -1,3 +1,4 @@
+import { consent } from "./Privacy";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { bytes, type Snapshot } from "../services";
@@ -26,8 +27,8 @@ export function SemanticSettings({
       <h3 id={kind + "-title"}>
         {visual ? "Visual image search" : "Semantic text search"}
       </h3>
-      <p role="status">
-        English · {index.state}
+      <p>
+        English · <span role="status">{index.state}</span>
         {enabled && (
           <>
             {" "}
@@ -98,7 +99,7 @@ export function SemanticSettings({
             <button
               disabled={busy}
               onClick={() => {
-                if (confirm("Delete and regenerate " + kind + " vectors?"))
+                if (consent("Delete and regenerate " + kind + " vectors?"))
                   send({ action: "Rebuild" });
               }}
             >
@@ -108,7 +109,7 @@ export function SemanticSettings({
               disabled={busy}
               onClick={() => {
                 if (
-                  confirm(
+                  consent(
                     "Disable " + kind + " search and delete its local index?",
                   )
                 )
@@ -148,7 +149,7 @@ export function SemanticSettings({
           measure("");
           if (
             !index.roots.some((id) => !roots.includes(id)) ||
-            confirm("Remove vectors that lose folder permission?")
+            consent("Remove vectors that lose folder permission?")
           )
             send({ action: "Enable", roots });
         }}

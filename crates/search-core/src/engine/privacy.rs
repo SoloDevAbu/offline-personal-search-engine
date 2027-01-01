@@ -312,8 +312,10 @@ impl Engine {
         let db = Database::reader(&self.file)?;
         let stop = self.privacy.stopping.clone();
         let now = self.privacy.epoch.clone();
+        // Aggregate dbstat can walk an entire b-tree in a single VM step.
+        // Check between trees as well as during the remaining count queries.
         db.connection().progress_handler(
-            2000,
+            16,
             Some(move || {
                 interrupted()
                     || stop.load(Ordering::Acquire)
