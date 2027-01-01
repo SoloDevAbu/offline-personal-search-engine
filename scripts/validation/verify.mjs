@@ -92,6 +92,7 @@ if (full) {
             const bytes = fs.readFileSync(file);
             for (const marker of [
               "OFFLINE_SEARCH_FIXTURE",
+              "abu1.sample-v1.",
               "probe_folder",
               "profile_mode",
               "probe_state",

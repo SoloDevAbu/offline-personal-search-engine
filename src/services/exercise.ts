@@ -1,4 +1,5 @@
 // Included only by the probe build. Drive the rendered controls against real IPC.
+import sample from "../../crates/licensing/fixtures/bundle.txt?raw";
 import { invoke } from "@tauri-apps/api/core";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const paint = () =>
@@ -73,6 +74,14 @@ export async function exercise(ipc: number) {
   if (rows.length < 2) throw Error("Missing fixture results");
   rows[1].click();
   await shot("inspector");
+  // The isolated probe profile accepts only synthetic receipts.
+  const signed = await invoke<{ receipt: { purchase: string } }>("license", {
+    op: "Install",
+    code: sample,
+  });
+  if (signed.receipt.purchase !== "bundle")
+    throw Error("Offline license verification failed");
+  await invoke("license", { op: "Remove" });
   for (const theme of ["Dark", "Light"]) {
     click("Settings");
     await paint();

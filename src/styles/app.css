@@ -1204,3 +1204,6 @@ footer {
     display: none;
   }
 }
+.license input {
+  width: 50%;
+}
