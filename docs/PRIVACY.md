@@ -100,3 +100,11 @@ Matching ignores case. Use / or backslash between path components. Wildcards in 
 - **Check integrity** verifies SQLite, foreign keys and full-text postings. It does not repair corruption. Preserve a copy of the closed database and sidecars before recovery. **Reclaim space** rewrites the database on request after free-space checks. Wait for it to finish before quitting. Check free space and retry if busy or interrupted. Neither operation guarantees forensic erasure.
 
 No persistent query history, telemetry or remote crash reporting is added. Native errors use fixed descriptions. Logical deletion may leave bytes in reusable pages, sidecars, backups or operating-system caches. Clipboard data, content already opened in other apps and their network behavior remain outside index control. Protect local storage and backups accordingly.
+
+### Preview exclusions and cancel storage reports
+
+**Preview global rules** and **Preview folder rules** read at most 256 existing indexed ownership links and check one more for overflow. A file with two owners may appear twice in a global sample. The number describes matching links, not how many unique files will disappear. Only the proposed list is evaluated. The sample cannot predict future files, rescan additions or overall impact outside the sample. No paths are returned. Editing the form discards the count.
+
+**Measure storage** shows an indeterminate progress indicator. Cancel discards the pending result immediately. The reader exits cooperatively at SQLite progress checks, which can take time during a large b-tree read. Leaving Settings or changing permissions also retires the report. This action does not stop indexing, cleanup or compaction.
+
+Display choices live locally in the WebView alongside the existing preview and mode preferences. They contain no queries or filenames. Theme continues to use SQLite. A theme-only update writes one column without touching indexing preferences or invalidating authorizations.
