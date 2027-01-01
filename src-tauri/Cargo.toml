@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+licensing = { path = "../crates/licensing" }
 tempfile = "3"
 serde_json = "1"
 tokio = { version = "1", features = ["time", "sync"] }
@@ -26,14 +27,16 @@ rfd = { version = "0.16", default-features = false }
 arboard = { version = "=3.7.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_Power", "Win32_System_SystemServices", "Win32_System_SystemInformation"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Power", "Win32_System_SystemServices", "Win32_System_SystemInformation"] }
 
 [target.'cfg(target_os="macos")'.dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace", "NSRunningApplication"] }
 
 [build-dependencies]
+licensing = { path = "../crates/licensing", optional = true }
 tauri-build = { version = "2", features = [] }
 
 [features]
+commercial = ["dep:licensing"]
 probe = ["storage/probe"]
 custom-protocol = ["tauri/custom-protocol"]
