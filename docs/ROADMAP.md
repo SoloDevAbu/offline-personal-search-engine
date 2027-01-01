@@ -17,6 +17,6 @@
 - Phase 15 - Large-scale performance optimization
 - Phase 16 - Privacy and index management
 - Phase 17 - Customization and accessibility
-- Phase 18 - Licensing and purchases
+- Phase 18 - [Licensing and purchases](LICENSING.md)
 - Phase 19 - Private distribution and updates
 - Phase 20 - Production hardening and release

@@ -8,6 +8,10 @@ Proprietary offline desktop search. Use **Add Folder** to select local files. Th
 
 In **Settings → Display & search**, adjust text size, density, contrast, motion, accent, result details and the preview panel. See the [display guide and keyboard shortcuts](docs/ACCESSIBILITY.md).
 
+## License and purchases
+
+Search stays unlocked in this development edition. Open **Settings → License and purchases** to try offline activation with [synthetic receipts and recovery instructions](docs/LICENSING.md). Live checkout is unavailable.
+
 ## Manage local data
 
 Open **Settings → Privacy & Index Management** to review folder access and activity, set exclusions, measure storage or check integrity. Add a global rule such as `ext:bak` before importing a folder, or choose **Folder exclusions** to restrict one owner. Pausing retains existing records. **Clear index** removes every location and its indexed data while keeping original files. Read the [rule examples, removal options and limitations](docs/PRIVACY.md#manage-the-index).
