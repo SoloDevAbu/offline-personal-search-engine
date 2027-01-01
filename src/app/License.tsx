@@ -64,9 +64,12 @@ export function License() {
       }}
     >
       <h2>License and purchases</h2>
-      <p role="status">
-        {state?.development &&
-          "Development edition · Sample licenses only · Search unlocked. "}
+      {state?.development && (
+        <small>
+          Development edition · Sample licenses only · Search unlocked.
+        </small>
+      )}
+      <p role="status" className={receipt ? "done" : undefined}>
         {receipt ? (
           <>
             Active · Offline Personal Search · {receipt.purchase} ·{" "}
@@ -82,25 +85,28 @@ export function License() {
         Verify a one-time purchase offline. To recover access, import the
         original file or code from your Abu Store receipt.
       </p>
-      <label>
-        License file
-        <input type="file" accept=".abu-license,.txt" disabled={busy} />
-      </label>
-      <label>
-        Or paste code
-        <textarea
-          autoComplete="off"
-          spellCheck={false}
-          maxLength={8192}
-          readOnly={busy}
-        />
-      </label>
+      <div className="choices">
+        <label>
+          License file
+          <input type="file" accept=".abu-license,.txt" disabled={busy} />
+        </label>
+        <label>
+          Or paste code
+          <textarea
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={8192}
+            readOnly={busy}
+          />
+        </label>
+      </div>{" "}
       <div className="buttons">
         <button className="primary" disabled={busy || !state}>
           {receipt ? "Replace" : "Activate"} license
         </button>
         {(receipt || state?.error) && (
           <button
+            className="danger"
             type="button"
             disabled={busy}
             onClick={(e) => {

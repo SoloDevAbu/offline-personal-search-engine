@@ -634,6 +634,7 @@ export const Results = memo(function Results({
           aria-expanded={panel === "advanced"}
           onClick={() => expand(panel === "advanced" ? "" : "advanced")}
         >
+          <Icon name="filter" />
           Advanced
         </button>
         <button
@@ -761,6 +762,7 @@ export const Results = memo(function Results({
           ) : null}
           {!busy && !page?.rows.length && !error && (
             <p className="empty" role="status">
+              <Icon name={visual ? "image" : "search"} />
               {visual
                 ? seed || text.trim()
                   ? "No matching images yet. Check filters and indexing progress in Settings."
@@ -1161,6 +1163,26 @@ const Inspector = memo(function Inspector({
           <Icon name={large ? "close" : "expand"} />
         </button>
       </section>
+      {children}
+      <section className="action-bar" role="group" aria-label="File actions">
+        <Toolbar
+          current={current}
+          action={action}
+          platform={platform}
+          copied={copied}
+        />
+        <button
+          title="Quick actions"
+          aria-label="Quick actions"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => {
+            const b = e.currentTarget.getBoundingClientRect();
+            more(b.left, b.bottom);
+          }}
+        >
+          <Icon name="more" />
+        </button>
+      </section>
       {current.evidence && (
         <details className="semantic-explanation smart-reasons">
           <summary>Why this result?</summary>
@@ -1204,26 +1226,6 @@ const Inspector = memo(function Inspector({
           <p>{excerpt(current, null)}</p>
         </div>
       )}
-      {children}
-      <section className="action-bar" role="group" aria-label="File actions">
-        <Toolbar
-          current={current}
-          action={action}
-          platform={platform}
-          copied={copied}
-        />
-        <button
-          title="Quick actions"
-          aria-label="Quick actions"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={(e) => {
-            const b = e.currentTarget.getBoundingClientRect();
-            more(b.left, b.bottom);
-          }}
-        >
-          <Icon name="more" />
-        </button>
-      </section>
       {current.ocr && (
         <Recognition key={current.id + ":" + current.ocr} hit={current} />
       )}
@@ -1252,7 +1254,10 @@ const Inspector = memo(function Inspector({
         [current.category === "image" ? "Image analysis" : "Text extraction"]:
           current.status,
       }).map(([label, value]) => (
-        <div key={label}>
+        <div
+          className={label === "Full path" ? "datum path" : "datum"}
+          key={label}
+        >
           <small>{label}</small>
           {value}
         </div>
@@ -1363,7 +1368,11 @@ function Toolbar({
                 ? "Explorer"
                 : "folder"),
         ],
-        ["copy", "copy", copied ? "Copied" : "Copy file path"],
+        [
+          "copy",
+          copied ? "check" : "copy",
+          copied ? "Copied" : "Copy file path",
+        ],
         ...(menu
           ? [
               ["copyName", "", "Copy filename"],

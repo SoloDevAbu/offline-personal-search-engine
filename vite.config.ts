@@ -1,6 +1,27 @@
 import { defineConfig } from "vitest/config";
 export default defineConfig(({ mode, command }) => ({
-  esbuild: command === "build" ? { jsxImportSource: "/src" } : {},
+  esbuild:
+    command === "build"
+      ? {
+          jsx: "transform",
+          jsxFactory: "createElement",
+          jsxFragment: "Fragment",
+          tsconfigRaw: { compilerOptions: { jsx: "react" } },
+        }
+      : {},
+  plugins: [
+    {
+      name: "react-factory",
+      apply: "build",
+      enforce: "pre",
+      transform(code, id) {
+        if (id.endsWith(".tsx"))
+          return (
+            'import {createElement,Fragment} from "/src/jsx-runtime";' + code
+          );
+      },
+    },
+  ],
   build: {
     minify: "terser",
     // Keep public React APIs, DOM properties, IPC and persistence keys intact.

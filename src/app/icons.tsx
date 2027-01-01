@@ -1,4 +1,7 @@
 const paths: Record<string, string> = {
+  check: "M4 12l5 5L20 6",
+  filter: "M3 5h18 M6 12h12 M10 19h4",
+  brand: "M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5",
   search: "M17 17l5 5 M19 10.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 1 1 17 0",
   all: "M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z",
   document: "M5 2h9l5 5v15H5z M14 2v6h5 M8 12h8 M8 16h6",

@@ -1,25 +1,245 @@
+/* Shared between React and the native launcher's independent WebView. */
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+p,
+h3 {
+  margin: 0;
+}
+body {
+  font:
+    0.875rem/1.48 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    system-ui,
+    sans-serif;
+}
 [data-accent="Blue"] {
-  --deep: #174db0;
-  --light: #dfedff;
-  --bright: #accfff;
-  --dim: #183658;
+  --deep: #2655bf;
+  --light: #e9f0ff;
+  --bright: #a8c9ff;
+  --dim: #233856;
 }
 [data-accent="Plum"] {
-  --deep: #772d82;
-  --light: #f4e3fa;
-  --bright: #f1b4ff;
-  --dim: #46274e;
+  --deep: #823784;
+  --light: #f7eafa;
+  --bright: #ecb7f7;
+  --dim: #462749;
+}
+main,
+nav {
+  min-width: 0;
+  min-height: 0;
+}
+:root,
+.shell {
+  color-scheme: light;
+  --bg: #fff;
+  --panel: #f5f7f7;
+  --ink: #19252b;
+  --muted: #53636d;
+  --edge: #dde4e5;
+  --line: 1px solid var(--edge);
+  --btn: var(--deep, #066b56);
+  --green: var(--btn);
+  --tint: var(--light, #e2f4ee);
+  --shadow: #142e3912;
+  --danger: #b2342a;
+  color: var(--ink);
+  background: var(--bg);
+}
+:root.dark,
+.shell[data-theme="Dark"] {
+  color-scheme: dark;
+  --bg: #191d22;
+  --panel: #12161a;
+  --ink: #f2f5f7;
+  --muted: #acb8c3;
+  --edge: #343a42;
+  --green: var(--bright, #79e0bf);
+  --tint: var(--dim, #153d35);
+  --shadow: #070e184d;
+  --danger: #ffada5;
+}
+@media (prefers-color-scheme: dark) {
+  .shell[data-theme="System"] {
+    color-scheme: dark;
+    --bg: #191d22;
+    --panel: #12161a;
+    --ink: #f2f5f7;
+    --muted: #acb8c3;
+    --edge: #343a42;
+    --green: var(--bright, #79e0bf);
+    --tint: var(--dim, #153d35);
+    --shadow: #070e184d;
+    --danger: #ffada5;
+  }
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: var(--line);
+  border-radius: 7px;
+  padding: 7px 11px;
+}
+button,
+select,
+summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+button,
+select {
+  transition: background-color 90ms;
+}
+button:hover,
+select:hover,
+button[aria-pressed="true"] {
+  color: var(--green);
+  background: var(--tint);
+}
+button:active {
+  box-shadow: inset 0 1px 4px var(--shadow);
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+  scroll-margin: 6px;
+}
+kbd,
+#dismiss {
+  font: 500 0.72rem system-ui;
+  color: var(--muted);
+  background: var(--panel);
+  border: var(--line);
+  border-radius: 5px;
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+small,
+p,
+footer {
+  color: var(--muted);
+}
+svg,
+i {
+  flex: none;
+}
+[role="option"] {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  gap: 13px;
+  border-radius: 9px;
+}
+[role="option"]:hover {
+  background: var(--panel);
+}
+[role="option"][aria-selected="true"] {
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 19%, transparent);
+}
+[role="option"] > div:first-of-type {
+  min-width: 0;
+  flex: 1;
+}
+[role="option"] :is(small, strong, em) {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[role="option"] strong {
+  font-weight: 620;
+  font-size: 0.9375rem;
+  letter-spacing: -0.018em;
+}
+[role="option"] small {
+  font-size: 0.765rem;
+}
+i {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--tint);
+  color: var(--green);
+}
+i.document,
+i.DOCX {
+  background: #e5eeff;
+  color: #275aad;
+}
+i.image,
+[data-type="image"] {
+  background: #efe9ff;
+  color: #7243ac;
+}
+i.video,
+i.audio,
+i.PPTX {
+  background: #ffeddf;
+  color: #a43f19;
+}
+i.XLSX {
+  background: #dcf6e9;
+  color: #116442;
+}
+i.PDF {
+  background: #ffe7e6;
+  color: #b52f2c;
+}
+i.pdf {
+  position: relative;
+  width: 32px;
+  height: 38px;
+  border-radius: 4px;
+  font: 750 10px system-ui;
+  padding-top: 11px;
+  clip-path: polygon(0 0, 70% 0, 100% 25%, 100% 100%, 0 100%);
+}
+i.pdf:before,
+i.pdf:after {
+  content: "";
+  position: absolute;
+  background: currentColor;
+  opacity: 0.32;
+}
+i.pdf:before {
+  right: 0;
+  top: 0;
+  width: 10px;
+  height: 10px;
+  border-bottom-left-radius: 3px;
+}
+i.pdf:after {
+  top: 8px;
+  left: 6px;
+  width: 12px;
+  height: 2px;
+  box-shadow: 0 4px;
 }
 :root.contrast .shell,
 :root.contrast {
-  --muted: currentColor;
+  --muted: var(--ink);
   --edge: currentColor;
   --shadow: transparent;
 }
 @media (prefers-contrast: more) {
   :root .shell,
   :root {
-    --muted: currentColor;
+    --muted: var(--ink);
     --edge: currentColor;
     --shadow: transparent;
   }

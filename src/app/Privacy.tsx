@@ -273,7 +273,7 @@ export function Privacy({
           )}
         </>
       )}
-      <h3>Local storage &amp; maintenance</h3>
+      <h3 className="storage">Local storage &amp; maintenance</h3>
       <p>
         Storage is measured on request. File lengths include sidecars. Logical
         pages include reusable space and may overlap those files. Do not add the
@@ -315,12 +315,14 @@ export function Privacy({
           <p>
             {info.documents} text records · {info.images} image records
           </p>
-          {Object.entries(groups).map(([k, label]) => (
-            <div className="health" key={k}>
-              {label}
-              <strong>{bytes(info.bytes[k])}</strong>
-            </div>
-          ))}
+          <div className="inventory">
+            {Object.entries(groups).map(([k, label]) => (
+              <div className="health" key={k}>
+                {label}
+                <strong>{bytes(info.bytes[k])}</strong>
+              </div>
+            ))}
+          </div>
         </>
       )}
     </article>
