@@ -996,3 +996,8 @@ i.pdf:is(.DOCX, .XLSX, .PPTX) {
   display: block;
   margin-top: 6px;
 }
+
+.folder-rules {
+  max-width: 60%;
+  text-transform: none;
+}

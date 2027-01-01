@@ -25,6 +25,8 @@ export type ResourcePreferences = {
   paused: boolean;
 };
 export interface Snapshot {
+  privacy?: number;
+  interrupted?: boolean;
   resources?: ResourcePreferences & {
     effective: ResourcePreferences["mode"];
     battery: boolean | null;

@@ -119,3 +119,7 @@ cargo test --locked -p search-core --test import_live -- --nocapture
 - During a real nested import, require an unrelated watch to commit before the parent scan exits. Verify overlapping ownership, independent launcher and main request cancellation, and unchanged metadata-only rescans. Timing is diagnostic. The ordering and ownership assertions determine correctness.
 
 Use synthetic fixtures only. These tests complement the existing migration, live overflow, interrupted scan, consent, models, resource mode, native interaction and packaged application suites.
+
+## Index privacy
+
+Use `cargo test --locked -p search-core --test privacy --test consent` for nested grants, real-model consent interactions, interrupted cleanup, scans, disconnected storage, authorization and both search surfaces. Use `cargo test --locked -p storage --test persistence --test maintenance` for migration, page accounting, integrity and busy readers. Storage library tests inject low space. The React App tests cover interruption, stale responses, on-demand measurement and confirmation. Launcher tests cover immediate row retirement on refresh. All inputs are synthetic. Full verification also records [privacy operation timings](BENCHMARKS.md#privacy-operations).

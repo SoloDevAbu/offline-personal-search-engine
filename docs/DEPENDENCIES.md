@@ -99,3 +99,7 @@ Phase 14 reuses locked dependencies. Windows power and memory APIs use windows-s
 ## Phase 15 database creation
 
 The storage build uses the same bundled SQLite through rusqlite 0.37.0 (MIT), tempfile 3.27.0 (MIT) and flate2 1.1.11 (MIT or Apache-2.0) to generate the compressed, empty schema. At runtime tempfile provides no-clobber publication and flate2 decodes the embedded asset. These versions already ship in the dependency graph. The existing Rust license inventory and notices apply. SQLite's built-in JSON table functions handle bound integer IDs. No loadable SQLite extension, external database file or runtime download is needed.
+
+## Local storage preflight
+
+Storage directly reuses the locked libc 0.2.192 (MIT or Apache-2.0) on Unix for statvfs and windows-sys 0.61.2 (MIT or Apache-2.0) for GetDiskFreeSpaceExW. No additional runtime, permission plugin or model. SQLite dbstat and FTS5 use the existing bundled build.

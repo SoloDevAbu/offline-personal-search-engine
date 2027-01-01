@@ -10,7 +10,7 @@
 
 ## Persistence and concurrency
 
-foundation.sqlite migrates schema 0 through 6 transactionally to version 7. Unknown versions are rejected. One mutex serializes production writes. A separate read-only connection searches committed WAL snapshots, with SQLite progress interrupting superseded queries. Diagnostics use a short independent connection. Search results are ordered deterministically for an unchanged index. Concurrent commits can shift offset pages.
+foundation.sqlite migrates schema 0 through 7 transactionally to version 8. Unknown versions are rejected. One mutex serializes production writes. A separate read-only connection searches committed WAL snapshots, with SQLite progress interrupting superseded queries. Diagnostics use a short independent connection. Search results are ordered deterministically for an unchanged index. Concurrent commits can shift offset pages.
 
 Stored path keys are Unix bytes or little-endian UTF-16 on Windows. Display conversions can be lossy. One file row per path links to multiple locations. Unlinking the final owner removes metadata and both FTS postings. Content is stored only in docs. The external-content names index uses trigrams for substrings of at least three characters. Ordered rank groups let common single terms stop after one page. Compound queries use the ranking and candidate plans below. Explicit sorts and broad intersections can cost more.
 
@@ -18,7 +18,7 @@ Stored path keys are Unix bytes or little-endian UTF-16 on Windows. Display conv
 
 Native selection queues up to 128 distinct locations. A single on-demand worker streams walkdir entries without following links. It commits at 128 items, about 2 MiB of text or 250 ms between entries, then reports progress at most four times per second plus transitions. Generation checks reject obsolete batches. No watcher starts without a saved opt-in.
 
-Rescan reuses size, nanosecond modification timestamp and identity (Unix device/inode or Windows creation time fallback). Rebuild forces extraction. Resume restarts traversal, reusing committed rows unless rebuilding. Pausing stops at a cooperative boundary. After unexpected exit active jobs become Interrupted. Rescan manually to resume. Only a complete error-free walk of the original accessible root reconciles missing links using temporary SQLite IDs. Changing exclusions or the text cap clears existing links and queues fresh scans. See [privacy](PRIVACY.md).
+Rescan reuses size, nanosecond modification timestamp and identity (Unix device/inode or Windows creation time fallback). Rebuild forces extraction. Resume restarts traversal, reusing committed rows unless rebuilding. Pausing stops at a cooperative boundary. After unexpected exit active jobs become Interrupted. Rescan manually to resume. Only a complete error-free walk of the original accessible root reconciles missing links using temporary SQLite IDs. Changing the text cap resets enabled locations. Adding rules filters existing links and relaxing rules also schedules discovery. See [privacy](PRIVACY.md).
 
 ## Phase 1.1 interactive work
 
@@ -189,3 +189,13 @@ New AUTOINCREMENT rows skip deletion of nonexistent document and image entries. 
 The keyword planner can probe up to 513 postings per required text conjunct to select a sparse driver. The final predicate still evaluates the entire expression. Filename OR branches use a necessary trigram intersection before checking exact phrase overlap. Ordered first pages can test name, parent and document witnesses together. Clustered page IDs use one bounded FTS range with an exact membership predicate, including OCR. Sparse IDs keep point seeks. Only 60 returned hits are hydrated, with a separate lookahead to determine pagination.
 
 For semantic and visual retrieval the extension or category index can bound a combined modification range. A covering probe at offset 4,096 identifies broad predicates without exporting their first 4,096 rows to Rust. If one narrow file set still has too many passages, try other required predicates. Bind bounded candidate IDs as a single integer array to SQLite's built-in `json_each` table, allowing statement reuse for arbitrary shortlist lengths. Unfiltered scoring avoids the files join until hydration. Each job still requires an authorized owner in the same read snapshot, including OCR-specific ownership. MiniLM and TinyCLIP remain separate, with unchanged dimensions, scoring and ranking.
+
+## Privacy changes and maintenance
+
+Schema 8 adds two settings fields across settings and locations plus two small cleanup tables. Migration shares the normal transaction and fresh starter path. It preserves existing rows, grants, paused states and the legacy literal interpretation without enumerating files. Unknown future versions fail closed.
+
+A single change guard serializes permission updates and explicit maintenance. Entry publishes an odd privacy epoch, revokes preview leases and caches and invalidates search and worker revisions. Main and launcher retire stale results. Readers check the same epoch before and after sensitive work. Sequenced privacy updates reach minimized windows. The launcher retains its narrower command list.
+
+Permission changes and cleanup markers commit together. The engine processes at most 256 ownership links or optional jobs per pass, 512 file IDs for image cleanup and up to 256 vectors per explicit semantic purge step. Per-file trigger cascades can delete additional child rows. Indexed cursors and high-water marks avoid retaining a list of affected files. File ownership triggers handle overlapping locations. A generation change prevents older scans from committing. Affected watch registrations are reconciled through the existing bounded live queue.
+
+Search access reopens at an even epoch only when both tables are empty. Reopening checks for pending markers before serving searches. Connection starts asynchronous recovery. Repeated failure leaves the index locked with an explicit retry. Unfinished folder imports still follow normal Interrupted handling. Integrity checking and VACUUM serialize with the report, reader and writer on a blocking task. A failed checkpoint reports contention and can be retried. No new poller, service or startup maintenance pass is required.

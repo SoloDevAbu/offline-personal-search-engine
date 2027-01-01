@@ -43,7 +43,7 @@ pub(super) struct Spec {
     pub anchor: String,
     pub cap: usize,
     pub images: bool,
-    pub rules: String,
+    pub rules: Filters,
     pub data: PathBuf,
 }
 impl Spec {
@@ -54,13 +54,17 @@ impl Spec {
             && self.root.canonicalize().as_ref().ok() == Some(&self.root)
     }
     pub fn accepts(&self, p: &Path) -> bool {
-        if p.starts_with(&self.data) || excluded(&self.root, &self.rules) {
+        if p.starts_with(&self.data)
+            || excluded(&self.root, "")
+            || (self.rules.excludes(&self.root, p, false)
+                && self.rules.excludes(&self.root, p, true))
+        {
             return false;
         }
         let Ok(relative) = p.strip_prefix(&self.root) else {
             return false;
         };
-        relative.components().all(|part|matches!(part,std::path::Component::Normal(name) if !excluded(Path::new(name),&self.rules)))
+        relative.components().all(|part|matches!(part,std::path::Component::Normal(name) if !excluded(Path::new(name),"")))
     }
 }
 pub(super) struct Batch {
@@ -201,7 +205,7 @@ impl Engine {
         let mut desired = BTreeMap::new();
         {
             let lock = self.db.lock().unwrap();
-            let mut query=lock.connection().prepare_cached("SELECT locations.id,root,anchor,live_epoch,cap,exclusions,images FROM locations,settings WHERE enabled AND live=1")?;
+            let mut query=lock.connection().prepare_cached("SELECT locations.id,root,anchor,live_epoch,cap,exclusions,images,rules,patterns FROM locations,settings WHERE enabled AND live=1 AND NOT EXISTS(SELECT 1 FROM privacy_cleanup WHERE location=locations.id)")?;
             let mut rows = query.query([])?;
             while let Some(r) = rows.next()? {
                 let id = r.get(0)?;
@@ -213,7 +217,7 @@ impl Engine {
                         anchor: r.get(2)?,
                         epoch: r.get(3)?,
                         cap: r.get(4)?,
-                        rules: r.get(5)?,
+                        rules: Filters::from_row(r, 5, 7)?,
                         images: r.get(6)?,
                         data: self.file.parent().unwrap().to_owned(),
                     }),
@@ -365,6 +369,7 @@ impl Registration {
         if !cfg!(any(target_os = "linux", windows, target_os = "macos"))
             || !s.available()
             || !s.accepts(&s.root)
+            || s.rules.excludes(&s.root, &s.root, true)
         {
             return Err(Error::InvalidQuery);
         }
@@ -619,7 +624,11 @@ mod tests {
             anchor: String::new(),
             cap: 32,
             images: true,
-            rules: "hidden".into(),
+            rules: Filters {
+                global: Default::default(),
+                patterns: false,
+                local: crate::exclusions::Rules::legacy("hidden"),
+            },
             data: "database".into(),
         });
         let inbox = Shared {

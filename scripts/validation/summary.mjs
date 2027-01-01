@@ -135,6 +135,7 @@ for (const tier of search?.tiers ?? []) {
     filenameWarm: tier.searchMs?.filenameWarm?.p50,
     commonWarm: tier.searchMs?.commonWarm?.p50,
   });
+  row("Privacy " + tier.count, tier.privacy);
   row("Visual " + tier.count, tier.visualMs);
   row("Vision search " + tier.count, tier.visualMs?.visualRetrieval);
   row("Semantic " + tier.count, tier.semanticMs);
@@ -210,9 +211,11 @@ if (process.env.GITHUB_STEP_SUMMARY)
 // Keep actionable evidence available via the Checks API, even for readers
 // without access to the separate log storage service.
 if (process.env.GITHUB_ACTIONS === "true") {
-  const notice = (title, content) =>
+  const notice = (title, content, level = "notice") =>
     console.log(
-      "::notice title=" +
+      "::" +
+        level +
+        " title=" +
         title +
         "::" +
         content
@@ -220,6 +223,39 @@ if (process.env.GITHUB_ACTIONS === "true") {
           .replaceAll("\r", "%0D")
           .replaceAll("\n", "%0A"),
     );
+  if (
+    fs.existsSync("reports/validation.log") &&
+    (pending || read("validation")?.results.some((r) => r.result !== "PASSED"))
+  ) {
+    // Failed runs can have ten full measurement notices. Give the failure
+    // its own annotation first so the Checks API retains the failing test.
+    const diagnostics = fs
+      .readFileSync("reports/validation.log", "utf8")
+      .split(/\r?\n/)
+      .map((line) => line.trimStart())
+      .filter(
+        (line) =>
+          /^(?:perf:full |installer and cleanup |production window and exit |.*(?:[A-Za-z]+Error|assertion failed|Error: linking)|error(?:\[E\d+\])?:|[\w.]*Error:|thread '.+' panicked at|test [\w:]+ \.\.\. FAILED|.*\bfailed window|.*Error: Command failed:|.*\.ps1 : |.*\bfatal error:|session |soak |restart |.*\bfailed to bundle|.*bwrap:|.*\bBudget exceeded)/i.test(
+            line,
+          ) && !/https?:|token=|secret|authorization|password/i.test(line),
+      )
+      .map((s) => s.slice(0, 240));
+    if (diagnostics.length)
+      notice(
+        "Validation diagnostics",
+        [
+          ...new Set(
+            diagnostics
+              .filter((line) => !/^(session|soak|restart) /.test(line))
+              .concat(diagnostics.slice(-6)),
+          ),
+        ]
+          .slice(0, 32)
+          .join("\n")
+          .slice(0, 3600),
+        "error",
+      );
+  }
   // GitHub truncates annotation messages at 4 KiB.
   let chunk = "",
     part = 1;
@@ -231,31 +267,4 @@ if (process.env.GITHUB_ACTIONS === "true") {
     chunk += line + "\n";
   }
   if (chunk) notice("Validation and measurements " + part, chunk.trimEnd());
-  if (
-    fs.existsSync("reports/validation.log") &&
-    (pending || read("validation")?.results.some((r) => r.result !== "PASSED"))
-  ) {
-    const diagnostics = fs
-      .readFileSync("reports/validation.log", "utf8")
-      .split(/\r?\n/)
-      .filter(
-        (line) =>
-          /^(?:perf:full |installer and cleanup |production window and exit |.*(?:[A-Za-z]+Error|assertion failed|Error: linking)|error(?:\[E\d+\])?:|[\w.]*Error:|thread '.+' panicked at|test [\w:]+ \.\.\. FAILED|.*\bfailed window|.*Error: Command failed:|.*\.ps1 : |.*\bfatal error:|session |soak |restart |.*\bfailed to bundle|.*bwrap:|.*\bBudget exceeded)/i.test(
-            line,
-          ) && !/https?:|token=|secret|authorization|password/i.test(line),
-      )
-      .map((s) => s.slice(0, 240));
-    notice(
-      "Validation diagnostics",
-      [
-        ...new Set(
-          diagnostics
-            .filter((line) => !/^(session|soak|restart) /.test(line))
-            .concat(diagnostics.slice(-6)),
-        ),
-      ]
-        .slice(0, 32)
-        .join("\n"),
-    );
-  }
 }

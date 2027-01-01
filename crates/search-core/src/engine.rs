@@ -1,3 +1,7 @@
+mod optional;
+mod privacy;
+use privacy::Filters;
+pub use privacy::{Inventory, Maintenance, maintenance_message};
 mod resources;
 mod scopes;
 use resources::{Policy, Work};
@@ -48,6 +52,8 @@ pub struct Location {
 }
 #[derive(Debug, Serialize)]
 pub struct Snapshot {
+    pub privacy: u64,
+    pub interrupted: bool,
     pub resources: Resources,
     pub semantic: SemanticStatus,
     pub visual: VisualStatus,
@@ -80,6 +86,7 @@ pub enum Action {
     PauseWatch,
 }
 pub struct Engine {
+    privacy: privacy::Fence,
     model_file: PathBuf,
     meaning: Arc<meaning::Background>,
     vision: Arc<meaning::Background<semantic::visual::Clip>>,
@@ -110,7 +117,7 @@ struct Job {
     rebuild: bool,
     cap: usize,
     images: bool,
-    rules: String,
+    rules: Filters,
 }
 impl Engine {
     pub fn open(dir: &Path) -> Result<Self> {
@@ -124,7 +131,13 @@ impl Engine {
             .join("foundation.sqlite");
         let db = Database::open(&file)?;
         db.connection().execute_batch("UPDATE locations SET state='Interrupted' WHERE state IN ('Queued','Indexing','Cancelling'); CREATE TEMP TABLE seen(id INTEGER PRIMARY KEY)")?;
+        let privacy = privacy::Fence::default();
+        if privacy::pending(db.connection())? {
+            privacy.failed.store(true, Ordering::Release);
+            privacy.epoch.store(1, Ordering::Release);
+        }
         Ok(Self {
+            privacy,
             model_file,
             meaning: Default::default(),
             vision: Default::default(),
@@ -185,6 +198,8 @@ impl Engine {
             [],
             |r| {
                 Ok(Snapshot {
+                    privacy: self.privacy.epoch.load(Ordering::Acquire),
+                    interrupted: self.privacy.failed.load(Ordering::Acquire),
                     resources: self.resources(),
                     semantic: meaning::status(c)?,
                     visual: vision::status(c)?,
@@ -205,6 +220,12 @@ impl Engine {
         )
     }
     pub fn add(&self, root: &Path) -> Result<i64> {
+        let _guard = self
+            .privacy
+            .serial
+            .try_lock()
+            .map_err(|_| Error::InvalidQuery)?;
+        self.privacy_read()?;
         if !root
             .symlink_metadata()
             .is_ok_and(|m| m.is_dir() && !unsafe_entry(&m))
@@ -265,6 +286,7 @@ impl Engine {
         {
             return Err(Error::InvalidQuery);
         }
+        let _change = self.privacy_change()?;
         let rules = rules.to_lowercase();
         let mut lock = self.db.lock().unwrap();
         let tx = lock.transaction()?;
@@ -278,30 +300,39 @@ impl Engine {
         } else {
             analysis.unwrap_or(old)
         };
-        if tx.query_row(
-            "SELECT cap!=? OR exclusions!=? FROM settings",
-            (cap, &rules),
-            |r| r.get::<_, bool>(0),
-        )? {
-            tx.execute_batch("DELETE FROM links; UPDATE locations SET live_epoch=live_epoch+1,generation=generation+1,state='Queued',processed=0,changed=0,errors=0 WHERE enabled")?;
+        let prior: String = tx.query_row("SELECT exclusions FROM settings", [], |r| r.get(0))?;
+        if prior != rules {
+            Self::validate_exclusions(&rules).map_err(|_| Error::InvalidQuery)?;
+            tx.execute("UPDATE settings SET patterns=1", [])?;
+        }
+        if previous_cap != cap || prior != rules {
+            privacy::queue(
+                &tx,
+                None,
+                previous_cap != cap,
+                privacy::relaxed(&prior, &rules),
+            )?;
         }
         let stop_semantic = cap == 0 && meaning::status(&tx)?.state != "Off";
         if stop_semantic {
-            meaning::disable(&tx)?;
+            meaning::queue_disable(&tx)?;
         }
         let stop_ocr = cap == 0 && recognition::status(&tx)?.enabled;
         if stop_ocr {
-            recognition::disable(&tx)?;
+            recognition::queue_disable(&tx)?;
         }
         let stop_vision = !images && vision::status(&tx)?.state != "Off";
         if stop_vision {
-            vision::disable(&tx)?;
+            vision::queue_disable(&tx)?;
         }
         if images != old {
             tx.execute_batch("UPDATE locations SET live_epoch=live_epoch+1 WHERE enabled;
              UPDATE locations SET generation=generation+1,state='Queued',processed=0,changed=0,errors=0 WHERE enabled AND state='Indexing'")?;
             if !images {
-                tx.execute_batch("DELETE FROM images; UPDATE files SET status='Metadata only' WHERE category='image' AND status!='Metadata only'")?;
+                tx.execute(
+                    "INSERT INTO privacy_cleanup(location,kind) VALUES(0,'images')",
+                    [],
+                )?;
             }
         }
         tx.execute(
@@ -325,7 +356,7 @@ impl Engine {
             self.bump([true, false, true, false, false, false, false]);
         }
         drop(lock);
-        self.refresh_live()?;
+        self.finish_privacy()?;
         self.signal();
         self.ocr.wake();
         self.meaning.wake();
@@ -338,6 +369,15 @@ impl Engine {
         self.policy.signal();
     }
     pub fn control(&self, id: i64, op: Action) -> Result<()> {
+        if matches!(op, Action::Remove | Action::Disable | Action::Clear) {
+            return self.remove_scope(id, op);
+        }
+        let _control = self
+            .privacy
+            .serial
+            .try_lock()
+            .map_err(|_| Error::InvalidQuery)?;
+        self.privacy_read()?;
         let mut lock = self.db.lock().unwrap();
         let tx = lock.transaction()?;
         let sql = match op {
@@ -348,21 +388,13 @@ impl Engine {
                 "UPDATE locations SET live=2,live_epoch=live_epoch+1 WHERE enabled AND live=1 AND id=?"
             }
             Action::Unwatch => "UPDATE locations SET live=0,live_epoch=live_epoch+1 WHERE id=?",
-            Action::Remove => "DELETE FROM locations WHERE id=?",
-            Action::Disable => {
-                tx.execute("DELETE FROM ocr_roots WHERE location=?", [id])?;
-                tx.execute("DELETE FROM visual_roots WHERE location=?", [id])?;
-                tx.execute("DELETE FROM sem_roots WHERE location=?", [id])?;
-                tx.execute("DELETE FROM links WHERE location=?", [id])?;
-                "UPDATE locations SET enabled=0,live=0,live_epoch=live_epoch+1,state='Cancelled',generation=generation+1 WHERE id=?"
-            }
+            Action::Remove | Action::Disable | Action::Clear => unreachable!(),
             Action::Pause => {
                 "UPDATE locations SET state='Paused',generation=generation+1 WHERE id=? AND state IN ('Queued','Indexing')"
             }
             Action::Cancel => {
                 "UPDATE locations SET state=CASE WHEN state='Indexing' THEN 'Cancelling' ELSE 'Cancelled' END,generation=generation+1 WHERE id=?"
             }
-            Action::Clear => "DELETE FROM locations WHERE ? IS NOT NULL",
             Action::Rebuild => {
                 "UPDATE locations SET state='Queued',generation=generation+1,rebuild=1 WHERE enabled AND id=?"
             }
@@ -388,7 +420,10 @@ impl Engine {
         reader
             .connection()
             .progress_handler(0, None::<fn() -> bool>);
-        reader.extensions()
+        let epoch = self.privacy_read()?;
+        let values = reader.extensions()?;
+        self.privacy_verify(epoch)?;
+        Ok(values)
     }
     pub fn cancel_search(&self) {
         self.latest.fetch_add(1, Ordering::SeqCst);
@@ -425,7 +460,12 @@ impl Engine {
     }
     fn run_search(&self, latest: &Arc<AtomicU64>, serial: u64, q: &Query) -> Result<Page, String> {
         let _urgent = self.policy.foreground();
-        self.dispatch_query(latest, serial, q)
+        let epoch = self
+            .privacy_read()
+            .map_err(|_| "Updating privacy settings")?;
+        let page = self.dispatch_query(latest, serial, q)?;
+        self.privacy_verify(epoch).map_err(|_| "Cancelled")?;
+        Ok(page)
     }
     fn dispatch_query(
         &self,
@@ -446,11 +486,17 @@ impl Engine {
         }
         let db = self.reader.lock().unwrap();
         let check = latest.clone();
+        let fence = self.privacy.epoch.clone();
+        let issued = fence.load(Ordering::Acquire);
         if latest.load(Ordering::Acquire) != serial {
             return Err("Cancelled".into());
         }
-        db.connection()
-            .progress_handler(1000, Some(move || check.load(Ordering::Acquire) != serial));
+        db.connection().progress_handler(
+            1000,
+            Some(move || {
+                check.load(Ordering::Acquire) != serial || fence.load(Ordering::Acquire) != issued
+            }),
+        );
         let revision = self.revision.load(Ordering::Acquire);
         let words = self.meaning.epoch.load(Ordering::Acquire);
         let images = self.vision.epoch.load(Ordering::Acquire);
@@ -494,6 +540,7 @@ impl Engine {
         Ok(self.preview_source(id)?.path)
     }
     pub fn interrupt(&self) -> Result<()> {
+        self.privacy.stopping.store(true, Ordering::Release);
         self.policy.shutdown();
         self.close_preview(u64::MAX / 2, true);
         self.pdf_control(PdfAction::Cancel)?;
@@ -520,8 +567,9 @@ impl Engine {
                 )?;
                 let Some(job) = c
                     .query_row(
-                        "SELECT locations.id,root,generation,rebuild,cap,exclusions,anchor,images
+                        "SELECT locations.id,root,generation,rebuild,cap,exclusions,anchor,images,rules,patterns
                      FROM locations,settings WHERE enabled AND state='Queued'
+                     AND NOT EXISTS(SELECT 1 FROM privacy_cleanup WHERE location=locations.id)
                      ORDER BY locations.id LIMIT 1",
                         [],
                         |r| {
@@ -531,7 +579,7 @@ impl Engine {
                                 generation: r.get(2)?,
                                 rebuild: r.get(3)?,
                                 cap: r.get(4)?,
-                                rules: r.get(5)?,
+                                rules: Filters::from_row(r,5,8)?,
                                 anchor: r.get(6)?,
                                 images: r.get(7)?,
                             })
@@ -597,7 +645,7 @@ impl Engine {
         if !active() {
             return Ok(());
         }
-        if complete && !excluded(&j.root, &j.rules) {
+        if complete && !excluded(&j.root, "") && !j.rules.excludes(&j.root, &j.root, true) {
             let walk = WalkDir::new(&j.root)
                 .follow_root_links(false)
                 .max_open(32)
@@ -607,7 +655,8 @@ impl Engine {
                         return true;
                     }
                     if e.path() == self.file.parent().unwrap()
-                        || excluded(e.path(), &j.rules)
+                        || excluded(e.path(), "")
+                        || j.rules.excludes(&j.root, e.path(), e.file_type().is_dir())
                         || e.file_type().is_symlink()
                     {
                         return false;

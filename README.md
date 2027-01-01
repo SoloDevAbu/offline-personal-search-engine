@@ -4,6 +4,10 @@ Proprietary offline desktop search. Use **Add Folder** to select local files. Th
 
 ![Native desktop search](docs/phase1/results.png)
 
+## Manage local data
+
+Open **Settings → Privacy & Index Management** to review folder access and activity, set exclusions, measure storage or check integrity. Add a global rule such as `ext:bak` before importing a folder, or choose **Folder exclusions** to restrict one owner. Pausing retains existing records. **Clear index** removes every location and its indexed data while keeping original files. Read the [rule examples, removal options and limitations](docs/PRIVACY.md#manage-the-index).
+
 ## Background processing
 
 Use **Settings → Background processing** to pause and resume indexing or choose Balanced, Battery Saver or Performance. Search remains available while work waits. Select **Use Battery Saver on battery power** to follow a supported device's power source. See [resource controls and recovery](docs/RESOURCES.md).

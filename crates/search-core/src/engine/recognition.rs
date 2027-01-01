@@ -70,9 +70,11 @@ pub(super) fn status(db: &Connection) -> Result<OcrStatus> {
     }
     Ok(s)
 }
-pub(super) fn disable(tx: &Transaction) -> Result<()> {
+pub(super) fn queue_disable(tx: &Transaction) -> Result<()> {
+    optional::queue(tx, "sem_ocr")?;
+    optional::queue(tx, "ocr_all")?;
     tx.execute_batch("DROP TRIGGER IF EXISTS ocr_invalid;DROP TRIGGER IF EXISTS ocr_link;DROP TRIGGER IF EXISTS ocr_unlink;
-    DELETE FROM ocr_jobs;DELETE FROM ocr_roots;
+    DELETE FROM ocr_roots;
     UPDATE ocr_config SET enabled=0,state='Off',cursor=NULL,profile=''")?;
     Ok(())
 }
@@ -184,6 +186,7 @@ impl Engine {
     }
     pub fn ocr_control(&self, action: OcrAction) -> Result<()> {
         use OcrAction::*;
+        let _change = self.privacy_change()?;
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction()?;
         let prior = status(&tx)?;
@@ -200,6 +203,9 @@ impl Engine {
                 {
                     return Err(Error::InvalidQuery);
                 }
+                let narrowed = (prior.raster && !raster)
+                    || (prior.scans && !scans)
+                    || prior.roots.iter().any(|id| !roots.contains(id));
                 tx.execute("DELETE FROM ocr_roots", [])?;
                 for id in roots {
                     if tx.execute(
@@ -213,28 +219,28 @@ impl Engine {
                 tx.execute("UPDATE ocr_config SET enabled=1,raster=?,scans=?,profile=?,state='Running',cursor=0",(raster,scans,PROFILE))?;
                 tx.execute_batch(storage::OCR_ENABLED)?;
                 if prior.enabled {
-                    tx.execute("DELETE FROM ocr_jobs WHERE NOT EXISTS(SELECT 1 FROM ocr_eligible WHERE id=ocr_jobs.file)",[])?;
+                    if narrowed {
+                        optional::queue(&tx, "ocr_filter")?;
+                    }
                     // OCR may survive under an overlapping owner that lacks
-                    // semantic consent. Drop its vectors in this transaction.
+                    // semantic consent. Queue its vector purge before release.
                     // Rediscover retained OCR newly covered by both permissions.
                     if super::meaning::status(&tx)?.state != "Off" {
-                        tx.execute(
-                            "DELETE FROM sem_jobs WHERE ocr=1 AND NOT EXISTS(
-                          SELECT 1 FROM sem_owners JOIN ocr_roots USING(location)
-                          WHERE file=sem_jobs.file)",
-                            [],
-                        )?;
+                        if narrowed {
+                            optional::queue(&tx, "sem_filter")?;
+                        }
                         tx.execute("UPDATE sem_config SET cursor=0", [])?;
                     }
                 }
             }
-            Disable => disable(&tx)?,
+            Disable => queue_disable(&tx)?,
             _ if !prior.enabled => return Err(Error::InvalidQuery),
             Pause => {
                 tx.execute("UPDATE ocr_config SET state='Paused'", [])?;
             }
             Cancel => {
-                tx.execute_batch("UPDATE ocr_config SET state='Cancelled',cursor=NULL; DELETE FROM ocr_jobs WHERE status='Pending'")?;
+                optional::queue(&tx, "ocr_cancel")?;
+                tx.execute_batch("UPDATE ocr_config SET state='Cancelled',cursor=NULL")?;
             }
             Resume => {
                 if prior.state == "Unavailable" {
@@ -259,15 +265,15 @@ impl Engine {
         let run = tx.query_row("SELECT state='Running' FROM ocr_config", [], |r| r.get(0))?;
         tx.commit()?;
         self.ocr.running.store(run, Ordering::Release);
-        self.signal();
-        self.bump([true, true, true, false, false, false, false]);
-        self.ocr.wake();
-        self.meaning.wake();
-        Ok(())
+        drop(db);
+        self.finish_optional()
     }
 
     fn next_recognition(&self) -> Result<Next> {
         let mut lock = self.db.lock().unwrap();
+        if self.privacy_read().is_err() {
+            return Ok(Next::End);
+        }
         let db = lock.connection();
         let Some(cursor) = db
             .prepare_cached("SELECT cursor FROM ocr_config WHERE enabled AND state='Running'")?
@@ -292,7 +298,7 @@ impl Engine {
         }
         let next = "SELECT f.id,j.job,f.path,f.identity,f.stamp,f.size,l.id,l.generation,
          l.root,l.anchor,s.cap,s.exclusions,f.ext='pdf',f.status,
-         coalesce((SELECT length(CAST(body AS BLOB)) FROM docs WHERE rowid=f.id),0)
+         coalesce((SELECT length(CAST(body AS BLOB)) FROM docs WHERE rowid=f.id),0),l.rules,s.patterns
          FROM ocr_jobs j INDEXED BY ocr_pending CROSS JOIN files f ON f.id=j.file CROSS JOIN links k ON k.file=j.file
          JOIN ocr_roots o ON o.location=k.location JOIN locations l ON l.id=o.location CROSS JOIN settings s
          WHERE j.status='Pending' AND l.enabled AND s.cap>0 ORDER BY j.job LIMIT 1";
@@ -313,7 +319,7 @@ impl Engine {
                         root: path(r.get(8)?),
                         anchor: r.get(9)?,
                         cap,
-                        rules: r.get(11)?,
+                        rules: Filters::from_row(r, 11, 15)?,
                         images: false,
                         data: self.file.parent().unwrap().into(),
                     },
@@ -332,9 +338,13 @@ impl Engine {
         let mut budget = 0;
         while self.ocr.running.load(Ordering::Acquire) && !self.ocr.shutdown.load(Ordering::Acquire)
         {
+            let Ok(privacy) = self.privacy_read() else {
+                break;
+            };
             let revision = self.revision.load(Ordering::Acquire);
             let stop = || {
-                self.revision.load(Ordering::Acquire) != revision
+                self.privacy_verify(privacy).is_err()
+                    || self.revision.load(Ordering::Acquire) != revision
                     || self.ocr.shutdown.load(Ordering::Acquire)
             };
             let Some(_turn) = self.policy.enter(Work::Ocr, stop) else {
@@ -492,10 +502,13 @@ impl JobInfo {
 impl Engine {
     // This goes straight to the trusted native clipboard handler, never IPC.
     pub fn recognized_for_copy(&self, id: i64) -> Result<String> {
+        let privacy = self.privacy_read()?;
         self.authorized(id)?;
-        self.db.lock().unwrap().connection().query_row(
+        let text=self.db.lock().unwrap().connection().query_row(
           "SELECT body FROM recognized WHERE rowid=? AND EXISTS(SELECT 1 FROM ocr_eligible WHERE id=?)",
-          (id,id),|r|r.get::<_,String>(0).map(|s|s.replace('\x0c',"\n")))
+          (id,id),|r|r.get::<_,String>(0).map(|s|s.replace('\x0c',"\n")))?;
+        self.privacy_verify(privacy)?;
+        Ok(text)
     }
 }
 

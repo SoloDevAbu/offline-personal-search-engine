@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { scope } from "./impact.mjs";
@@ -144,4 +145,56 @@ test("desktop allows local resources and no plugin permissions", () => {
     security.csp,
     "default-src 'none'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self'; img-src 'self'; media-src blob: localmedia://localhost http://localmedia.localhost; base-uri 'none'; object-src 'none'",
   );
+});
+
+test("retains filtered integration failures ahead of a full set of benchmark notices", () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "validation-"));
+  try {
+    const reports = path.join(cwd, "reports");
+    fs.mkdirSync(reports);
+    fs.writeFileSync(
+      path.join(reports, "validation.json"),
+      JSON.stringify({
+        results: [{ check: "test:integration", result: "FAILED", ms: 300 }],
+      }),
+    );
+    fs.writeFileSync(
+      path.join(reports, "validation.log"),
+      "  test privacy::ownership ... FAILED\r\nerror: token=synthetic-private\r\nError: https://invalid.example/\r\n",
+    );
+    fs.writeFileSync(
+      path.join(reports, "search.json"),
+      JSON.stringify({
+        tiers: Array.from({ length: 600 }, (_, count) => ({
+          count,
+          privacy: { reportMs: 1 },
+        })),
+      }),
+    );
+    const output = execFileSync(
+      process.execPath,
+      [path.resolve("scripts/validation/summary.mjs")],
+      {
+        cwd,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_ACTIONS: "true",
+          GITHUB_STEP_SUMMARY: path.join(cwd, "summary.md"),
+        },
+      },
+    );
+    const annotations = output
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("::"));
+    assert.ok(annotations.length > 10);
+    assert.equal(
+      annotations[0],
+      "::error title=Validation diagnostics::test privacy::ownership ... FAILED",
+    );
+    assert.doesNotMatch(output, /synthetic-private|invalid\.example/);
+    assert.match(output, /Privacy 599 reportMs=1/);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
 });
