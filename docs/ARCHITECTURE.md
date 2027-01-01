@@ -202,6 +202,10 @@ Search access reopens at an even epoch only when both tables are empty. Reopenin
 
 ## Display preferences and accessibility
 
+The React window and independent launcher import the same small stylesheet through the appearance module. It defines accent and surface tokens, keyboard feedback, result selection and document glyphs. Each window owns its layout. The launcher keeps its 66-pixel header plus border and measures content only when the existing event handlers resize it. The result rail, focus outlines and match marks do not change row geometry. The panel places the preview and its actions before evidence and metadata in reading order. Settings jumps target existing controls or headings and transfer focus without mounting another view.
+
+For production and native probes Vite compiles JSX to React's standard createElement factory. A TSX-only import binds the factory and Fragment once, reducing repeated children properties and leaving the launcher independent. Browser tests exercise the built client. The comparison still counts every emitted asset. See the [visual review](phase18-1/README.md).
+
 The main window applies validated display preferences to the document root. The launcher uses the same small module at activation and receives storage changes while open. It still uses the existing native handoff for theme and effective search mode. No React dependency in the launcher. The existing preferences command accepts a theme alone, or a complete indexing update. Partial indexing payloads fail. Appearance defaults never replay a possibly stale snapshot of privacy controls.
 
 The virtual list derives one row height from density and the resolved root font. Scroll offsets, selection reveal, absolute positioning and canvas height use the same rounded value. A scoped ResizeObserver adapts overscan within the existing 24-row bound. Positions are page-relative. The active descendant only references mounted options. Keyboard focus stays in the search field while arrows select results. Suggestions take precedence. Cleanup releases listeners and stale result references.

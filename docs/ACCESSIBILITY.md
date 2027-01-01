@@ -2,6 +2,14 @@
 
 Open **Settings** in the left navigation. Use **Jump to section** to reach display controls, shortcuts, privacy, optional indexes or diagnostics. On narrow windows, tabbing to a navigation icon shows its label. The compact layout saves space. Comfortable adds room between results.
 
+## Finding your way
+
+On a new library, expand **What can I search for?** for examples. Use **Add Folder** to choose the first location. Optional indexing and the global shortcut stay under your control.
+
+The search mode sits at the end of the field. After typing, Tab moves to **Clear search**, then to the mode when available. Use **Advanced** for additional restrictions. Filename matches are underlined, matching context uses heavier text and the selected row has a side marker. In Smart results, expand **Why this result?** below the preview actions to review the evidence.
+
+**Jump to section** also reaches background processing when available, the floating launcher, storage and license activation. Tab continues inside the destination. On small windows the navigation header scrolls away so the controls have more space.
+
 ## Reading and appearance
 
 - Choose **System**, **Light** or **Dark**. System follows the OS. Select Jade, Blue or Plum, change text size from 100% to 150%, or increase contrast. Turn on **Reduce motion** to suppress transitions. The WebView also honors system requests for less motion, stronger contrast and forced colors where supported.
