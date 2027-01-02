@@ -27,7 +27,7 @@ test.beforeEach(async ({ page }) => {
         {
           id: 1,
           root: "/Sample/Design",
-          state: "Complete",
+          state: "Completed",
           live: "Off",
           enabled: true,
           processed: 60,
@@ -312,4 +312,58 @@ test("offline keyboard activation, file import and confirmed removal", async ({
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
     "1729",
   );
+});
+
+test("search controls, preview reading order and keyboard settings navigation", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const input = page.getByLabel("Search files");
+  await input.fill("campaign");
+  await input.press("Tab");
+  const clear = page.getByRole("button", { name: "Clear search" });
+  await expect(clear).toBeFocused();
+  await clear.press("Tab");
+  await expect(page.getByLabel("Search mode", { exact: true })).toBeFocused();
+  const preview = page.getByLabel("File preview");
+  await expect(preview.getByText(/The design team/)).toBeVisible();
+  const reason = page.getByText("Why this result?");
+  expect((await preview.boundingBox())!.y).toBeLessThan(
+    (await reason.boundingBox())!.y,
+  );
+  await reason.focus();
+  await reason.press("Enter");
+  await expect(page.locator(".smart-reasons strong")).toBeVisible();
+  await page.getByLabel("Indexed Locations", { exact: true }).click();
+  await expect(page.getByText("Completed", { exact: true })).toHaveClass(
+    "done",
+  );
+  await page.getByLabel("Settings", { exact: true }).click();
+  const menu = page.getByLabel("Jump to section");
+  for (const target of [
+    ".storage",
+    ".shortcut:not([aria-label])",
+    ".privacy",
+    ".display",
+    ".diagnostics",
+  ]) {
+    await menu.selectOption(target);
+    await expect(page.locator(target)).toBeFocused();
+    await expect(page.locator(target)).toBeInViewport();
+  }
+  await page.getByLabel("Text size").selectOption("150");
+  await page.setViewportSize({ width: 360, height: 480 });
+  await menu.selectOption(".license");
+  await expect(page.locator(".license h2")).toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".license input")).toBeFocused();
+  await expect(page.locator(".license input")).toBeInViewport();
+  await expect(page.locator(".license textarea")).toHaveAccessibleName(
+    "Or paste code",
+  );
+  expect(
+    await page
+      .locator(".pane")
+      .evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
 });

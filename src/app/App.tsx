@@ -83,13 +83,14 @@ const Navigation = memo(function Navigation({
     <nav aria-label="Library">
       <div className="brand">
         <i>
-          <Icon name="search" />
+          <Icon name="brand" />
         </i>
         <b>Offline Search</b>
       </div>
       <small>Library</small>
       {groups.map((label, i) => nav(label, categories[i]))}
       <hr />
+      <small>Workspace</small>
       {nav("Indexed Locations", "folder")}
       {nav("Settings", "settings")}
     </nav>
@@ -339,9 +340,33 @@ export default function App() {
         <header>
           <div className="search">
             <Icon name="search" />
+            <SearchInput
+              privacy={epoch}
+              smart={smart}
+              visual={visual}
+              semantic={semantic}
+              input={input}
+              text={text}
+              hint={hint}
+              change={change}
+            />
+            {text ? (
+              <button
+                aria-label="Clear search"
+                onClick={() => {
+                  setText("");
+                  input.current?.focus();
+                }}
+              >
+                <Icon name="close" />
+              </button>
+            ) : (
+              <kbd>{info?.platform === "macos" ? "⌘" : "Ctrl"} K</kbd>
+            )}
             {(state?.semantic || state?.visual) && !welcome && (
               <select
                 className="search-mode"
+                title="Smart combines available sources · Keywords for exact terms · Semantic for topics · Visual for scenes"
                 aria-label="Search mode"
                 value={
                   smart
@@ -386,29 +411,6 @@ export default function App() {
                 )}
               </select>
             )}
-            <SearchInput
-              privacy={epoch}
-              smart={smart}
-              visual={visual}
-              semantic={semantic}
-              input={input}
-              text={text}
-              hint={hint}
-              change={change}
-            />
-            {text ? (
-              <button
-                aria-label="Clear search"
-                onClick={() => {
-                  setText("");
-                  input.current?.focus();
-                }}
-              >
-                <Icon name="close" />
-              </button>
-            ) : (
-              <kbd>{info?.platform === "macos" ? "⌘" : "Ctrl"} K</kbd>
-            )}
           </div>
           {!welcome && view !== "Settings" && addButton}
         </header>
@@ -440,9 +442,8 @@ export default function App() {
             <FolderArt />
             <h1>Find your files, faster.</h1>
             <p>
-              Add a folder to start with <strong>Smart search</strong>, our
-              recommended mode. Find files by name, text or date. Optional
-              search by meaning and appearance stays off until you enable it.
+              Choose a folder to build a private index on this computer.{" "}
+              <strong>Smart search</strong> finds files by name, text or date.
             </p>
             {addButton}
             <div className="suggest">
@@ -457,6 +458,17 @@ export default function App() {
               <Icon name="lock" />
               Private by design · Search works offline
             </small>
+            <details>
+              <summary>What can I search for?</summary>
+              <p>
+                Try <b>invoices last month</b> or <b>ext:pdf "project plan"</b>.
+              </p>
+              <p>
+                In Settings, choose folders for OCR, Semantic or Visual search
+                and set a global shortcut for the floating launcher. All are
+                optional.
+              </p>
+            </details>
           </section>
         ) : view === "Indexed Locations" ? (
           <section className="pane">
@@ -516,12 +528,24 @@ export default function App() {
                   {l.root}
                 </strong>
                 <p>
-                  {l.enabled ? l.state : "Disabled"} · {l.processed} checked ·{" "}
-                  {l.changed} updated · {l.errors} errors
+                  <b
+                    role="status"
+                    className={
+                      l.enabled && l.state === "Completed" ? "done" : undefined
+                    }
+                  >
+                    {l.enabled ? l.state : "Disabled"}
+                  </b>{" "}
+                  · {l.processed} checked · {l.changed} updated · {l.errors}{" "}
+                  errors
                 </p>
                 <div className="buttons">
                   {locationActions(l).map((a) => (
-                    <button key={a} onClick={() => control(l.id, a)}>
+                    <button
+                      className={a === "Remove" ? "danger" : undefined}
+                      key={a}
+                      onClick={() => control(l.id, a)}
+                    >
                       {a}
                     </button>
                   ))}
@@ -597,39 +621,54 @@ export default function App() {
           </section>
         ) : view === "Settings" ? (
           <section className="pane">
-            <h1>Settings</h1>
-            <select
-              aria-label="Jump to section"
-              value=""
-              onChange={(e) => {
-                const target = e.currentTarget
-                  .closest(".pane")
-                  ?.querySelector<HTMLElement>(e.target.value);
-                if (target) {
-                  target.tabIndex = -1;
-                  target.focus();
-                  target.scrollIntoView({ block: "start" });
-                }
-              }}
-            >
-              <option value="" disabled>
-                Jump to section…
-              </option>
-              <option value=".display">Display</option>
-              <option value=".keys summary">Shortcuts</option>
-              {state && (
-                <option value=".privacy">Privacy &amp; Index Management</option>
-              )}
-              {state?.semantic && (
-                <option value=".semantic-settings">Semantic</option>
-              )}
-              {state?.visual && (
-                <option value=".visual-settings">Visual</option>
-              )}
-              {state?.ocr && <option value=".ocr-settings">OCR</option>}
-              <option value=".license">License and purchases</option>
-              <option value=".diagnostics">Diagnostics</option>
-            </select>
+            <div className="jump">
+              <h1>Settings</h1>
+              <select
+                aria-label="Jump to section"
+                value=""
+                onChange={(e) => {
+                  const target = e.currentTarget
+                    .closest(".pane")
+                    ?.querySelector<HTMLElement>(e.target.value);
+                  if (target) {
+                    target.tabIndex = -1;
+                    target.focus();
+                    target.scrollIntoView({ block: "start" });
+                  }
+                }}
+              >
+                <option value="" disabled>
+                  Jump to section…
+                </option>
+                <option value=".display">Display</option>
+                <option value=".keys summary">Shortcuts</option>
+                {state?.resources && (
+                  <option value=".shortcut[aria-label]">
+                    Background processing
+                  </option>
+                )}
+                <option value=".shortcut:not([aria-label])">
+                  Floating launcher
+                </option>
+                {state && (
+                  <option value=".storage">Storage &amp; maintenance</option>
+                )}
+                {state && (
+                  <option value=".privacy">
+                    Privacy &amp; Index Management
+                  </option>
+                )}
+                {state?.semantic && (
+                  <option value=".semantic-settings">Semantic</option>
+                )}
+                {state?.visual && (
+                  <option value=".visual-settings">Visual</option>
+                )}
+                {state?.ocr && <option value=".ocr-settings">OCR</option>}
+                <option value=".license">License and purchases</option>
+                <option value=".diagnostics">Diagnostics</option>
+              </select>
+            </div>
             {locked && (
               <p role="status">Index access paused during maintenance.</p>
             )}
@@ -752,6 +791,7 @@ export default function App() {
                   <button
                     disabled={waiting || locked}
                     type="button"
+                    className="danger"
                     onClick={() => control(0, "Clear")}
                   >
                     Clear index
@@ -794,27 +834,36 @@ export default function App() {
               />
             )}
             <License />
-            <h3 className="diagnostics">System readiness</h3>
-            <p>
-              Offline Personal Search Engine{" "}
-              {info &&
-                "v" + info.version + " · " + info.platform + " · " + info.arch}
-            </p>
-            {["Frontend", "Rust backend", "SQLite", "FTS5"].map((label, i) => (
-              <div className="health" key={label}>
-                {label}
-                <b>
-                  {[true, !!info, info?.sqlite === 8, info?.fts5][i]
-                    ? "✓ Ready"
-                    : checking
-                      ? "Checking…"
-                      : "Unverified"}
-                </b>
-              </div>
-            ))}
-            <button disabled={checking} onClick={() => void diagnose()}>
-              {checking ? "Checking…" : "Run system diagnostics"}
-            </button>
+            <section className="system">
+              <h3 className="diagnostics">System readiness</h3>
+              <p>
+                Offline Personal Search Engine{" "}
+                {info &&
+                  "v" +
+                    info.version +
+                    " · " +
+                    info.platform +
+                    " · " +
+                    info.arch}
+              </p>
+              {["Frontend", "Rust backend", "SQLite", "FTS5"].map(
+                (label, i) => (
+                  <div className="health" key={label}>
+                    {label}
+                    <b>
+                      {[true, !!info, info?.sqlite === 8, info?.fts5][i]
+                        ? "✓ Ready"
+                        : checking
+                          ? "Checking…"
+                          : "Unverified"}
+                    </b>
+                  </div>
+                ),
+              )}
+              <button disabled={checking} onClick={() => void diagnose()}>
+                {checking ? "Checking…" : "Run system diagnostics"}
+              </button>
+            </section>
           </section>
         ) : (
           <Locations.Provider value={state?.locations ?? []}>
@@ -871,7 +920,7 @@ export default function App() {
           </Locations.Provider>
         )}
       </main>
-      <footer>
+      <footer data-active={!!job}>
         <span>
           <i />
           {state
@@ -895,7 +944,14 @@ export default function App() {
             {job.state !== "Cancelling" && pause(job)}
           </>
         )}
-        <span>{state && bytes(state.bytes) + " index"}</span>
+        <span>
+          {state && (
+            <>
+              <Icon name="lock" />
+              {bytes(state.bytes)} local index
+            </>
+          )}
+        </span>
       </footer>
     </div>
   );

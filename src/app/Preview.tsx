@@ -16,6 +16,7 @@ import {
   type Stream,
   type Pixels,
 } from "../services/preview";
+import { Icon } from "./icons";
 import "../styles/preview.css";
 
 export function Preview({
@@ -89,7 +90,13 @@ export function Preview({
   return (
     <section className="viewer" aria-label="File preview" aria-busy={!active}>
       {!view ? (
-        <p role="status">{active?.error ?? "Loading preview…"}</p>
+        <p role="status">
+          <Icon name={hit.category} />
+          {active?.error ?? "Loading preview…"}
+          {active?.error && (
+            <small>Use Open file to try your default app.</small>
+          )}
+        </p>
       ) : view.kind === "image" ? (
         <Picture frame={view} pending={pending} zoom={zoom} scale={scale} />
       ) : view.kind === "media" ? (

@@ -54,6 +54,7 @@ export function OcrSettings({
             </button>
           )}
           <button
+            className="danger"
             disabled={busy}
             onClick={() => {
               if (

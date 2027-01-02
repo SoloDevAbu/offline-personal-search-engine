@@ -150,7 +150,9 @@ function option(hit: Hit, i: number) {
     ? hit.name.split(".").pop()!.toLowerCase()
     : "";
   const icon = node("i", (ext || hit.category).slice(0, 4).toUpperCase());
-  icon.dataset.type = ext === "pdf" ? "pdf" : hit.category;
+  if (/^(pdf|docx|xlsx|pptx)$/.test(ext))
+    icon.className = "pdf " + ext.toUpperCase();
+  else icon.className = hit.category;
   icon.setAttribute("aria-hidden", "true");
   const info = node("div", "");
   const where = hit.page ? "Page " + hit.page : hit.location;

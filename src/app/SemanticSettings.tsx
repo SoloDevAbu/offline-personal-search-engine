@@ -106,6 +106,7 @@ export function SemanticSettings({
               Rebuild {kind} vectors
             </button>
             <button
+              className="danger"
               disabled={busy}
               onClick={() => {
                 if (
