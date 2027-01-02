@@ -1,28 +1,14 @@
 // Feed original compressed fixtures to the production worker without any
 // test-only IPC or file-path arguments in the installed application.
 import assert from "node:assert/strict";
+import { checkBundle } from "./notices.mjs";
 import { verifyOcr } from "./ocr.mjs";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
 const [, , binary, resources] = process.argv;
-if (resources) {
-  for (const notice of [
-    "PDF-NOTICES.txt",
-    "OFFICE-NOTICES.txt",
-    "IMAGE-NOTICES.txt",
-    "OCR-NOTICES.txt",
-    "SEMANTIC-NOTICES.txt",
-    "VISUAL-NOTICES.txt",
-    "LAUNCHER-NOTICES.txt",
-    "LICENSE-NOTICES.txt",
-  ])
-    assert.deepEqual(
-      fs.readFileSync(path.join(resources, notice)),
-      fs.readFileSync("src-tauri/" + notice),
-    );
-}
+if (resources) checkBundle(resources);
 assert.deepEqual(
   fs.readFileSync(path.join(resources ?? path.dirname(binary), "minilm.q8")),
   fs.readFileSync("src-tauri/minilm.q8"),

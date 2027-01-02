@@ -85,6 +85,23 @@ pub enum Action {
     Unwatch,
     PauseWatch,
 }
+/// Path-free startup errors suitable for the desktop's native alert.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OpenError {
+    InUse,
+    Unavailable,
+}
+
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InUse => "This search index is already open. Switch to the running app or close it before trying again.",
+            Self::Unavailable => "Cannot open the local search index. Check the app data folder permissions and available disk space, then try again.",
+        })
+    }
+}
+impl std::error::Error for OpenError {}
+
 pub struct Engine {
     privacy: privacy::Fence,
     model_file: PathBuf,
@@ -108,6 +125,9 @@ pub struct Engine {
     scopes: Arc<scopes::Scopes>,
     updates: Mutex<[u64; 7]>,
     live: std::sync::OnceLock<live::Live>,
+    // Fields drop in declaration order. Release ownership after connections and
+    // workers, including when the last Arc is held by a background operation.
+    _profile_lock: fs::File,
 }
 struct Job {
     id: i64,
@@ -120,15 +140,32 @@ struct Job {
     rules: Filters,
 }
 impl Engine {
-    pub fn open(dir: &Path) -> Result<Self> {
+    pub fn open(dir: &Path) -> std::result::Result<Self, OpenError> {
         Self::open_with_model(dir, crate::model_path().unwrap_or_default())
     }
-    pub fn open_with_model(dir: &Path, model_file: PathBuf) -> Result<Self> {
-        fs::create_dir_all(dir).map_err(|_| Error::InvalidPath(dir.into()))?;
-        let file = dir
-            .canonicalize()
-            .map_err(|_| Error::InvalidQuery)?
-            .join("foundation.sqlite");
+    pub fn open_with_model(
+        dir: &Path,
+        model_file: PathBuf,
+    ) -> std::result::Result<Self, OpenError> {
+        fs::create_dir_all(dir).map_err(|_| OpenError::Unavailable)?;
+        let dir = dir.canonicalize().map_err(|_| OpenError::Unavailable)?;
+        // The file stays in place. Only the OS lock denotes ownership. Never
+        // delete it on exit or a concurrent opener could lock a different inode.
+        let lock = fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join("profile.lock"))
+            .map_err(|_| OpenError::Unavailable)?;
+        lock.try_lock().map_err(|err| match err {
+            fs::TryLockError::WouldBlock => OpenError::InUse,
+            fs::TryLockError::Error(_) => OpenError::Unavailable,
+        })?;
+        Self::open_owned(dir.join("foundation.sqlite"), model_file, lock)
+            .map_err(|_| OpenError::Unavailable)
+    }
+    fn open_owned(file: PathBuf, model_file: PathBuf, lock: fs::File) -> Result<Self> {
         let db = Database::open(&file)?;
         db.connection().execute_batch("UPDATE locations SET state='Interrupted' WHERE state IN ('Queued','Indexing','Cancelling'); CREATE TEMP TABLE seen(id INTEGER PRIMARY KEY)")?;
         let privacy = privacy::Fence::default();
@@ -137,6 +174,7 @@ impl Engine {
             privacy.epoch.store(1, Ordering::Release);
         }
         Ok(Self {
+            _profile_lock: lock,
             privacy,
             model_file,
             meaning: Default::default(),
@@ -352,7 +390,7 @@ impl Engine {
         }
         if images != old {
             let mut progress = self.upgrade.lock().unwrap();
-            progress.reset();
+            progress.reset_cursor();
             self.bump([true, false, true, false, false, false, false]);
         }
         drop(lock);

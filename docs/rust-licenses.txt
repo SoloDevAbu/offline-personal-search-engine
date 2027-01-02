@@ -18,6 +18,7 @@ bit-set v0.11.1 Apache-2.0 OR MIT
 bit-vec v0.10.2 Apache-2.0 OR MIT
 bitflags v1.3.2 MIT/Apache-2.0
 bitflags v2.13.2 MIT OR Apache-2.0
+block-buffer v0.10.4 MIT OR Apache-2.0
 block-buffer v0.12.3 MIT OR Apache-2.0
 block-padding v0.4.2 MIT OR Apache-2.0
 block2 v0.6.2 MIT
@@ -55,6 +56,7 @@ core-graphics v0.25.0 MIT OR Apache-2.0
 core-graphics-types v0.2.0 MIT OR Apache-2.0
 core_detect v1.0.0 MIT/Apache-2.0
 cpubits v0.1.1 MIT OR Apache-2.0
+cpufeatures v0.2.17 MIT OR Apache-2.0
 cpufeatures v0.3.2 MIT OR Apache-2.0
 crc v3.4.0 MIT OR Apache-2.0
 crc-catalog v2.5.0 MIT OR Apache-2.0
@@ -62,10 +64,13 @@ crc32fast v1.5.6 MIT OR Apache-2.0
 crossbeam-channel v0.5.17 MIT OR Apache-2.0
 crossbeam-utils v0.8.23 MIT OR Apache-2.0
 crunchy v0.2.4 MIT
+crypto-common v0.1.7 MIT OR Apache-2.0
 crypto-common v0.2.2 MIT OR Apache-2.0
 cssparser v0.38.0 MPL-2.0
 cssparser-macros v0.7.1 MPL-2.0
 ctor v1.0.15 Apache-2.0 OR MIT
+curve25519-dalek v4.1.4 BSD-3-Clause
+curve25519-dalek-derive v0.1.1 MIT/Apache-2.0
 darling v0.24.1 MIT
 darling_core v0.24.1 MIT
 darling_macro v0.24.1 MIT
@@ -73,6 +78,7 @@ dbus v0.9.12 Apache-2.0/MIT
 deranged v0.5.9 MIT OR Apache-2.0
 derive_more v2.1.1 MIT
 derive_more-impl v2.1.1 MIT
+digest v0.10.7 MIT OR Apache-2.0
 digest v0.11.3 MIT OR Apache-2.0
 dirs v7.0.0 MIT OR Apache-2.0
 dirs-sys v0.5.0 MIT OR Apache-2.0
@@ -87,6 +93,8 @@ dtoa-short v0.3.5 MPL-2.0
 dunce v1.0.5 CC0-1.0 OR MIT-0 OR Apache-2.0
 dyn-clone v1.0.20 MIT OR Apache-2.0
 ecb v0.2.1 MIT OR Apache-2.0
+ed25519 v2.2.3 Apache-2.0 OR MIT
+ed25519-dalek v2.2.0 BSD-3-Clause
 embed_plist v1.2.2 MIT OR Apache-2.0
 encoding_rs v0.8.44 (Apache-2.0 OR MIT) AND BSD-3-Clause
 equivalent v1.0.3 Apache-2.0 OR MIT
@@ -100,6 +108,7 @@ fallible-streaming-iterator v0.1.9 MIT/Apache-2.0
 fastrand v2.5.0 Apache-2.0 OR MIT
 fax v0.2.7 MIT
 fdeflate v0.3.7 MIT OR Apache-2.0
+fiat-crypto v0.2.9 MIT OR Apache-2.0 OR BSD-1-Clause
 field-offset v0.3.7 MIT OR Apache-2.0
 flate2 v1.1.11 MIT OR Apache-2.0
 fnv v1.0.7 Apache-2.0 / MIT
@@ -124,6 +133,7 @@ gdk-sys v0.19.0 MIT
 gdkwayland-sys v0.19.0 MIT
 gdkx11 v0.19.0 MIT
 gdkx11-sys v0.19.0 MIT
+generic-array v0.14.7 MIT
 gethostname v1.1.0 Apache-2.0
 getrandom v0.3.4 MIT OR Apache-2.0
 getrandom v0.4.4 MIT OR Apache-2.0
@@ -305,7 +315,9 @@ serde_with_macros v3.25.0 MIT OR Apache-2.0
 serialize-to-javascript v0.1.2 MIT OR Apache-2.0
 serialize-to-javascript-impl v0.1.2 MIT OR Apache-2.0
 servo_arc v0.5.0 MIT OR Apache-2.0
+sha2 v0.10.9 MIT OR Apache-2.0
 sha2 v0.11.3 MIT OR Apache-2.0
+signature v2.2.0 Apache-2.0 OR MIT
 simd-adler32 v0.3.10 MIT
 simdutf8 v0.1.5 MIT OR Apache-2.0
 siphasher v1.0.5 MIT OR Apache-2.0
@@ -318,6 +330,7 @@ stable_deref_trait v1.2.1 MIT OR Apache-2.0
 string_cache v0.11.0 MIT OR Apache-2.0
 stringprep v0.1.5 MIT/Apache-2.0
 strsim v0.11.1 MIT
+subtle v2.6.1 BSD-3-Clause
 swift-rs v1.0.9 MIT OR Apache-2.0
 syn v2.0.119 MIT OR Apache-2.0
 syn v3.0.10 MIT OR Apache-2.0
@@ -331,6 +344,7 @@ tauri-macros v2.8.1 Apache-2.0 OR MIT
 tauri-runtime v2.13.1 Apache-2.0 OR MIT
 tauri-runtime-wry v2.14.0 Apache-2.0 OR MIT
 tauri-utils v2.11.1 Apache-2.0 OR MIT
+tempfile v3.27.0 MIT OR Apache-2.0
 tendril v0.5.1 MIT OR Apache-2.0
 tesseroxide v0.1.0 Apache-2.0
 thiserror v1.0.69 MIT OR Apache-2.0

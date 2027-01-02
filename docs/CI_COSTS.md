@@ -28,3 +28,21 @@ Only these exact labels are authorized. Check runner kind, OS, architecture, Nod
 2. Disable Actions in repository settings, drain outstanding runs and remove both active workflow files on a reviewed branch. Set .github/ci-mode to private. Keep review copies. Run pnpm policy and pnpm test:infra with CI_VISIBILITY=private. A missing mode defaults to private. Any active workflow, including manual-only, must fail this check.
 3. Review organization policies, fork approvals, usage, account spending limits, remaining minutes, budgets and stop-usage controls. Alerts alone do not cap charges. Confirm the transition landed on main and review other active branches before changing visibility. The public-only job guard alone is insufficient.
 4. Keep private validation local. To restore public CI later, reverify actual public visibility, eligibility, action pins and approval. Restore only the two reviewed files and public mode, verify protections and check actual PR runs.
+
+## Main branch merge rules
+
+[Reviewed ruleset](main-ruleset.json) requires a PR, resolved review discussions, an up-to-date test merge and all three existing checks from GitHub Actions (app 15368). No bypass actors. No new workflows or paid compute. It leaves mandatory approval count at zero for the single-maintainer repository. Arrange independent review of sensitive changes before distribution. Never treat a cancelled runner allocation as success. Retry only the affected jobs.
+
+The JSON and infrastructure test check the intended configuration. Only a repository administrator with ruleset write permission can enable it. Inspect existing rules first to avoid duplicates. On the public repository, if missing, import the JSON under **Settings → Rules → Rulesets** or run the following from a reviewed checkout using the administrator’s own GitHub CLI session.
+
+```sh
+gh api --method POST repos/SoloDevAbu/offline-personal-search-engine/rulesets --input docs/main-ruleset.json
+```
+
+Read back the effective rules with the following command. Confirm a pull request rule and all three required checks with the expected app ID, then inspect the saved ruleset for enforcement and bypass settings. Do not grant the public PR workflow administration access.
+
+```sh
+gh api repos/SoloDevAbu/offline-personal-search-engine/rules/branches/main
+```
+
+Before retiring public workflows for an authorized private transition, replace their required checks with the reviewed alternative in coordination with the owner to avoid a permanently blocked branch.

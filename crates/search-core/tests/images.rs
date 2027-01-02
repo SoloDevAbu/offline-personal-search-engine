@@ -246,3 +246,57 @@ fn live_replacements_moves_and_deletion() {
     until(|| hits(&e, "ext:png").is_empty());
     e.interrupt().unwrap()
 }
+
+#[test]
+fn changing_image_eligibility_does_not_release_document_upgrade_holds() {
+    let t = fixture();
+    let (e, root, _) = setup(t.path());
+    fs::write(
+        root.join("a.pdf"),
+        include_bytes!("../../../fixtures/pdf/receipt.pdf"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("b.xlsx"),
+        include_bytes!("../../../fixtures/office/Forecast.xlsx"),
+    )
+    .unwrap();
+    fs::write(root.join("c.png"), BLUE).unwrap();
+    let cap = e.snapshot().unwrap().cap;
+    e.configure_images("System", cap, "", Some(false)).unwrap();
+    e.drain(|_| {}).unwrap();
+    drop(e);
+    // Simulate a pre-extraction index using the same fixture as the migration tests.
+    let dir = t.path().join("data");
+    let db = rusqlite::Connection::open(dir.join("foundation.sqlite")).unwrap();
+    db.execute_batch("DELETE FROM docs; UPDATE files SET status='Metadata only'")
+        .unwrap();
+    drop(db);
+    let e = Engine::open(&dir).unwrap();
+    for action in [PdfAction::Pause, PdfAction::Cancel] {
+        e.backfill(|s| {
+            if s.pdf.processed == 0 {
+                e.pdf_control(action).unwrap();
+            }
+        })
+        .unwrap();
+        let held = e.snapshot().unwrap().pdf.state;
+        for analysis in [true, false, true] {
+            e.configure_images("System", cap, "", Some(analysis))
+                .unwrap();
+            // Settings schedules this even when the upgrade is held.
+            e.backfill(|_| panic!("upgrade ran without Resume"))
+                .unwrap();
+            let now = e.snapshot().unwrap().pdf;
+            assert_eq!(now.state, held);
+            assert_eq!(now.processed, 0);
+            assert!(hits(&e, "content:receipt OR content:revenue OR color:blue").is_empty());
+        }
+        e.pdf_control(PdfAction::Resume).unwrap();
+    }
+    e.backfill(|_| {}).unwrap();
+    for query in ["content:receipt", "content:revenue", "color:blue"] {
+        assert_eq!(hits(&e, query).len(), 1, "{query}");
+    }
+    assert_eq!(e.snapshot().unwrap().pdf.processed, 3);
+}

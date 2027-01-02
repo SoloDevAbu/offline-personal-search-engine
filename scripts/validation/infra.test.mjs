@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { checkBundle, checkInventory } from "../packaging/notices.mjs";
 import { scope } from "./impact.mjs";
 import { policy } from "./policy.mjs";
 import fs from "node:fs";
@@ -197,4 +198,46 @@ test("retains filtered integration failures ahead of a full set of benchmark not
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test("main ruleset requires PRs and every reviewed native check from GitHub Actions", () => {
+  const settings = JSON.parse(
+    fs.readFileSync("docs/main-ruleset.json", "utf8"),
+  );
+  assert.equal(settings.target, "branch");
+  assert.equal(settings.enforcement, "active");
+  assert.deepEqual(settings.conditions.ref_name, {
+    include: ["refs/heads/main"],
+    exclude: [],
+  });
+  assert.deepEqual(settings.bypass_actors, []);
+  const [review, checks] = settings.rules;
+  assert.equal(review.type, "pull_request");
+  assert.equal(review.parameters.required_review_thread_resolution, true);
+  assert.equal(checks.type, "required_status_checks");
+  assert.equal(checks.parameters.strict_required_status_checks_policy, true);
+  assert.deepEqual(
+    checks.parameters.required_status_checks,
+    pr.jobs.verify.strategy.matrix.os.map((os) => ({
+      context: "verify (" + os + ")",
+      integration_id: 15368,
+    })),
+  );
+});
+
+test("production notices cover the current graph and installed resources match byte for byte", (t) => {
+  checkInventory();
+  checkBundle();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "notices-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const name of fs
+    .readdirSync("src-tauri")
+    .filter((f) => f.endsWith("-NOTICES.txt"))) {
+    fs.copyFileSync(path.join("src-tauri", name), path.join(dir, name));
+  }
+  checkBundle(dir);
+  fs.writeFileSync(path.join(dir, "RUST-NOTICES.txt"), "partial");
+  assert.throws(() => checkBundle(dir), /Installed notice mismatch/);
+  fs.unlinkSync(path.join(dir, "FRONTEND-NOTICES.txt"));
+  assert.throws(() => checkBundle(dir), /FRONTEND-NOTICES/);
 });

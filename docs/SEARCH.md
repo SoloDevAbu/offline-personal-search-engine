@@ -244,3 +244,7 @@ The launcher starts empty each time. It uses the main theme and search mode. Swi
 | Shortcut again or switch away | Dismiss and clear the launcher                                        |
 
 View all starts a fresh results view. Filters set only in the main window stay there during independent searches and are replaced on explicit handoff. Use the main window for detailed previews, editing date chips and additional actions. Closing the main window quits the app and releases the shortcut.
+
+## Opening an existing profile
+
+Only one copy of the app can manage the same local index. If the app says it is already open, switch to the running copy or quit it before restarting. Leave the empty lock file in place. After a crash, open Indexed Locations and rescan any interrupted folders. Changing image analysis preserves a document upgrade paused or cancelled for this session. Use Resume index upgrade to continue.

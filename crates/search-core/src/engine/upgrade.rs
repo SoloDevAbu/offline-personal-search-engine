@@ -32,8 +32,14 @@ pub enum PdfAction {
 }
 
 impl Upgrade {
-    pub(super) fn reset(&mut self) {
+    // Changing image eligibility invalidates the shared cursor and any old
+    // worker, but only Resume (or a new session) may release a user hold.
+    pub(super) fn reset_cursor(&mut self) {
         *self = Self {
+            state: match self.state {
+                State::Paused | State::Cancelled | State::Interrupted => self.state,
+                _ => State::Ready,
+            },
             epoch: self.epoch + 1,
             ..Default::default()
         }
