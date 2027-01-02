@@ -748,6 +748,29 @@ fn configure_rendering(_target: &tauri::WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
+fn startup_error(error: search_core::OpenError) {
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::*;
+        let dialog = gtk::MessageDialog::new(
+            None::<&gtk::Window>,
+            gtk::DialogFlags::MODAL,
+            gtk::MessageType::Warning,
+            gtk::ButtonsType::Close,
+            &error.to_string(),
+        );
+        dialog.set_title("Offline Personal Search Engine");
+        dialog.run();
+        dialog.close();
+    }
+    #[cfg(not(target_os = "linux"))]
+    rfd::MessageDialog::new()
+        .set_title("Offline Personal Search Engine")
+        .set_level(rfd::MessageLevel::Warning)
+        .set_description(error.to_string())
+        .show();
+}
+
 pub fn run() {
     #[cfg(feature = "probe")]
     let started = std::time::Instant::now();
@@ -766,7 +789,17 @@ pub fn run() {
                 .unwrap_or(dir);
             #[cfg(feature = "probe")]
             let configured = std::time::Instant::now();
-            let engine = Arc::new(Engine::open(&dir)?);
+            let engine = match Engine::open(&dir) {
+                Ok(engine) => Arc::new(engine),
+                Err(error) => {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.hide();
+                    }
+                    startup_error(error);
+                    app.handle().exit(1);
+                    return Ok(());
+                }
+            };
             #[cfg(feature = "probe")]
             let opened = std::time::Instant::now();
             resources::init(app, &engine, &dir);

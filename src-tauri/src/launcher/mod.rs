@@ -365,7 +365,10 @@ pub fn event(window: &tauri::Window, event: &tauri::WindowEvent) {
             if let Some(w) = app.get_webview_window(LABEL) {
                 let _ = w.destroy();
             }
-            let _ = window.state::<Index>().interrupt();
+            // A rejected second launch never acquired a profile.
+            if let Some(engine) = window.try_state::<Index>() {
+                let _ = engine.interrupt();
+            }
         }
         return;
     }
