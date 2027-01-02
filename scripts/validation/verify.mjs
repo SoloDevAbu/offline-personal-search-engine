@@ -1,3 +1,4 @@
+import { checkHostGraph } from "../packaging/notices.mjs";
 import { launch } from "../packaging/installed.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -73,6 +74,7 @@ for (const name of [
   "test:integration",
 ])
   check(name);
+check("locked native dependency notices", checkHostGraph);
 const built = check(full ? "build:desktop" : "build");
 if (full) {
   const binary =

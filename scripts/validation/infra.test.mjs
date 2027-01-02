@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { checkBundle, checkInventory } from "../packaging/notices.mjs";
 import { scope } from "./impact.mjs";
 import { policy } from "./policy.mjs";
 import fs from "node:fs";
@@ -222,4 +223,21 @@ test("main ruleset requires PRs and every reviewed native check from GitHub Acti
       integration_id: 15368,
     })),
   );
+});
+
+test("production notices cover the current graph and installed resources match byte for byte", (t) => {
+  checkInventory();
+  checkBundle();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "notices-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const name of fs
+    .readdirSync("src-tauri")
+    .filter((f) => f.endsWith("-NOTICES.txt"))) {
+    fs.copyFileSync(path.join("src-tauri", name), path.join(dir, name));
+  }
+  checkBundle(dir);
+  fs.writeFileSync(path.join(dir, "RUST-NOTICES.txt"), "partial");
+  assert.throws(() => checkBundle(dir), /Installed notice mismatch/);
+  fs.unlinkSync(path.join(dir, "FRONTEND-NOTICES.txt"));
+  assert.throws(() => checkBundle(dir), /FRONTEND-NOTICES/);
 });

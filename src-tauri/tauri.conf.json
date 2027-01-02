@@ -25,6 +25,8 @@
   "bundle": {
     "active": true,
     "resources": [
+      "FRONTEND-NOTICES.txt",
+      "RUST-NOTICES.txt",
       "PDF-NOTICES.txt",
       "OFFICE-NOTICES.txt",
       "IMAGE-NOTICES.txt",
