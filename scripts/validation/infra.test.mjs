@@ -198,3 +198,28 @@ test("retains filtered integration failures ahead of a full set of benchmark not
     fs.rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test("main ruleset requires PRs and every reviewed native check from GitHub Actions", () => {
+  const settings = JSON.parse(
+    fs.readFileSync("docs/main-ruleset.json", "utf8"),
+  );
+  assert.equal(settings.target, "branch");
+  assert.equal(settings.enforcement, "active");
+  assert.deepEqual(settings.conditions.ref_name, {
+    include: ["refs/heads/main"],
+    exclude: [],
+  });
+  assert.deepEqual(settings.bypass_actors, []);
+  const [review, checks] = settings.rules;
+  assert.equal(review.type, "pull_request");
+  assert.equal(review.parameters.required_review_thread_resolution, true);
+  assert.equal(checks.type, "required_status_checks");
+  assert.equal(checks.parameters.strict_required_status_checks_policy, true);
+  assert.deepEqual(
+    checks.parameters.required_status_checks,
+    pr.jobs.verify.strategy.matrix.os.map((os) => ({
+      context: "verify (" + os + ")",
+      integration_id: 15368,
+    })),
+  );
+});
