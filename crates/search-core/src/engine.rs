@@ -390,7 +390,7 @@ impl Engine {
         }
         if images != old {
             let mut progress = self.upgrade.lock().unwrap();
-            progress.reset();
+            progress.reset_cursor();
             self.bump([true, false, true, false, false, false, false]);
         }
         drop(lock);
